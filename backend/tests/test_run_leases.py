@@ -19,22 +19,20 @@ from app.services.leases import heartbeat
 from app.services.reaper import INTERRUPTED_WORKER_DIED, reap_expired_leases, reap_lost_jobs
 from app.services.runtime import InMemoryEventBus, InMemoryRunLock, InMemoryRunRegistry
 from app.worker import run_agent_job, run_command_job
-from tests.test_job_queue import (
+from tests.run_fixtures import (
+    FakeDaytona,
     FakeDispatcher,
     db_session,
+    make_ctx,
     make_run,
     make_user_and_workspace,
     queue_settings,
-)
-from tests.test_worker_jobs import (
-    FakeDaytona,
-    StoppableProvider,
-    command_ctx,
-    event_count,
-    make_ctx,
+    reap,
+    runtimes,
     seed_command_run,
     seed_run,
 )
+from tests.test_worker_jobs import StoppableProvider, command_ctx, event_count
 
 __all__ = ["db_session"]
 
@@ -391,20 +389,6 @@ async def test_redelivery_leaves_a_run_with_a_live_lease_to_its_worker(db_sessio
 # ---------------------------------------------------------------------------
 # Reaper
 # ---------------------------------------------------------------------------
-
-
-def runtimes() -> tuple[AgentRuntime, CommandRuntime]:
-    return (
-        AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-        CommandRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-    )
-
-
-async def reap(session_maker):
-    agent_rt, command_rt = runtimes()
-    return await reap_expired_leases(
-        session_maker, queue_settings(), agent_runtime=agent_rt, command_runtime=command_rt
-    )
 
 
 async def test_reaper_ends_a_run_whose_lease_expired(db_session):

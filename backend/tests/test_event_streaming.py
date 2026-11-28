@@ -8,8 +8,7 @@ import fakeredis
 
 from app.models import AgentEvent
 from app.services.agents import AgentService
-from tests.test_job_queue import db_session, queue_settings
-from tests.test_worker_jobs import seed_run
+from tests.run_fixtures import db_session, queue_settings, seed_run
 
 __all__ = ["db_session"]
 
@@ -159,7 +158,7 @@ async def tail(session_maker, runtime, run, idle_seconds: float = 5.0) -> list[d
 
 
 async def seed_command_run(session, output: str, **fields):
-    from tests.test_worker_jobs import seed_command_run as seed
+    from tests.run_fixtures import seed_command_run as seed
 
     run = await seed(session, **fields)
     run.output = output

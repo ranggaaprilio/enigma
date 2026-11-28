@@ -40,8 +40,14 @@ from app.services.agents import AgentRuntime, AgentService, event_payload  # noq
 from app.services.commands import command_status_frame  # noqa: E402
 from app.services.runtime import InMemoryEventBus  # noqa: E402
 from app.worker import run_agent_job  # noqa: E402
-from tests.test_job_queue import FakeDispatcher, db_session, queue_settings, seed  # noqa: E402
-from tests.test_worker_jobs import make_ctx, seed_run  # noqa: E402
+from tests.run_fixtures import (  # noqa: E402
+    FakeDispatcher,
+    db_session,
+    make_ctx,
+    queue_settings,
+    seed,
+    seed_run,
+)
 
 __all__ = ["db_session"]
 

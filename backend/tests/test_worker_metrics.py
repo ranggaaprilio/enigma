@@ -10,7 +10,7 @@ import httpx
 # too, or run alone it would scrape a registry without it.
 import app.db.session  # noqa: F401
 from app.worker_metrics import WorkerMetricsServer, _ThreadingWSGIServer, start_if_possible
-from tests.test_job_queue import queue_settings
+from tests.run_fixtures import queue_settings
 
 
 def _serve(**overrides):

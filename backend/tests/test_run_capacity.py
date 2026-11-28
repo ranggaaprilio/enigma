@@ -15,14 +15,14 @@ from app.services.agents import ACTIVE_RUN_STATUSES, AgentRuntime, AgentService
 from app.services.capacity import RunCapacityExceededError, run_capacity_exceeded_handler
 from app.services.commands import CommandRuntime, CommandService
 from app.services.runtime import InMemoryEventBus, InMemoryRunRegistry
-from tests.test_job_queue import (
+from tests.run_fixtures import (
+    FakeDaytona,
     FakeDispatcher,
     db_session,
     make_run,
     make_user_and_workspace,
     queue_settings,
 )
-from tests.test_worker_jobs import FakeDaytona
 
 __all__ = ["db_session"]
 

@@ -1,7 +1,6 @@
 """Epic 02: queue-backed run execution -- settings, the single-active-run index, enqueue path."""
 
 import asyncio
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -11,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
-from app.core.security import hash_password
 from app.models import AgentEvent, AgentRun, User, Workspace
 from app.services.agents import AgentRunAlreadyActiveError, AgentRuntime, AgentService
 from app.services.jobs import (
@@ -20,19 +18,16 @@ from app.services.jobs import (
     run_queue_unavailable_handler,
 )
 from app.services.runtime import InMemoryEventBus, InMemoryRunLock
+from tests.run_fixtures import (
+    FakeDispatcher,
+    db_session,
+    make_run,
+    make_user_and_workspace,
+    queue_settings,
+    seed,
+)
 
-
-def queue_settings(**overrides) -> Settings:
-    overrides.setdefault("run_execution_mode", "queue")
-    return Settings(
-        agent_allow_mock_provider=True,
-        agent_provider="mock",
-        openhands_llm_base_url=None,
-        openhands_llm_api_key=None,
-        openhands_llm_model=None,
-        openai_api_key=None,
-        **overrides,
-    )
+__all__ = ["db_session"]
 
 
 # ---------------------------------------------------------------------------
@@ -63,59 +58,6 @@ def test_worker_settings_have_sane_defaults():
 # ---------------------------------------------------------------------------
 # Single-active-run partial unique index
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-async def db_session():
-    settings = get_settings()
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-    async with engine.connect() as conn:
-        await conn.begin()
-        session_maker = async_sessionmaker(bind=conn, expire_on_commit=False)
-        async with session_maker() as session:
-            await session.begin_nested()
-            yield session, session_maker
-            await session.rollback()
-    await engine.dispose()
-
-
-def make_user_and_workspace() -> tuple[User, Workspace]:
-    now = datetime.now(UTC)
-    user = User(
-        id=uuid4(),
-        email=f"jobs-{uuid4().hex[:8]}@example.com",
-        password_hash=hash_password("password"),
-        role="owner",
-        is_active=True,
-        created_at=now,
-        updated_at=now,
-    )
-    workspace = Workspace(
-        id=uuid4(),
-        owner_id=user.id,
-        name="Demo",
-        slug=f"demo-{uuid4().hex[:8]}",
-        repo_url="https://github.com/example/demo",
-        default_branch="main",
-        runtime="daytona",
-        sandbox_id=f"sandbox-{uuid4().hex[:8]}",
-        workspace_path="workspace",
-        status="ready",
-        created_at=now,
-        updated_at=now,
-    )
-    return user, workspace
-
-
-def make_run(user: User, workspace: Workspace, status: str = "thinking") -> AgentRun:
-    return AgentRun(
-        workspace_id=workspace.id,
-        user_id=user.id,
-        prompt="do things",
-        status=status,
-        provider="mock",
-        model="mock-model",
-    )
 
 
 async def test_index_rejects_a_second_active_run_in_one_workspace(db_session):
@@ -227,36 +169,6 @@ async def test_concurrent_inserts_from_two_connections_admit_exactly_one():
 # ---------------------------------------------------------------------------
 # Enqueue path (queue mode)
 # ---------------------------------------------------------------------------
-
-
-class FakeDispatcher:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
-        self.agent_runs: list = []
-        self.command_runs: list = []
-        self.spec_finalizes: list = []
-
-    async def enqueue_agent_run(self, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.agent_runs.append(run_id)
-
-    async def enqueue_command_run(self, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.command_runs.append(run_id)
-
-    async def enqueue_spec_finalize(self, phase_id, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.spec_finalizes.append((phase_id, run_id))
-
-
-async def seed(session) -> tuple[User, Workspace]:
-    user, workspace = make_user_and_workspace()
-    session.add_all([user, workspace])
-    await session.flush()
-    return user, workspace
 
 
 async def test_queue_mode_create_run_enqueues_the_run_id_and_starts_nothing_locally(

@@ -27,8 +27,7 @@ from app.models import AgentRun
 from app.services.agents import AgentRuntime, AgentService
 from app.services.runtime import InMemoryEventBus
 from app.worker import run_agent_job
-from tests.test_job_queue import FakeDispatcher, db_session, queue_settings, seed
-from tests.test_worker_jobs import make_ctx
+from tests.run_fixtures import FakeDispatcher, db_session, make_ctx, queue_settings, seed
 
 __all__ = ["db_session"]
 

@@ -22,8 +22,7 @@ from app.services.retention import (
     retention_enabled,
     run_retention_pass,
 )
-from tests.test_job_queue import db_session, make_run, make_user_and_workspace
-from tests.test_worker_jobs import seed_command_run
+from tests.run_fixtures import db_session, make_run, make_user_and_workspace, seed_command_run
 
 __all__ = ["db_session"]
 

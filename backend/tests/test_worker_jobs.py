@@ -38,38 +38,20 @@ from app.worker import (
     run_command_job,
     spec_finalize_max_tries,
 )
-from tests.test_job_queue import (
+from tests.run_fixtures import (
+    FakeDaytona,
     FakeDispatcher,
     db_session,
+    make_ctx,
     make_run,
     make_user_and_workspace,
     queue_settings,
+    seed_command_run,
+    seed_run,
 )
 from tests.test_specs import FakeRuntime, _fake_create_run, make_user_workspace, make_workflow
 
 __all__ = ["db_session"]
-
-
-def make_ctx(session_maker, job_try: int = 1, **settings_overrides) -> dict:
-    settings = queue_settings(worker_id="worker-a", **settings_overrides)
-    return {
-        "job_try": job_try,
-        "settings": settings,
-        "session_maker": session_maker,
-        "agent_runtime": AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-    }
-
-
-async def seed_run(session, status: str = "thinking", **fields) -> AgentRun:
-    user, workspace = make_user_and_workspace()
-    session.add_all([user, workspace])
-    await session.flush()
-    run = make_run(user, workspace, status)
-    for name, value in fields.items():
-        setattr(run, name, value)
-    session.add(run)
-    await session.commit()
-    return run
 
 
 async def event_count(session, run_id) -> int:
@@ -250,31 +232,6 @@ async def test_concurrent_double_delivery_claims_exactly_once():
 # ---------------------------------------------------------------------------
 # Command runs
 # ---------------------------------------------------------------------------
-
-
-class FakeDaytona:
-    async def close(self) -> None:
-        return None
-
-
-async def seed_command_run(session, status: str = "running", **fields) -> CommandRun:
-    user, workspace = make_user_and_workspace()
-    session.add_all([user, workspace])
-    await session.flush()
-    command = CustomCommand(workspace_id=workspace.id, name=f"c-{uuid4().hex[:6]}", command="ls")
-    session.add(command)
-    await session.flush()
-    run = CommandRun(
-        custom_command_id=command.id,
-        workspace_id=workspace.id,
-        user_id=user.id,
-        status=status,
-        output="",
-        **fields,
-    )
-    session.add(run)
-    await session.commit()
-    return run
 
 
 def command_ctx(session_maker, **kwargs) -> dict:

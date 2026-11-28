@@ -91,10 +91,10 @@ Rollback: revert the PR. No step changes the schema. Reverting D3 alone after D1
 
 **Context.** Two test files that will be deleted are also the fixture library for the suite (see Baseline). This step moves the fixtures and changes nothing else, so the deletions that follow are only deletions.
 
-- [ ] Create `backend/tests/run_fixtures.py` with the fixtures and helpers other files import from `tests/test_job_queue.py` and `tests/test_worker_jobs.py`. Find the real list with `grep -rn "from tests.test_" backend/tests` and move what is imported from a file this track deletes: `test_job_queue.py`, `test_worker_jobs.py`, `test_run_leases.py` (`test_metrics_runs.py` imports `reap, runtimes` from it), `test_verification_jobs.py`, `test_worker_metrics.py`, `test_redis_event_bus.py`. Imports between files that stay (e.g. from `test_run_capacity`, `test_verification_orchestrator`) are not this step's business. Fixtures are already imported by name into each module (precedent: `tests/upkeep_fixtures.py`); keep that style, with `__all__` or `# noqa: F401` where ruff needs it.
-- [ ] Helpers that exist only to fake the queue (`FakeDispatcher`, `queue_settings`, `make_ctx`) move too if a surviving test still uses them today; D1 removes them when their last user goes.
-- [ ] Repoint every import. The two source files import from the new module too, so nothing is defined twice.
-- [ ] No test is added, removed or changed in what it asserts.
+- [x] Create `backend/tests/run_fixtures.py` with the fixtures and helpers other files import from `tests/test_job_queue.py` and `tests/test_worker_jobs.py`. Find the real list with `grep -rn "from tests.test_" backend/tests` and move what is imported from a file this track deletes: `test_job_queue.py`, `test_worker_jobs.py`, `test_run_leases.py` (`test_metrics_runs.py` imports `reap, runtimes` from it), `test_verification_jobs.py`, `test_worker_metrics.py`, `test_redis_event_bus.py`. Imports between files that stay (e.g. from `test_run_capacity`, `test_verification_orchestrator`) are not this step's business. Fixtures are already imported by name into each module (precedent: `tests/upkeep_fixtures.py`); keep that style, with `__all__` or `# noqa: F401` where ruff needs it.
+- [x] Helpers that exist only to fake the queue (`FakeDispatcher`, `queue_settings`, `make_ctx`) move too if a surviving test still uses them today; D1 removes them when their last user goes.
+- [x] Repoint every import. The two source files import from the new module too, so nothing is defined twice.
+- [x] No test is added, removed or changed in what it asserts.
 
 **Verify.** Invariants; the number of collected and passed tests is the same before and after.
 

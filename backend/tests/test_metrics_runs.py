@@ -10,9 +10,15 @@ from prometheus_client import REGISTRY
 from app.services.leases import heartbeat
 from app.services.reaper import run_reaper
 from app.worker import run_agent_job
-from tests.test_job_queue import db_session, queue_settings
-from tests.test_run_leases import reap, runtimes
-from tests.test_worker_jobs import make_ctx, seed_command_run, seed_run
+from tests.run_fixtures import (
+    db_session,
+    make_ctx,
+    queue_settings,
+    reap,
+    runtimes,
+    seed_command_run,
+    seed_run,
+)
 
 __all__ = ["db_session"]
 

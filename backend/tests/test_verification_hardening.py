@@ -200,7 +200,7 @@ async def _age(maker, run_id, seconds: float) -> None:
 
 async def _reap(maker, redis, fixer):
     from app.services.reaper import reap_lost_verification_jobs
-    from tests.test_job_queue import queue_settings
+    from tests.run_fixtures import queue_settings
 
     return await reap_lost_verification_jobs(
         maker,
@@ -228,7 +228,7 @@ async def test_reaper_leaves_a_verification_run_whose_job_is_known(maker, job_st
     from datetime import UTC, datetime, timedelta
 
     from app.services.jobs import verification_run_job_id
-    from tests.test_job_queue import queue_settings
+    from tests.run_fixtures import queue_settings
 
     workspace, run, user_id = await _seed_with_criteria(
         maker, "testing", {"test_command": "pytest"}
@@ -295,7 +295,7 @@ async def test_run_reaper_includes_verification_runs_in_queue_mode(monkeypatch) 
     import asyncio
 
     from app.services import reaper
-    from tests.test_job_queue import queue_settings
+    from tests.run_fixtures import queue_settings
 
     calls: list[str] = []
 

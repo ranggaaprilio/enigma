@@ -24,9 +24,8 @@ from app.services.fleet_metrics import (
     ping_redis,
     spend_by_team,
 )
-from tests.test_job_queue import db_session, make_run, queue_settings
+from tests.run_fixtures import db_session, make_run, queue_settings, seed_command_run
 from tests.test_run_capacity import make_team, seed_workspace
-from tests.test_worker_jobs import seed_command_run
 
 __all__ = ["db_session"]
 
