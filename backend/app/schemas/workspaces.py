@@ -118,6 +118,8 @@ class WorkspaceUpdateRequest(BaseModel):
 class WorkspaceResponse(BaseModel):
     id: UUID
     owner_id: UUID
+    # None for a personal workspace (private to its owner); Plan 13 D4 lists both kinds.
+    team_id: UUID | None = None
     name: str
     slug: str
     repo_url: str | None

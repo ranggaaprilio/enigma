@@ -16,6 +16,7 @@ from app.schemas.projects import (
     UpdateProjectMemberRoleRequest,
 )
 from app.services.audit import AuditLogService
+from app.services.default_team import ensure_defaults
 from app.services.projects import (
     ProjectMemberNotFoundError,
     ProjectNotFoundError,
@@ -54,6 +55,8 @@ async def list_projects(
     current_user: User = CURRENT_USER_DEP,
     svc: SqlAlchemyProjectService = PROJECT_SERVICE_DEP,
 ) -> list[ProjectResponse]:
+    # Plan 13 D4: an installation with users but no project gives its owner the defaults here.
+    await ensure_defaults(svc.session, current_user)
     projects = await svc.list_accessible(current_user.id)
     return [ProjectResponse.model_validate(p) for p in projects]
 

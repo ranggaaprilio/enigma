@@ -109,12 +109,20 @@ class TeamMemberResponse(BaseModel):
     user_id: UUID
     role: TeamRole
     joined_at: datetime
+    # Plan 13 D4: who the member is, so the Members page never shows a bare id.
+    email: str | None = None
+    name: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class AddTeamMemberRequest(BaseModel):
     user_id: UUID
+    role: TeamRole = "member"
+
+
+class AddTeamMemberByEmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
     role: TeamRole = "member"
 
 

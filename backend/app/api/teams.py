@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.models import User
 from app.schemas.projects import (
+    AddTeamMemberByEmailRequest,
     AddTeamMemberRequest,
     TeamCreateRequest,
     TeamMemberResponse,
@@ -21,9 +22,11 @@ from app.schemas.projects import (
 from app.schemas.workspaces import WorkspaceCreateRequest, WorkspaceResponse
 from app.services.audit import AuditLogService
 from app.services.projects import (
+    ProjectMembershipRequiredError,
     ProjectNotFoundError,
     SqlAlchemyProjectService,
     TeamMemberNotFoundError,
+    TeamMemberUserNotFoundError,
     TeamNotFoundError,
     TeamPermissionError,
 )
@@ -181,7 +184,58 @@ async def list_team_members(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Team not found"
         ) from None
-    return [TeamMemberResponse.model_validate(m) for m in members]
+    # Emails and names go to the team itself and the project's admins, not to every member
+    # of the project (who could already list the bare ids).
+    if await svc.can_see_member_details(team_id, current_user.id):
+        users = await svc.users_by_id([m.user_id for m in members])
+    else:
+        users = {}
+    return [_member_response(m, users.get(m.user_id)) for m in members]
+
+
+def _member_response(member, user: User | None) -> TeamMemberResponse:
+    response = TeamMemberResponse.model_validate(member)
+    if user is not None:
+        response.email, response.name = user.email, user.name
+    return response
+
+
+@router.post(
+    "/{team_id}/members/by-email",
+    response_model=TeamMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_team_member_by_email(
+    project_id: UUID,
+    team_id: UUID,
+    payload: AddTeamMemberByEmailRequest,
+    current_user: User = CURRENT_USER_DEP,
+    svc: SqlAlchemyProjectService = PROJECT_SERVICE_DEP,
+) -> TeamMemberResponse:
+    """Plan 13 D4: add a registered user to the team and its project in one action."""
+    try:
+        member, user = await svc.add_team_member_by_email(
+            team_id=team_id, actor_id=current_user.id, email=payload.email, role=payload.role
+        )
+    except TeamNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Team not found"
+        ) from None
+    except TeamPermissionError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+        ) from None
+    except TeamMemberUserNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No one has registered with that email yet",
+        ) from None
+    except ProjectMembershipRequiredError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A project admin must add this person to the project first",
+        ) from None
+    return _member_response(member, user)
 
 
 @router.post(

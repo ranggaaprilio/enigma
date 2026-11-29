@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../auth/context";
+import { useHome } from "../platform/home";
 import { useLlmStatus } from "../platform/llmStatus";
 
 export type AppSidebarProps = {
@@ -78,6 +79,9 @@ export function AppSidebar({
   // Skipping first-run setup persists, so this dot is the standing reminder that agent runs
   // are still blocked. The sidebar is on every page, which makes it the cheapest place for it.
   const { state: llmState } = useLlmStatus();
+  // Plan 13 D4: with one project and one team there is nothing to choose between, so the
+  // hierarchy stays out of sight ("/" and "Projects" already lead to the team's workspaces).
+  const singleTeam = useHome().home.mode === "single";
 
   async function handleLogout() {
     await logout();
@@ -108,7 +112,7 @@ export function AppSidebar({
           />
         ))}
 
-        {projectId && (
+        {projectId && !singleTeam && (
           <>
             <SectionLabel>Project</SectionLabel>
             <SidebarLink
@@ -122,7 +126,7 @@ export function AppSidebar({
           </>
         )}
 
-        {projectId && teamId && (
+        {projectId && teamId && !singleTeam && (
           <>
             <SectionLabel>Team</SectionLabel>
             <SidebarLink

@@ -125,6 +125,8 @@ export type RepositoryCredentialResponse = {
 export type WorkspaceResponse = {
   id: string;
   owner_id: string;
+  /** `null` for a personal workspace, private to its owner (Plan 13 D4). */
+  team_id?: string | null;
   name: string;
   slug: string;
   /** `null` for template/blank workspaces until a remote is connected. */
@@ -2223,6 +2225,8 @@ export type TeamMemberResponse = {
   user_id: string;
   role: TeamRole;
   joined_at: string;
+  email?: string | null;
+  name?: string | null;
 };
 
 export type ProjectCreatePayload = { name: string; description?: string | null };
@@ -2349,6 +2353,18 @@ export function addTeamMember(
   });
 }
 
+/** Plan 13 D4: add a registered user to the team *and* its project in one action. */
+export function addTeamMemberByEmail(
+  projectId: string,
+  teamId: string,
+  payload: { email: string; role: TeamRole },
+): Promise<TeamMemberResponse> {
+  return requestJson<TeamMemberResponse>(
+    `/projects/${projectId}/teams/${teamId}/members/by-email`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
 export function updateTeamMemberRole(
   projectId: string,
   teamId: string,
@@ -2439,6 +2455,22 @@ export type DashboardSummary = {
 
 export function getDashboardSummary(signal?: AbortSignal): Promise<DashboardSummary> {
   return requestJson<DashboardSummary>("/dashboard/summary", { signal });
+}
+
+/**
+ * Plan 13 D4: the caller's home. `single` = one accessible project with one team (the UI skips
+ * the project/team choosers); `none` = nobody has added this user to a team yet.
+ */
+export type HomeResponse = {
+  mode: "single" | "multi" | "none";
+  project_id: string | null;
+  project_name: string | null;
+  team_id: string | null;
+  team_name: string | null;
+};
+
+export function getHome(signal?: AbortSignal): Promise<HomeResponse> {
+  return requestJson<HomeResponse>("/home", { signal });
 }
 
 // Cost & usage analytics

@@ -50,7 +50,7 @@ pnpm test                        # Vitest (jsdom, @testing-library/react)
 
 ### Backend (FastAPI + SQLAlchemy)
 - **Entrypoint**: `backend/app/main.py` → `app:app` (FastAPI with CORS + lifespan)
-- **Router**: `backend/app/api/router.py` aggregates 22 sub-routers
+- **Router**: `backend/app/api/router.py` aggregates 24 sub-routers
 - **Config**: `backend/app/core/config.py` via `pydantic-settings` (reads `.env` from CWD, `extra="ignore"`)
 - **Database**: PostgreSQL via SQLAlchemy 2.0 async + `asyncpg` driver (NOT psycopg2)
   - Connection string must be `postgresql+asyncpg://…`
@@ -186,6 +186,8 @@ OpenAI-compatible base URL, model, and a Fernet-encrypted API key. Owner-only, g
     - **Fix agent:** `AgentFixer` passes the source run's `worktree_id` and `session_id` to `create_run`, so the fix lands on that worktree's branch as a new turn of the same session. Never drop them: without them a worktree run would be "fixed" on the base clone.
     - **Auto-verify:** `workspaces.auto_verify_agent_runs` (opt-in) is honoured at the end of `AgentService._record_run_finished` (imported locally there: the verification package imports `agents`). It skips fix runs, Spec Kit phase runs, verified runs, runs without criteria and busy workspaces, and it can never fail the run.
     - **Migration ids:** keep them ≤ 32 characters (`alembic_version` is `varchar(32)`).
+
+34. **A single team never sees the hierarchy; nobody is added automatically except the owner** (Plan 13 D4). The data model stays Project → Team → Workspace (team membership is the access mechanism). `services/default_team.py`: the **first registrant** gets a "My project" / "My team" with `ProjectMember` admin + `TeamMember` lead, as plain rows inside the registration transaction (`users.py`, never the committing `ProjectService` methods); an installation with users but no project gives its owner the same lazily on `GET /home` or `GET /projects` (advisory-locked, idempotent). **Registration is open, so a later registrant gets no membership** and sees no team workspace until an admin or lead adds them with `POST /projects/{p}/teams/{t}/members/by-email`, which writes the team row *and* the project row. A **project admin** creates a missing project row at the role the team role needs (lead/member → member, viewer → viewer) and only ever raises an existing one; a **team lead who is not a project admin** never changes an existing project row and may add a missing one (as `viewer`) only while the project has one team, otherwise 403 `ProjectMembershipRequiredError`. Member `email`/`name` are returned only to members of that team and project admins (`can_see_member_details`). `GET /home` returns `single` (one accessible project with one team; it is the default team) / `multi` / `none` per caller; the frontend `HomeProvider` (`platform/home.ts`) skips the choosers in `single` (`/` and `/projects` redirect to the team page, the sidebar hides Project/Team, the team page also lists personal workspaces), shows `NoTeamRoute` for `none`, and treats a failed `/home` like `multi`. `App.test.tsx`'s `fallbackResponse` answers `/home` with `multi`. Tests run in a rolled-back outer transaction with `join_transaction_mode="create_savepoint"` and monkeypatch "first user" / "no project yet" (`tests/test_default_team.py`): the shared dev DB is never empty.
 
 ## Implementation Plan Reference
 

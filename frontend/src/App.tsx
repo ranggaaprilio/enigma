@@ -9,6 +9,8 @@ import {
 
 import { AuthProvider } from "./auth/AuthContext";
 import { useAuth } from "./auth/context";
+import { singleTeamPath, useHome } from "./platform/home";
+import { HomeProvider } from "./platform/HomeProvider";
 import { LlmStatusProvider } from "./platform/LlmStatusProvider";
 import { useLlmSetupSkipped, useLlmStatus } from "./platform/llmStatus";
 import {
@@ -18,6 +20,7 @@ import {
 import { DashboardOverviewRoute } from "./routes/DashboardOverviewRoute";
 import { LandingRoute } from "./routes/LandingRoute";
 import { LoginRoute } from "./routes/LoginRoute";
+import { NoTeamRoute } from "./routes/NoTeamRoute";
 import { ProjectListRoute } from "./routes/ProjectListRoute";
 import { ProjectMembersRoute } from "./routes/ProjectMembersRoute";
 import { ProjectRoute } from "./routes/ProjectRoute";
@@ -33,7 +36,9 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <LlmStatusProvider>
-          <AppRoutes />
+          <HomeProvider>
+            <AppRoutes />
+          </HomeProvider>
         </LlmStatusProvider>
       </AuthProvider>
     </BrowserRouter>
@@ -83,7 +88,9 @@ function AppRoutes() {
         path="/projects"
         element={
           <PrivateRoute>
-            <ProjectListRoute />
+            <SingleTeamShortcut>
+              <ProjectListRoute />
+            </SingleTeamShortcut>
           </PrivateRoute>
         }
       />
@@ -182,9 +189,31 @@ function HomeRoute() {
   // has to be applied explicitly here or `/` bypasses it entirely.
   return (
     <SetupGate>
-      <DashboardOverviewRoute />
+      <SingleTeamShortcut>
+        <DashboardOverviewRoute />
+      </SingleTeamShortcut>
     </SetupGate>
   );
+}
+
+/**
+ * Plan 13 D4: one accessible project with one team skips the project and team choosers and
+ * lands on that team's workspaces; a user nobody has added yet gets told who can add them.
+ * Several teams (or an unreadable `/home`) keep today's screens.
+ */
+function SingleTeamShortcut({ children }: { children: ReactNode }) {
+  const { home } = useHome();
+  if (home.mode === "loading") {
+    return <FullPageMessage message="Loading Enigma..." />;
+  }
+  const teamPath = singleTeamPath(home);
+  if (teamPath) {
+    return <Navigate to={teamPath} replace />;
+  }
+  if (home.mode === "none") {
+    return <NoTeamRoute />;
+  }
+  return children;
 }
 
 function AdaptiveDashboardRoute() {
