@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.models import CustomCommand, SpecPhase, SpecWorkflow, VerificationRun, Workspace
 from app.services.audit import AuditLogService
-from app.services.jobs import RunDispatcher
 from app.services.notifications import NotificationService
 from app.services.run_paths import join_subpath
 from app.services.sandbox import SandboxRuntime
@@ -125,12 +124,10 @@ async def start_spec_verification(
     user_id: UUID,
     criteria: PlanCriteria,
     runtime: SandboxRuntime | None = None,
-    dispatcher: RunDispatcher | None = None,
 ) -> VerificationRun:
-    """Create a run linked to ``workflow`` and start it (inline task or queue job).
+    """Create a run linked to ``workflow`` and start it in a task.
 
-    Raises ``VerificationRunAlreadyActiveError`` (nothing written) or
-    ``RunQueueUnavailableError`` (the run was ended as ``error``), like the API trigger.
+    Raises ``VerificationRunAlreadyActiveError`` (nothing written), like the API trigger.
     """
     orchestrator = build_orchestrator(settings, session_maker=session_maker, runtime=runtime)
     run = await orchestrator.create_run(
@@ -144,9 +141,7 @@ async def start_spec_verification(
     async with session_maker() as session:
         await supersede_review_runs(session, workflow.id, except_run_id=run.id)
         await session.commit()
-    await start_verification_run(
-        run.id, settings, session_maker=session_maker, runtime=runtime, dispatcher=dispatcher
-    )
+    await start_verification_run(run.id, settings, session_maker=session_maker, runtime=runtime)
     return run
 
 

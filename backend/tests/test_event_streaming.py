@@ -8,7 +8,7 @@ import fakeredis
 
 from app.models import AgentEvent
 from app.services.agents import AgentService
-from tests.run_fixtures import db_session, queue_settings, seed_run
+from tests.run_fixtures import db_session, inline_settings, seed_run
 
 __all__ = ["db_session"]
 
@@ -35,7 +35,7 @@ async def test_list_events_is_ordered_by_creation_time_whatever_the_insert_order
     session.add_all([event_at(run.id, "c", 3), event_at(run.id, "a", 1), event_at(run.id, "b", 2)])
     await session.commit()
 
-    service = AgentService(session=session, session_maker=session_maker, settings=queue_settings())
+    service = AgentService(session=session, session_maker=session_maker, settings=inline_settings())
     events = await service.list_events(run.workspace_id, run.id, run.user_id)
 
     assert [event.content for event in events] == ["a", "b", "c"]
@@ -47,7 +47,7 @@ async def test_list_events_since_returns_only_events_from_that_instant_on(db_ses
     session.add_all([event_at(run.id, "a", 1), event_at(run.id, "b", 2), event_at(run.id, "c", 3)])
     await session.commit()
 
-    service = AgentService(session=session, session_maker=session_maker, settings=queue_settings())
+    service = AgentService(session=session, session_maker=session_maker, settings=inline_settings())
     events = await service.list_events(
         run.workspace_id, run.id, run.user_id, since=T0 + timedelta(seconds=2)
     )
@@ -68,7 +68,7 @@ async def test_tick_catch_up_reads_only_from_the_high_water_mark(db_session):
 
     payloads, ended = await catch_up(
         session_maker,
-        queue_settings(),
+        inline_settings(),
         run.workspace_id,
         run.id,
         run.user_id,
@@ -93,7 +93,7 @@ async def test_catch_up_of_an_ended_run_rereads_everything(db_session):
 
     payloads, ended = await catch_up(
         session_maker,
-        queue_settings(),
+        inline_settings(),
         run.workspace_id,
         run.id,
         run.user_id,
@@ -148,7 +148,7 @@ async def tail(session_maker, runtime, run, idle_seconds: float = 5.0) -> list[d
         send,
         runtime,
         session_maker,
-        queue_settings(),
+        inline_settings(),
         run.workspace_id,
         run.id,
         run.user_id,
@@ -293,7 +293,7 @@ async def test_command_output_reaches_any_replica_and_survives_a_replica_hop(db_
     worker = CommandService(
         session=session,
         session_maker=session_maker,
-        settings=queue_settings(),
+        settings=inline_settings(),
         runtime=CommandRuntime(bus=worker_bus),
     )
 
@@ -306,7 +306,7 @@ async def test_command_output_reaches_any_replica_and_survives_a_replica_hop(db_
                 send,
                 CommandRuntime(bus=bus),
                 session_maker,
-                queue_settings(),
+                inline_settings(),
                 run.workspace_id,
                 run.id,
                 run.user_id,

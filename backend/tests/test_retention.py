@@ -401,7 +401,7 @@ async def test_start_retention_only_runs_when_a_window_is_configured(monkeypatch
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def _lifespan_retention(monkeypatch, mode: str) -> list[str]:
+async def _lifespan_retention(monkeypatch) -> list[str]:
     from app import main as main_module
     from app.core.lifecycle import lifecycle
 
@@ -424,12 +424,11 @@ async def _lifespan_retention(monkeypatch, mode: str) -> list[str]:
         async def dispose(self):
             return None
 
-    settings = retention_settings(run_execution_mode=mode, retention_agent_events_days=7)
+    settings = retention_settings(retention_agent_events_days=7)
     monkeypatch.setattr(main_module, "get_settings", lambda: settings)
     monkeypatch.setattr("app.services.retention.run_retention", fake_loop)
     monkeypatch.setattr(main_module, "reconcile_interrupted_runs", noop)
     monkeypatch.setattr(main_module, "drain_in_flight_runs", noop)
-    monkeypatch.setattr(main_module, "close_run_dispatcher", noop)
     monkeypatch.setattr(main_module, "close_all", Closable().close)
     monkeypatch.setattr(main_module, "engine", Closable())
     monkeypatch.setattr(main_module, "install_sigterm_drain", lambda *a, **k: lambda: None)
@@ -442,12 +441,8 @@ async def _lifespan_retention(monkeypatch, mode: str) -> list[str]:
 
 
 async def test_inline_api_runs_retention_for_its_lifetime(monkeypatch):
-    assert await _lifespan_retention(monkeypatch, "inline") == [
+    assert await _lifespan_retention(monkeypatch) == [
         "retention.start",
         "serving",
         "retention.stop",
     ]
-
-
-async def test_queue_mode_api_leaves_retention_to_the_workers(monkeypatch):
-    assert await _lifespan_retention(monkeypatch, "queue") == ["serving"]

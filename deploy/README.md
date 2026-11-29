@@ -3,8 +3,8 @@
 Production topology (Epic 08, reshaped for a single team by Plan 13 step D3). The compose file
 at the repo root stays the dev setup; this directory is what runs in a cluster.
 
-**One API replica runs the work.** The API executes agent, command and verification runs itself
-(`RUN_EXECUTION_MODE=inline`); there is no worker fleet and no KEDA. It is pinned to
+**One API replica runs the work.** The API executes agent, command and verification runs itself;
+there is no worker fleet, no KEDA, and no `RUN_EXECUTION_MODE` (`queue` fails startup). It is pinned to
 `replicas: 1` with a `Recreate` strategy and no autoscaler, because its start-up sweep ends every
 active run (`AGENTS.md` gotcha 17): a second live replica, even for the length of a rolling
 update, would kill the first one's runs. The preview proxy and the frontend still scale.

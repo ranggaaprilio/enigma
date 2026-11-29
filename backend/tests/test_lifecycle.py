@@ -10,7 +10,6 @@ from httpx import ASGITransport, AsyncClient
 
 from app import main as main_module
 from app.api import health as health_module
-from app.core.config import Settings
 from app.core.lifecycle import (
     AppLifecycle,
     ServiceDrainingError,
@@ -334,39 +333,51 @@ async def test_lifespan_still_closes_pools_when_the_drain_fails(monkeypatch):
     assert closed == ["daytona", "engine", "sigterm"]
 
 
+# --- Plan 13 D1: queue mode is gone -------------------------------------------------------
 
-async def test_queue_mode_api_does_not_sweep_runs_it_does_not_own(monkeypatch):
-    """With runs on workers, an API restart must not mark the workers' live runs interrupted."""
-    calls: list[str] = []
 
-    async def reconcile(session_maker, run_ids=None):
-        calls.append("reconcile" if run_ids is None else f"reconcile:{sorted(run_ids)}")
+def test_queue_mode_is_refused_with_the_plan_and_the_last_release_named():
+    from app.core.config import refused_execution_mode
 
-    class FakeRegistry:
-        def active_run_ids(self):
-            return []
+    reason = refused_execution_mode({"RUN_EXECUTION_MODE": " Queue "}, env_file=None)
 
-    async def drain(registry, grace_seconds):
-        return 0
+    assert reason is not None
+    assert "2026-11-28-enigma-single-team.md" in reason
+    assert "v0.2.0" in reason
 
-    class FakeDaytona:
-        async def close(self):
-            return None
 
-    class FakeEngine:
-        async def dispose(self):
-            return None
+@pytest.mark.parametrize("environ", [{}, {"RUN_EXECUTION_MODE": "inline"}])
+def test_no_or_inline_execution_mode_starts(environ):
+    from app.core.config import refused_execution_mode
 
-    monkeypatch.setattr(main_module, "get_settings", lambda: Settings(run_execution_mode="queue"))
-    monkeypatch.setattr(main_module, "reconcile_interrupted_runs", reconcile)
-    monkeypatch.setattr(main_module, "drain_in_flight_runs", drain)
-    monkeypatch.setattr(main_module, "close_all", FakeDaytona().close)
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
-    monkeypatch.setattr(main_module, "install_sigterm_drain", lambda *a, **k: lambda: None)
-    monkeypatch.setattr(main_module, "run_registry", FakeRegistry())
-    monkeypatch.setattr(lifecycle, "draining", False)
+    assert refused_execution_mode(environ, env_file=None) is None
 
-    async with main_module.lifespan(app):
-        pass
 
-    assert "reconcile" not in calls
+def test_queue_mode_is_refused_from_the_env_file_too(tmp_path):
+    from app.core.config import refused_execution_mode
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("RUN_EXECUTION_MODE=queue\n")
+
+    assert refused_execution_mode({}, env_file=str(env_file)) is not None
+
+
+def test_leftover_queue_settings_are_reported_as_removed():
+    from app.core.config import removed_setting_names
+
+    environ = {"RUN_EXECUTION_MODE": "inline", "AGENT_RUN_TIMEOUT_SECONDS": "60"}
+
+    assert removed_setting_names(environ, env_file=None) == [
+        "RUN_EXECUTION_MODE",
+        "AGENT_RUN_TIMEOUT_SECONDS",
+    ]
+
+
+async def test_startup_fails_when_queue_mode_is_configured(monkeypatch):
+    """A worker fleet no longer exists; running its runs inline instead would surprise the
+    operator, so the API refuses to start at all."""
+    monkeypatch.setenv("RUN_EXECUTION_MODE", "queue")
+
+    with pytest.raises(RuntimeError, match="no longer supported"):
+        async with main_module.lifespan(app):
+            pass

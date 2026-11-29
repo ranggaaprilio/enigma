@@ -15,8 +15,8 @@ data:
   ENVIRONMENT: production
   # Single team, self-hosted (Plan 13): the API executes runs itself, as ONE replica. Start-up
   # reconciliation assumes it is the only replica and ends every active run (AGENTS.md gotcha
-  # 17), so api.yaml pins replicas: 1 with a Recreate strategy and no autoscaler.
-  RUN_EXECUTION_MODE: inline
+  # 17), so api.yaml pins replicas: 1 with a Recreate strategy and no autoscaler. There is no
+  # RUN_EXECUTION_MODE any more: setting it to `queue` fails startup.
   AUTH_COOKIE_SECURE: "true"
   BACKEND_CORS_ORIGINS: https://app.enigma.example.com
   DAYTONA_API_URL: https://app.daytona.io/api

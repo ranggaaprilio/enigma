@@ -24,7 +24,7 @@ from app.services.fleet_metrics import (
     ping_redis,
     spend_by_team,
 )
-from tests.run_fixtures import db_session, make_run, queue_settings, seed_command_run
+from tests.run_fixtures import db_session, inline_settings, make_run, seed_command_run
 from tests.test_run_capacity import make_team, seed_workspace
 
 __all__ = ["db_session"]
@@ -72,7 +72,7 @@ async def test_sampler_labels_the_busiest_teams_and_rebuilds_series_each_pass(db
     session.add(spent)
     await session.commit()
 
-    sampler = FleetMetricsSampler(session_maker, queue_settings(metrics_tenant_label_limit=2))
+    sampler = FleetMetricsSampler(session_maker, inline_settings(metrics_tenant_label_limit=2))
     await sampler.sample_once()
 
     assert sample("fleet_active_runs", team=str(busy.id)) == 2
@@ -98,7 +98,7 @@ async def test_sampler_labels_the_busiest_teams_and_rebuilds_series_each_pass(db
 
 async def test_sampler_queue_depth_counts_waiting_runs_by_kind(db_session):
     session, session_maker = db_session
-    sampler = FleetMetricsSampler(session_maker, queue_settings())
+    sampler = FleetMetricsSampler(session_maker, inline_settings())
     await sampler.sample_once()
     agents = sample("fleet_queue_depth", kind="agent")
     commands = sample("fleet_queue_depth", kind="command")

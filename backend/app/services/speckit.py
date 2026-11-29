@@ -39,12 +39,6 @@ from app.models import (
 from app.services.agents import AgentService
 from app.services.audit import AuditLogService
 from app.services.github_client import GitHubApiError, GitHubClient, PullRequestService
-from app.services.jobs import (
-    ENQUEUE_FAILED,
-    RunDispatcher,
-    RunQueueUnavailableError,
-    get_run_dispatcher,
-)
 from app.services.notifications import NotificationService
 from app.services.repositories import (
     DEFAULT_COMMIT_AUTHOR,
@@ -258,13 +252,11 @@ class SpecKitService:
         session_maker: async_sessionmaker[AsyncSession],
         settings: Settings,
         runtime: SandboxRuntime | None = None,
-        dispatcher: RunDispatcher | None = None,
     ) -> None:
         self.session = session
         self.session_maker = session_maker
         self.settings = settings
         self.runtime = runtime or get_sandbox_runtime()
-        self._dispatcher = dispatcher
         # Strong references to in-flight phase finalizers, so the event loop cannot
         # garbage-collect a running task out from under a workflow.
         self._finalizers: set[asyncio.Task] = set()
@@ -418,7 +410,6 @@ class SpecKitService:
             session=self.session,
             session_maker=self.session_maker,
             settings=self.settings,
-            dispatcher=self._dispatcher,
         )
         # Propagates AgentRunAlreadyActiveError (mapped to 409 by the router) when the
         # workspace already has an active run.
@@ -441,23 +432,6 @@ class SpecKitService:
             workflow.pull_request_id = None
         await self.session.commit()
         await self.session.refresh(phase)
-
-        if self.settings.run_execution_mode == "queue":
-            # A worker job polls the run instead of an in-process task (see app.worker).
-            dispatcher = self._dispatcher or get_run_dispatcher()
-            try:
-                await dispatcher.enqueue_spec_finalize(phase.id, run.id)
-            except Exception as error:
-                # Without its finalizer the phase could never advance; don't let the agent run
-                # spend (and hold the workspace) for nothing.
-                await agent_service.fail_active_run(
-                    run.id, ENQUEUE_FAILED, "The run could not be queued for execution."
-                )
-                await self._mark_phase_failed(
-                    workflow_id, phase_name, user_id, "the phase could not be queued"
-                )
-                raise RunQueueUnavailableError from error
-            return phase
 
         # Finalize off-request once the agent run reaches a terminal state. The task is
         # retained until it finishes; a bare `create_task` reference can be collected
@@ -1090,7 +1064,6 @@ class SpecKitService:
                     self.session_maker,
                     self.settings,
                     self.runtime,
-                    dispatcher=self._dispatcher,
                 )
                 try:
                     await chained.run_phase(ws_id, workflow_id, "specify", user_id)
@@ -1378,7 +1351,6 @@ class SpecKitService:
             user_id=user_id,
             criteria=criteria,
             runtime=self.runtime,
-            dispatcher=self._dispatcher,
         )
 
     async def open_pull_request(
@@ -1501,15 +1473,12 @@ class SpecKitService:
                 user_id=user_id,
                 criteria=criteria,
                 runtime=self.runtime,
-                dispatcher=self._dispatcher,
             )
         except Exception as error:
             # Never silent: implement is already parked for review, so tell the human why
             # nothing is verifying it (they can re-run verification).
             if isinstance(error, VerificationRunAlreadyActiveError):
                 reason = "another verification run is active in this workspace"
-            elif isinstance(error, RunQueueUnavailableError):
-                reason = "the run queue is unavailable"
             else:
                 logger.exception(
                     "spec_verification_start_failed", workflow_id=str(workflow.id)

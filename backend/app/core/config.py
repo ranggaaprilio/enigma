@@ -56,19 +56,14 @@ class Settings(BaseSettings):
     # timeout above the sum of both.
     shutdown_drain_delay_seconds: float = 5.0
     shutdown_run_grace_seconds: float = 15.0
-    # Epic 02: where runs execute. "inline" runs them as asyncio tasks inside the API process
-    # (one replica only); "queue" enqueues the run id on Redis for `app.worker` processes (arq)
-    # and fans events/stop signals out over Redis pub/sub. Switch modes only with no active runs.
-    run_execution_mode: Literal["inline", "queue"] = "inline"
+    # Runs execute as asyncio tasks inside the one API process (Plan 13 removed queue mode;
+    # RUN_EXECUTION_MODE=queue fails startup, see `refused_execution_mode`).
     run_queue_name: str = "enigma:runs"
     # Stable identity of a worker process, stamped on the runs it claims so its next
     # incarnation can reconcile what it left behind. Must be unique per live worker.
     worker_id: str = Field(default_factory=socket.gethostname, min_length=1)
     worker_max_jobs: int = Field(default=10, gt=0)
     worker_max_tries: int = Field(default=3, gt=0)
-    # A run gets this long on a worker; arq's own job timeout sits above it so the handler
-    # (which can record the timeout on the run) always fires first.
-    agent_run_timeout_seconds: int = Field(default=2 * 60 * 60, gt=0)
     worker_job_timeout_seconds: int = Field(default=2 * 60 * 60 + 5 * 60, gt=0)
     spec_finalize_poll_seconds: float = Field(default=5.0, gt=0)
     # How often a verification run waiting on its fix agent run checks back (inline: sleep;
@@ -87,7 +82,7 @@ class Settings(BaseSettings):
     run_lease_seconds: float = Field(default=60.0, gt=0)
     run_heartbeat_seconds: float = Field(default=15.0, gt=0)
     run_reaper_interval_seconds: float = Field(default=30.0, gt=0)
-    # A queued run no worker has claimed is ended as `job_lost` once its arq job is gone from
+    # A queued run no worker has claimed is ended as `job_lost` once its queue job is gone from
     # Redis (flushed, or dropped after max tries). Runs younger than this are skipped, so the
     # gap between committing `enqueued_at` and the enqueue itself is never mistaken for a loss.
     run_unclaimed_grace_seconds: float = Field(default=120.0, gt=0)
@@ -519,8 +514,8 @@ DOCKER_REMOVED = (
     "(docs/self-host-opensandbox.md), or stay on v0.1.0"
 )
 
-# Settings of the removed Docker provider (Plan 8). Ignored (`extra="ignore"`), but logged once
-# at startup so operators can clean up their environment.
+# Settings of removed features: the Docker provider (Plan 8) and queue mode (Plan 13). Ignored
+# (`extra="ignore"`), but logged once at startup so operators can clean up their environment.
 REMOVED_SETTING_NAMES = (
     "DOCKER_HOST",
     "DOCKER_SANDBOX_IMAGE",
@@ -544,6 +539,14 @@ REMOVED_SETTING_NAMES = (
     "DOCKER_SINGLE_HOST",
     "DOCKER_UPKEEP",
     "SANDBOX_BUSY_MAX_MINUTES",
+    "RUN_EXECUTION_MODE",
+    "AGENT_RUN_TIMEOUT_SECONDS",
+)
+
+QUEUE_MODE_REMOVED = (
+    "RUN_EXECUTION_MODE=queue is no longer supported: queue mode and its worker were removed "
+    "after v0.2.0 (docs/superpowers/plans/2026-11-28-enigma-single-team.md). Runs execute inside "
+    "the API process; unset RUN_EXECUTION_MODE, or stay on v0.2.0"
 )
 
 
@@ -560,8 +563,25 @@ def deprecated_setting_names(
 def removed_setting_names(
     environ: Mapping[str, str] | None = None, *, env_file: str | None = ".env"
 ) -> list[str]:
-    """Settings of the removed Docker provider still set in the environment or ``env_file``."""
+    """Settings of removed features still set in the environment or ``env_file``."""
     names = {key.upper() for key in (os.environ if environ is None else environ)}
     if env_file and os.path.exists(env_file):
         names |= {key.upper() for key in dotenv_values(env_file)}
     return [name for name in REMOVED_SETTING_NAMES if name in names]
+
+
+def refused_execution_mode(
+    environ: Mapping[str, str] | None = None, *, env_file: str | None = ".env"
+) -> str | None:
+    """Why startup must stop, when the environment or ``env_file`` still asks for queue mode.
+
+    Silently running inline for an operator who configured a worker fleet would be worse than
+    refusing: their runs would execute somewhere they did not plan for.
+    """
+    source = os.environ if environ is None else environ
+    values = {key.upper(): value for key, value in source.items()}
+    if env_file and os.path.exists(env_file):
+        file_values = {key.upper(): value for key, value in dotenv_values(env_file).items()}
+        values = {**file_values, **values}
+    mode = (values.get("RUN_EXECUTION_MODE") or "").strip().lower()
+    return QUEUE_MODE_REMOVED if mode == "queue" else None

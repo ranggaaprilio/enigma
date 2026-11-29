@@ -1,10 +1,11 @@
 """Shared run fixtures: a rolled-back database session, seeded users/workspaces/runs, and the
-queue-mode test doubles that tests outside the queue test files still use.
+inline run harness.
 
-Moved out of ``test_job_queue.py``, ``test_worker_jobs.py`` and ``test_run_leases.py`` (Plan 13,
-step D0) so those files can be deleted without breaking the modules that import from them.
+Moved out of the queue test files in Plan 13 step D0; the inline harness (``inline_settings``,
+``hold_runs``, ``execute_run``) replaced the queue one in step D1.
 """
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -14,14 +15,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password
 from app.models import AgentRun, CommandRun, CustomCommand, User, Workspace
-from app.services.agents import AgentRuntime
-from app.services.commands import CommandRuntime
-from app.services.reaper import reap_expired_leases
+from app.services.agents import AgentRuntime, AgentService
+from app.services.commands import CommandService
 from app.services.runtime import InMemoryEventBus, InMemoryRunRegistry
 
 
-def queue_settings(**overrides) -> Settings:
-    overrides.setdefault("run_execution_mode", "queue")
+def inline_settings(**overrides) -> Settings:
+    """Settings for driving runs in tests: the mock provider, no LLM configured."""
     return Settings(
         agent_allow_mock_provider=True,
         agent_provider="mock",
@@ -31,6 +31,31 @@ def queue_settings(**overrides) -> Settings:
         openai_api_key=None,
         **overrides,
     )
+
+
+def hold_runs(monkeypatch) -> None:
+    """``create_run`` commits the row and registers its task, but the task does nothing: the
+    run stays ``thinking`` / ``running`` and never races the test."""
+
+    async def held(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(AgentService, "_execute_run", held)
+    monkeypatch.setattr(CommandService, "_execute_run", held)
+
+
+async def execute_run(session_maker, run_id, settings: Settings | None = None) -> str:
+    """Execute a seeded agent run to its end the way an inline task does; returns its status."""
+    async with session_maker() as session:
+        service = AgentService(
+            session,
+            session_maker,
+            settings or inline_settings(),
+            runtime=AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
+        )
+        await service._execute_run(run_id, asyncio.Event())
+    async with session_maker() as session:
+        return (await session.get(AgentRun, run_id)).status
 
 
 @pytest.fixture
@@ -86,44 +111,11 @@ def make_run(user: User, workspace: Workspace, status: str = "thinking") -> Agen
     )
 
 
-class FakeDispatcher:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
-        self.agent_runs: list = []
-        self.command_runs: list = []
-        self.spec_finalizes: list = []
-
-    async def enqueue_agent_run(self, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.agent_runs.append(run_id)
-
-    async def enqueue_command_run(self, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.command_runs.append(run_id)
-
-    async def enqueue_spec_finalize(self, phase_id, run_id) -> None:
-        if self.fail:
-            raise ConnectionError("redis is down")
-        self.spec_finalizes.append((phase_id, run_id))
-
-
 async def seed(session) -> tuple[User, Workspace]:
     user, workspace = make_user_and_workspace()
     session.add_all([user, workspace])
     await session.flush()
     return user, workspace
-
-
-def make_ctx(session_maker, job_try: int = 1, **settings_overrides) -> dict:
-    settings = queue_settings(worker_id="worker-a", **settings_overrides)
-    return {
-        "job_try": job_try,
-        "settings": settings,
-        "session_maker": session_maker,
-        "agent_runtime": AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-    }
 
 
 async def seed_run(session, status: str = "thinking", **fields) -> AgentRun:
@@ -136,11 +128,6 @@ async def seed_run(session, status: str = "thinking", **fields) -> AgentRun:
     session.add(run)
     await session.commit()
     return run
-
-
-class FakeDaytona:
-    async def close(self) -> None:
-        return None
 
 
 async def seed_command_run(session, status: str = "running", **fields) -> CommandRun:
@@ -161,17 +148,3 @@ async def seed_command_run(session, status: str = "running", **fields) -> Comman
     session.add(run)
     await session.commit()
     return run
-
-
-def runtimes() -> tuple[AgentRuntime, CommandRuntime]:
-    return (
-        AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-        CommandRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-    )
-
-
-async def reap(session_maker):
-    agent_rt, command_rt = runtimes()
-    return await reap_expired_leases(
-        session_maker, queue_settings(), agent_runtime=agent_rt, command_runtime=command_rt
-    )

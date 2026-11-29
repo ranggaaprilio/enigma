@@ -100,9 +100,6 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
       AGENT_ALLOW_MOCK_PROVIDER: ${AGENT_ALLOW_MOCK_PROVIDER:-false}
-      # inline: runs execute inside this API process. queue: runs are enqueued for the `worker`
-      # service (start it with `--profile queue`). Switch only with no runs active.
-      RUN_EXECUTION_MODE: ${RUN_EXECUTION_MODE:-inline}
       # Plan 6: where evidence screenshots are stored (any S3-compatible store; the dev one is
       # `--profile artifacts`). Empty bucket = screenshots are skipped with a reason.
       ARTIFACT_S3_BUCKET: ${ARTIFACT_S3_BUCKET:-}
@@ -124,32 +121,6 @@ services:
       - ./backend:/app
       - backend_venv:/app/.venv
     command: sh -lc "git config --global --replace-all safe.directory '*' && uv sync --locked --no-dev && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
-
-  # Epic 02: executes agent/command runs and Spec Kit finalizers when RUN_EXECUTION_MODE=queue.
-  # `podman compose --profile queue up` (scale with `--scale worker=N`). WORKER_ID defaults to
-  # the container hostname, which is unique per replica and stable across a restart.
-  worker:
-    profiles: ["queue"]
-    build:
-      context: ./backend
-      target: dev
-    environment:
-      <<: *backend-env
-      # Epic 05: a smaller pool per worker, so a run surge cannot take the connections the API
-      # needs (ignored behind PgBouncer, which pools for everyone).
-      DB_POOL_SIZE: ${WORKER_DB_POOL_SIZE:-3}
-      DB_MAX_OVERFLOW: ${WORKER_DB_MAX_OVERFLOW:-2}
-    # Above SHUTDOWN_RUN_GRACE_SECONDS (arq's job_completion_wait) plus the shutdown sweep.
-    stop_grace_period: 30s
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - ./backend:/app
-      - worker_venv:/app/.venv
-    command: sh -lc "git config --global --replace-all safe.directory '*' && uv sync --locked --no-dev && exec uv run arq app.worker.WorkerSettings"
 
   # Epic 07: stateless -- scale with `--scale preview-proxy=N` behind a load balancer, no sticky
   # sessions (drop the host port mapping then). Probes (/live, /ready, /health, /metrics) answer
@@ -206,7 +177,7 @@ services:
   # Plan 6: a dev S3-compatible store for evidence screenshots (RustFS; MinIO no longer
   # publishes images). Opt-in with `--profile artifacts`, then set in .env
   # ARTIFACT_S3_BUCKET=evidence, ARTIFACT_S3_ENDPOINT_URL=http://artifact-store:9000 and the
-  # two ARTIFACT_S3_*_KEY values. No host port: only the API and worker reach it; browsers get
+  # two ARTIFACT_S3_*_KEY values. No host port: only the API reaches it; browsers get
   # images through the authenticated API.
   artifact-store:
     profiles: ["artifacts"]
@@ -241,7 +212,6 @@ volumes:
   postgres_data:
   redis_data:
   backend_venv:
-  worker_venv:
   preview_proxy_venv:
   frontend_node_modules:
   artifact_data:

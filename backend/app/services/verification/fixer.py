@@ -25,7 +25,6 @@ from app.services.agents import (
 )
 from app.services.budgets import BudgetExceededError
 from app.services.capacity import RunCapacityExceededError
-from app.services.jobs import RunQueueUnavailableError
 from app.services.workspaces import WorkspaceAccessDeniedError, WorkspaceNotFoundError
 
 logger = structlog.get_logger(__name__)
@@ -72,8 +71,6 @@ def _refusal_reason(error: Exception) -> str:
         return str(error) or "agent run capacity is exhausted"
     if isinstance(error, AgentConfigurationError):
         return "no LLM is configured for agent runs"
-    if isinstance(error, RunQueueUnavailableError):
-        return "the run queue is unavailable"
     return "the run's author can no longer drive this workspace"
 
 
@@ -82,7 +79,6 @@ _REFUSALS = (
     BudgetExceededError,
     RunCapacityExceededError,
     AgentConfigurationError,
-    RunQueueUnavailableError,
     WorkspaceAccessDeniedError,
     WorkspaceNotFoundError,
 )

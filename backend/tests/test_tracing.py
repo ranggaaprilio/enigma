@@ -26,8 +26,7 @@ from app.core.tracing import (
 from app.models import AgentRun
 from app.services.agents import AgentRuntime, AgentService
 from app.services.runtime import InMemoryEventBus
-from app.worker import run_agent_job
-from tests.run_fixtures import FakeDispatcher, db_session, make_ctx, queue_settings, seed
+from tests.run_fixtures import db_session, hold_runs, inline_settings, seed
 
 __all__ = ["db_session"]
 
@@ -58,14 +57,15 @@ def _span(name: str):
 
 
 def test_tracing_is_a_no_op_without_an_endpoint() -> None:
-    assert configure_tracing(queue_settings(otel_exporter_otlp_endpoint=None), "enigma-api") is None
+    settings = inline_settings(otel_exporter_otlp_endpoint=None)
+    assert configure_tracing(settings, "enigma-api") is None
     shutdown_tracing(None)
     assert current_traceparent() is None
     assert current_trace_id() is None
 
 
 def test_provider_carries_the_service_identity_and_a_parent_based_ratio_sampler() -> None:
-    settings = queue_settings(otel_traces_sample_ratio=0.25, environment="local")
+    settings = inline_settings(otel_traces_sample_ratio=0.25, environment="local")
     provider = build_tracer_provider(
         settings, "enigma-worker", exporter=InMemorySpanExporter(), instance_id="worker-9"
     )
@@ -105,15 +105,17 @@ def test_run_span_without_a_traceparent_starts_its_own_trace() -> None:
     assert _span("command_run").parent is None
 
 
-async def test_the_trace_follows_the_run_through_the_row_to_the_worker(db_session):
+async def test_create_run_stamps_the_request_traceparent_on_the_row(db_session, monkeypatch):
+    """Inline runs get no span of their own (Plan 13 D1); the row still carries the request's
+    trace context."""
+    hold_runs(monkeypatch)
     session, session_maker = db_session
     user, workspace = await seed(session)
     service = AgentService(
         session,
         session_maker,
-        queue_settings(),
+        inline_settings(),
         runtime=AgentRuntime(bus=InMemoryEventBus()),
-        dispatcher=FakeDispatcher(),
     )
     with trace.get_tracer("test").start_as_current_span("POST /runs") as request_span:
         run = await service.create_run(workspace.id, user.id, "hello")
@@ -121,13 +123,7 @@ async def test_the_trace_follows_the_run_through_the_row_to_the_worker(db_sessio
     stored = await session.get(AgentRun, run.id)
     await session.refresh(stored)
     assert stored.traceparent == expected
-
-    assert await run_agent_job(make_ctx(session_maker), str(run.id)) == "completed"
-
-    worker_span = _span("agent_run")
-    assert worker_span.context.trace_id == request_span.get_span_context().trace_id
-    assert worker_span.parent.span_id == request_span.get_span_context().span_id
-    assert worker_span.attributes["worker_id"] == "worker-a"
+    assert request_span.get_span_context().trace_id
 
 
 def test_request_context_middleware_joins_logs_and_spans() -> None:

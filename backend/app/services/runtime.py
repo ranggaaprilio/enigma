@@ -8,12 +8,10 @@ of three interfaces:
 - ``EventBus``    -- topic fan-out from a run (or a user's notifications) to stream subscribers.
 - ``RunLock``     -- mutual exclusion keyed by an arbitrary string (e.g. "one run per workspace").
 
-The in-memory implementations serve ``RUN_EXECUTION_MODE=inline`` (one process does
-everything). In ``queue`` mode runs execute on worker processes (Epic 02), so the bus is
-``RedisEventBus``: a worker publishes run events and an API replica's WebSocket receives them,
-and stop signals travel the other way. The registry stays process-local in both modes -- a
-worker registers the runs *it* executes -- and across replicas the lock is backed by a Postgres
-advisory lock plus the partial unique index (see ``AgentService.create_run``).
+The in-memory implementations are the only ones in use: one process executes every run (Plan 13
+removed queue mode; ``RedisEventBus`` is left unused until step D2 deletes it). The lock is also
+backed by a Postgres advisory lock plus the partial unique index (see
+``AgentService.create_run``).
 
 Deliberately *not* behind this seam: ``openhands_tools._BRIDGES``. Each bridge holds the event
 loop of the run that owns it so OpenHands' worker thread can call back into it; it lives and
@@ -30,9 +28,6 @@ from uuid import UUID
 
 import structlog
 from redis.asyncio import Redis
-
-from app.core.config import get_settings
-from app.services.redis import redis_client_options
 
 logger = structlog.get_logger(__name__)
 
@@ -313,13 +308,7 @@ class InMemoryRunLock:
 
 
 def _default_event_bus() -> EventBus:
-    settings = get_settings()
-    if settings.run_execution_mode == "queue":
-        return RedisEventBus(
-            Redis.from_url(
-                settings.redis_url, decode_responses=True, **redis_client_options(settings)
-            )
-        )
+    # One process executes every run (Plan 13), so its events never leave it.
     return InMemoryEventBus()
 
 

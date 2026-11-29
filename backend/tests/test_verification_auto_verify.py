@@ -19,7 +19,7 @@ from app.services.verification import agent_link
 from tests.test_verification_agent_link import _agent_run, _test_command
 from tests.test_verification_api import db_session, make_user_workspace  # noqa: F401
 
-SETTINGS = Settings(run_execution_mode="inline")
+SETTINGS = Settings()
 
 
 @pytest.fixture

@@ -39,12 +39,10 @@ from app.models import AgentEvent, AgentRun, CommandRun  # noqa: E402
 from app.services.agents import AgentRuntime, AgentService, event_payload  # noqa: E402
 from app.services.commands import command_status_frame  # noqa: E402
 from app.services.runtime import InMemoryEventBus  # noqa: E402
-from app.worker import run_agent_job  # noqa: E402
 from tests.run_fixtures import (  # noqa: E402
-    FakeDispatcher,
     db_session,
-    make_ctx,
-    queue_settings,
+    hold_runs,
+    inline_settings,
     seed,
     seed_run,
 )
@@ -132,15 +130,15 @@ def test_websocket_context_releases_the_gauge_when_the_handler_raises() -> None:
     assert _ws_open("boom") == before
 
 
-async def test_create_run_stamps_the_bound_request_id(db_session):
+async def test_create_run_stamps_the_bound_request_id(db_session, monkeypatch):
+    hold_runs(monkeypatch)
     session, session_maker = db_session
     user, workspace = await seed(session)
     service = AgentService(
         session,
         session_maker,
-        queue_settings(),
+        inline_settings(),
         runtime=AgentRuntime(bus=InMemoryEventBus()),
-        dispatcher=FakeDispatcher(),
     )
     structlog.contextvars.bind_contextvars(request_id="req-create")
     try:
@@ -153,14 +151,18 @@ async def test_create_run_stamps_the_bound_request_id(db_session):
     assert stored.request_id == "req-create"
 
 
-async def test_worker_frames_carry_the_run_request_id(db_session):
-    """API → row → worker → stream: every live frame of the run carries the creating id."""
+async def test_run_frames_carry_the_run_request_id(db_session):
+    """API → row → run task → stream: every live frame of the run carries the creating id."""
     session, session_maker = db_session
     run = await seed_run(session, request_id="req-e2e")
-    ctx = make_ctx(session_maker)
-    queue = ctx["agent_runtime"].subscribe(run.id)
+    runtime = AgentRuntime(bus=InMemoryEventBus())
+    queue = runtime.subscribe(run.id)
+    service = AgentService(session, session_maker, inline_settings(), runtime=runtime)
 
-    assert await run_agent_job(ctx, str(run.id)) == "completed"
+    # Its own task, as create_run starts it: the run's context never leaks into the caller's.
+    await asyncio.create_task(service._execute_run(run.id, asyncio.Event()))
+    await session.refresh(run)
+    assert run.status == "completed"
 
     frames = []
     while True:
@@ -170,5 +172,5 @@ async def test_worker_frames_carry_the_run_request_id(db_session):
             break
     assert frames, "the run published no frames"
     assert {frame.get("request_id") for frame in frames} == {"req-e2e"}
-    # The job's own task context was bound; the test's context never was.
+    # The run's own task context was bound; the test's context never was.
     assert current_request_id() is None

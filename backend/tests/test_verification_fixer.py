@@ -18,7 +18,6 @@ from app.models import AgentRun, VerificationRun
 from app.services.agents import AgentConfigurationError, AgentRunAlreadyActiveError
 from app.services.budgets import BudgetExceededError
 from app.services.capacity import RunCapacityExceededError
-from app.services.jobs import RunQueueUnavailableError
 from app.services.sandbox.base import RuntimeCommandResult
 from app.services.verification.fixer import (
     AgentFixer,
@@ -265,7 +264,6 @@ def test_fix_prompt_carries_plan_command_and_failure_output() -> None:
         BudgetExceededError("workspace", "monthly"),
         RunCapacityExceededError("team", retry_after=30),
         AgentConfigurationError("no llm"),
-        RunQueueUnavailableError(),
         WorkspaceAccessDeniedError(),
     ],
     ids=lambda e: type(e).__name__,

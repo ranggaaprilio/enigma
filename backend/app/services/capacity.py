@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.metrics import run_capacity_rejections_total, run_queue_depth
+from app.core.metrics import run_capacity_rejections_total
 from app.models import AgentRun, CommandRun, Workspace
 
 ACTIVE_RUN_STATUSES = ("thinking", "executing")
@@ -89,20 +89,6 @@ async def waiting_run_counts(session: AsyncSession) -> tuple[int, int]:
         )
     )
     return waiting_agents or 0, waiting_commands or 0
-
-
-async def enforce_queue_depth(session: AsyncSession, settings: Settings) -> None:
-    """Refuse new runs while too many queued runs wait for a worker (queue mode only).
-
-    Unlocked on purpose: a soft brake, not an invariant, so a burst may overshoot slightly.
-    """
-    if settings.run_execution_mode != "queue" or not settings.run_queue_max_depth:
-        return
-    waiting_agents, waiting_commands = await waiting_run_counts(session)
-    depth = waiting_agents + waiting_commands
-    run_queue_depth.set(depth)
-    if depth >= settings.run_queue_max_depth:
-        raise _reject("queue", settings)
 
 
 async def run_capacity_exceeded_handler(_request: Request, exc: Exception) -> JSONResponse:

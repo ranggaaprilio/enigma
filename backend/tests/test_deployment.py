@@ -169,8 +169,18 @@ def test_frontend_nginx_cache_busts_on_release():
 
 def test_compose_keeps_building_the_dev_targets():
     compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
-    for service in ("backend", "worker", "preview-proxy", "frontend"):
+    for service in ("backend", "preview-proxy", "frontend"):
         assert compose["services"][service]["build"].get("target") == "dev", service
+
+
+def test_compose_runs_no_worker_and_forwards_no_execution_mode():
+    """Plan 13 D1: the API runs every run. A leftover RUN_EXECUTION_MODE=queue fails startup."""
+    for path in (REPO / "docker-compose.yml", REPO / "docker-compose.opensandbox.yml"):
+        compose = yaml.safe_load(path.read_text())
+        assert "worker" not in compose["services"], path.name
+        assert "worker_venv" not in (compose.get("volumes") or {}), path.name
+    backend = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["backend"]
+    assert "RUN_EXECUTION_MODE" not in backend["environment"]
 
 
 def _socket_mounts(service: dict) -> list[str]:
@@ -188,7 +198,7 @@ def test_base_compose_never_mounts_the_container_daemon_socket():
 
 OPENSANDBOX_OVERRIDE = REPO / "docker-compose.opensandbox.yml"
 OPENSANDBOX_DEPLOY = REPO / "deploy" / "opensandbox"
-OPENSANDBOX_CLIENTS = ("backend", "worker", "preview-proxy")
+OPENSANDBOX_CLIENTS = ("backend", "preview-proxy")
 OPENSANDBOX_CONNECTION = (
     "OPENSANDBOX_API_URL",
     "OPENSANDBOX_API_KEY",
@@ -237,13 +247,10 @@ def test_base_compose_forwards_the_opensandbox_settings():
         env = services[name]["environment"]
         for key in OPENSANDBOX_CONNECTION:
             assert env[key] == f"${{{key}:-}}", (name, key)
-    for name in ("backend", "worker"):
-        env = services[name]["environment"]
-        for key in OPENSANDBOX_SANDBOX_SETTINGS:
-            assert key in env, (name, key)
-        assert env["OPENSANDBOX_SANDBOX_IMAGE"] == (
-            "${OPENSANDBOX_SANDBOX_IMAGE:-enigma-sandbox:latest}"
-        )
+    env = services["backend"]["environment"]
+    for key in OPENSANDBOX_SANDBOX_SETTINGS:
+        assert key in env, key
+    assert env["OPENSANDBOX_SANDBOX_IMAGE"] == "${OPENSANDBOX_SANDBOX_IMAGE:-enigma-sandbox:latest}"
 
 
 def test_opensandbox_override_gives_the_socket_only_to_the_server():
@@ -287,8 +294,7 @@ def test_opensandbox_override_makes_it_the_default_for_enigmas_services():
             assert env[key].startswith(f"${{{key}:?"), (name, key)
         depends = _opensandbox_override()["services"][name]["depends_on"]
         assert depends["opensandbox-server"] == {"condition": "service_healthy"}, name
-    for name in ("backend", "worker"):
-        assert _opensandbox_env(name)["OPENSANDBOX_UPKEEP"] == "${OPENSANDBOX_UPKEEP:-true}"
+    assert _opensandbox_env("backend")["OPENSANDBOX_UPKEEP"] == "${OPENSANDBOX_UPKEEP:-true}"
 
 
 def test_only_enigmas_sandbox_clients_join_the_opensandbox_network():
@@ -427,11 +433,11 @@ def test_opensandbox_egress_reaches_only_the_one_server():
 
 
 def test_the_sandbox_egress_policy_reaches_the_services_that_create_sandboxes():
-    """The egress policy is read from .env by compose and must reach the backend and worker --
+    """The egress policy is read from .env by compose and must reach the backend --
     under its new name or the deprecated DAYTONA_* one -- with and without the OpenSandbox
     override; a dropped setting would silently leave sandboxes with open egress."""
     base = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
-    for service in ("backend", "worker"):
+    for service in ("backend",):
         for env in (base[service]["environment"], _opensandbox_env(service)):
             assert env["SANDBOX_NETWORK_BLOCK_ALL"] == (
                 "${SANDBOX_NETWORK_BLOCK_ALL:-${DAYTONA_NETWORK_BLOCK_ALL:-false}}"
@@ -501,8 +507,9 @@ def test_services_route_to_their_deployment(manifests, name):
 
 def test_cluster_runs_inline_outside_local(manifests):
     config = _config(manifests)
-    # Single team, self-hosted (Plan 13): the API executes the runs; there is no worker.
-    assert config["RUN_EXECUTION_MODE"] == "inline"
+    # Single team, self-hosted (Plan 13): the API executes the runs; there is no worker, and
+    # the setting itself is gone (a leftover one is logged as removed on every start).
+    assert "RUN_EXECUTION_MODE" not in config
     assert config["ENVIRONMENT"] != "local"
 
 

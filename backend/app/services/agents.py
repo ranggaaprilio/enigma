@@ -3,11 +3,10 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
-from typing import NamedTuple
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -18,7 +17,6 @@ from app.core.metrics import (
     llm_request_seconds,
     llm_time_to_first_token_seconds,
     observe_llm_usage,
-    observe_queue_wait,
     observe_run_finished,
     observe_run_start,
 )
@@ -31,15 +29,7 @@ from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenA
 from app.services.agent_tools import WorkspaceTools
 from app.services.audit import AuditLogService
 from app.services.budgets import BudgetService
-from app.services.capacity import ACTIVE_RUN_STATUSES, enforce_queue_depth, enforce_run_caps
-from app.services.jobs import (
-    ENQUEUE_FAILED,
-    JOB_TIMEOUT,
-    RunDispatcher,
-    RunQueueUnavailableError,
-    get_run_dispatcher,
-)
-from app.services.leases import db_now, lease_deadline
+from app.services.capacity import ACTIVE_RUN_STATUSES, enforce_run_caps
 from app.services.notifications import NotificationService
 from app.services.repositories import RepositoryService
 from app.services.runtime import (
@@ -85,13 +75,6 @@ class AgentSessionNotFoundError(Exception):
 
 class AgentSessionArchivedError(Exception):
     pass
-
-
-class RunClaim(NamedTuple):
-    # "claimed" | "already_claimed" (active, owned by an earlier delivery) | "already_terminal"
-    # | "missing"
-    outcome: str
-    working_dir: str | None = None
 
 
 class AgentRuntime:
@@ -269,22 +252,12 @@ class AgentService:
         settings: Settings,
         runtime: AgentRuntime = agent_runtime,
         run_lock: RunLock = default_run_lock,
-        dispatcher: RunDispatcher | None = None,
-        leave_active_on_cancel: bool = False,
     ) -> None:
         self.session = session
         self.session_maker = session_maker
         self.settings = settings
         self.runtime = runtime
         self.run_lock = run_lock
-        self._dispatcher = dispatcher
-        # On a worker a cancel means shutdown or timeout, never a user stop: leave the row active
-        # for whoever handles that (the shutdown sweep, the timeout handler) to finish it.
-        self.leave_active_on_cancel = leave_active_on_cancel
-
-    @property
-    def dispatcher(self) -> RunDispatcher:
-        return self._dispatcher if self._dispatcher is not None else get_run_dispatcher()
 
     async def _find_active_run_id(self, workspace_id: UUID) -> UUID | None:
         active = await self.session.execute(
@@ -324,9 +297,8 @@ class AgentService:
             if await self._find_active_run_id(workspace.id) is not None:
                 raise AgentRunAlreadyActiveError
 
-            # Fair use (Epic 06): team/global concurrency caps, then queue backpressure.
+            # Fair use (Epic 06): team/global concurrency caps.
             await enforce_run_caps(self.session, self.settings, workspace)
-            await enforce_queue_depth(self.session, self.settings)
 
             provider = await provider_for_run(self.session, self.settings)
             run = AgentRun(
@@ -374,136 +346,24 @@ class AgentService:
             metadata={"provider": run.provider, "model": run.model},
         )
 
-        if self.settings.run_execution_mode == "queue":
-            await self._enqueue_run(run)
-            return run
-
         stop_event = asyncio.Event()
         task = asyncio.create_task(self._execute_run(run.id, stop_event, working_dir))
         self.runtime.register_run(run.id, task, stop_event)
         return run
-
-    async def _enqueue_run(self, run: AgentRun) -> None:
-        run.enqueued_at = datetime.now(UTC)
-        self.session.add(run)
-        await self.session.commit()
-        try:
-            await self.dispatcher.enqueue_agent_run(run.id)
-        except Exception as error:
-            # The committed `thinking` row would otherwise block the workspace forever.
-            await self.fail_active_run(
-                run.id, ENQUEUE_FAILED, "The run could not be queued for execution."
-            )
-            raise RunQueueUnavailableError from error
-        await self.session.refresh(run)
-
-    async def claim_run(self, run_id: UUID, worker_id: str, attempt: int) -> RunClaim:
-        """Atomically take ownership of a queued run; at most one delivery ever wins.
-
-        ``claimed_at IS NULL`` is the guard: arq delivers at least once, but only the first
-        claim of an active run succeeds, so a redelivered job can never re-run the agent.
-        The claim also takes the run's lease, which the worker then keeps renewing.
-        """
-        async with self.session_maker() as session:
-            claimed = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == run_id,
-                    AgentRun.status.in_(ACTIVE_RUN_STATUSES),
-                    AgentRun.claimed_at.is_(None),
-                )
-                .values(
-                    claimed_at=datetime.now(UTC),
-                    worker_id=worker_id,
-                    attempt=attempt,
-                    heartbeat_at=db_now(),
-                    lease_expires_at=lease_deadline(self.settings.run_lease_seconds),
-                )
-                .returning(AgentRun.working_dir, AgentRun.enqueued_at, AgentRun.claimed_at)
-            )
-            row = claimed.first()
-            if row is not None:
-                await session.commit()
-                observe_queue_wait("agent", row.enqueued_at, row.claimed_at)
-                return RunClaim("claimed", row.working_dir)
-            status = await session.scalar(select(AgentRun.status).where(AgentRun.id == run_id))
-            if status is None:
-                return RunClaim("missing")
-            if status in ACTIVE_RUN_STATUSES:
-                return RunClaim("already_claimed")
-            return RunClaim("already_terminal")
-
-    async def renew_lease(self, run_id: UUID, worker_id: str) -> bool:
-        """Extend the lease of a run this worker owns; False once it is no longer ours to run.
-
-        Only the owning worker matches, and only while the run is active: the reaper never takes
-        over a live lease, and an owner can never revive a run that was already ended.
-        """
-        async with self.session_maker() as session:
-            renewed = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == run_id,
-                    AgentRun.worker_id == worker_id,
-                    AgentRun.status.in_(ACTIVE_RUN_STATUSES),
-                )
-                .values(
-                    heartbeat_at=db_now(),
-                    lease_expires_at=lease_deadline(self.settings.run_lease_seconds),
-                )
-                .returning(AgentRun.id)
-            )
-            if renewed.scalar_one_or_none() is None:
-                return False
-            await session.commit()
-            return True
-
-    async def execute_claimed_run(
-        self,
-        run_id: UUID,
-        working_dir: str | None,
-        stop_event: asyncio.Event,
-        timeout_seconds: float,
-    ) -> str:
-        """Run a claimed job to its end on this worker; returns the run's final status."""
-        try:
-            async with asyncio.timeout(timeout_seconds):
-                await self._execute_run(run_id, stop_event, working_dir)
-        except TimeoutError:
-            await self.fail_active_run(
-                run_id, JOB_TIMEOUT, f"The run exceeded its {timeout_seconds:g}s time limit."
-            )
-            return JOB_TIMEOUT
-        async with self.session_maker() as session:
-            status = await session.scalar(select(AgentRun.status).where(AgentRun.id == run_id))
-        return status or "missing"
 
     async def fail_active_run(
         self,
         run_id: UUID,
         reason: str,
         message: str,
-        *,
-        lease_expired: bool = False,
-        unclaimed: bool = False,
     ) -> bool:
         """End a still-active run as ``error``/``reason``; a no-op if it already finished.
 
         The UPDATE is conditional on the run being active, so it never overwrites a terminal
-        status written concurrently (e.g. a stop). ``lease_expired`` (the reaper, a redelivered
-        job) additionally requires that no worker holds a live lease *at write time* -- it ran
-        out, or was never stamped (claimed before leases existed) -- so a renewal that raced the
-        check wins. ``unclaimed`` (the lost-job reaper) requires that no worker has claimed the
-        run, so a claim that raced the check wins. Returns whether this call ended the run.
+        status written concurrently (e.g. a stop). Returns whether this call ended the run.
         """
         async with self.session_maker() as session:
             conditions = [AgentRun.id == run_id, AgentRun.status.in_(ACTIVE_RUN_STATUSES)]
-            if lease_expired:
-                conditions.append(
-                    or_(AgentRun.lease_expires_at.is_(None), AgentRun.lease_expires_at < db_now())
-                )
-            if unclaimed:
-                conditions.append(AgentRun.claimed_at.is_(None))
             result = await session.execute(
                 update(AgentRun)
                 .where(*conditions)
@@ -1126,9 +986,9 @@ class AgentService:
                             session, run, baseline, worktree_path=working_dir
                         )
             except asyncio.CancelledError:
-                if lifecycle.draining or self.leave_active_on_cancel:
-                    # Shutdown (or a worker-side timeout) cancelled us: leave the row active for
-                    # the reconciliation sweep / timeout handler to record why it ended.
+                if lifecycle.draining:
+                    # Shutdown cancelled us: leave the row active for the reconciliation sweep
+                    # to record why it ended.
                     raise
                 await self._mark_stopped(run_id)
             except Exception as error:

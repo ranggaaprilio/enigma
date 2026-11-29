@@ -11,11 +11,9 @@ while a single backend replica runs at a time (see
 docs/horizontal-scale/01-stateless-control-plane.md). Shutdown passes ``run_ids`` -- the runs
 this process owned -- so it never touches another live replica's work.
 
-In ``RUN_EXECUTION_MODE=queue`` (Epic 02) the API owns no runs and skips the unscoped sweep;
-each worker passes its own ``worker_id`` instead, reclaiming only the runs it claimed. Spec
-phases are then advanced by DB-driven finalizer jobs, so a worker sweep leaves them alone.
-Runs whose worker never comes back are ended by their expired leases (Epic 04,
-``app.services.reaper``), so this sweep only speeds up the common restart case.
+Queue mode (Epic 02) and its workers were removed by Plan 13 step D1: the API runs every run,
+so this sweep is the only one. The ``worker_id`` scope below is a leftover of the per-worker
+sweep that step D2 removes.
 """
 
 from collections.abc import Collection

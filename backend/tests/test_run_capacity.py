@@ -1,8 +1,7 @@
-"""Epic 06: per-team and global concurrent-run caps, and queue-depth backpressure."""
+"""Epic 06: per-team and global concurrent-run caps."""
 
 import asyncio
 import json
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -10,18 +9,16 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
-from app.models import AgentRun, CommandRun, CustomCommand, Project, Team, User, Workspace
+from app.models import AgentRun, Project, Team, User, Workspace
 from app.services.agents import ACTIVE_RUN_STATUSES, AgentRuntime, AgentService
 from app.services.capacity import RunCapacityExceededError, run_capacity_exceeded_handler
-from app.services.commands import CommandRuntime, CommandService
 from app.services.runtime import InMemoryEventBus, InMemoryRunRegistry
 from tests.run_fixtures import (
-    FakeDaytona,
-    FakeDispatcher,
     db_session,
+    hold_runs,
+    inline_settings,
     make_run,
     make_user_and_workspace,
-    queue_settings,
 )
 
 __all__ = ["db_session"]
@@ -31,10 +28,15 @@ def agent_service(session, session_maker, **overrides) -> AgentService:
     return AgentService(
         session,
         session_maker,
-        queue_settings(**overrides),
+        inline_settings(**overrides),
         runtime=AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-        dispatcher=FakeDispatcher(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _held_runs(monkeypatch):
+    # An admitted run must stay active and never race the test (see run_fixtures.hold_runs).
+    hold_runs(monkeypatch)
 
 
 async def make_team(session, user: User) -> Team:
@@ -61,24 +63,6 @@ async def active_run_count(session) -> int:
     return await session.scalar(
         select(func.count(AgentRun.id)).where(AgentRun.status.in_(ACTIVE_RUN_STATUSES))
     )
-
-
-async def queue_depth(session) -> int:
-    agents = await session.scalar(
-        select(func.count(AgentRun.id)).where(
-            AgentRun.status.in_(ACTIVE_RUN_STATUSES),
-            AgentRun.enqueued_at.is_not(None),
-            AgentRun.claimed_at.is_(None),
-        )
-    )
-    commands = await session.scalar(
-        select(func.count(CommandRun.id)).where(
-            CommandRun.status == "running",
-            CommandRun.enqueued_at.is_not(None),
-            CommandRun.claimed_at.is_(None),
-        )
-    )
-    return agents + commands
 
 
 # ---------------------------------------------------------------------------
@@ -194,88 +178,6 @@ async def test_global_cap_admits_a_run_below_the_limit(db_session):
 
 
 # ---------------------------------------------------------------------------
-# Queue-depth backpressure
-# ---------------------------------------------------------------------------
-
-
-async def test_queue_backpressure_rejects_when_unclaimed_runs_reach_the_threshold(db_session):
-    session, session_maker = db_session
-    other_user, other = await seed_workspace(session)
-    user, workspace = await seed_workspace(session)
-    waiting = make_run(other_user, other, "thinking")
-    waiting.enqueued_at = datetime.now(UTC)
-    session.add(waiting)
-    await session.flush()
-    depth = await queue_depth(session)
-
-    with pytest.raises(RunCapacityExceededError) as exc:
-        await agent_service(session, session_maker, run_queue_max_depth=depth).create_run(
-            workspace.id, user.id, "hello"
-        )
-    assert exc.value.scope == "queue"
-
-
-async def test_claimed_runs_are_not_queue_depth(db_session):
-    session, session_maker = db_session
-    other_user, other = await seed_workspace(session)
-    user, workspace = await seed_workspace(session)
-    running = make_run(other_user, other, "executing")
-    running.enqueued_at = datetime.now(UTC)
-    running.claimed_at = datetime.now(UTC)
-    session.add(running)
-    await session.flush()
-    max_depth = await queue_depth(session) + 1
-
-    run = await agent_service(session, session_maker, run_queue_max_depth=max_depth).create_run(
-        workspace.id, user.id, "hello"
-    )
-    assert run.status == "thinking"
-
-
-async def test_inline_mode_ignores_queue_backpressure(db_session):
-    session, session_maker = db_session
-    other_user, other = await seed_workspace(session)
-    user, workspace = await seed_workspace(session)
-    waiting = make_run(other_user, other, "thinking")
-    waiting.enqueued_at = datetime.now(UTC)
-    session.add(waiting)
-    await session.flush()
-
-    service = agent_service(
-        session, session_maker, run_execution_mode="inline", run_queue_max_depth=1
-    )
-    run = await service.create_run(workspace.id, user.id, "hello")
-    task = service.runtime.registry.get_task(run.id)
-    assert task is not None
-    await task
-
-
-async def test_command_runs_are_refused_under_queue_backpressure(db_session):
-    session, session_maker = db_session
-    other_user, other = await seed_workspace(session)
-    user, workspace = await seed_workspace(session)
-    waiting = make_run(other_user, other, "thinking")
-    waiting.enqueued_at = datetime.now(UTC)
-    session.add(waiting)
-    command = CustomCommand(workspace_id=workspace.id, name="ls", command="ls")
-    session.add(command)
-    await session.flush()
-    depth = await queue_depth(session)
-
-    service = CommandService(
-        session,
-        session_maker,
-        queue_settings(run_queue_max_depth=depth),
-        runtime=CommandRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-        sandbox_runtime=FakeDaytona(),
-        dispatcher=FakeDispatcher(),
-    )
-    with pytest.raises(RunCapacityExceededError) as exc:
-        await service.create_run(workspace.id, command.id, user.id, confirmed=True)
-    assert exc.value.scope == "queue"
-
-
-# ---------------------------------------------------------------------------
 # HTTP mapping
 # ---------------------------------------------------------------------------
 
@@ -326,7 +228,6 @@ async def _race_two_creates(settings: Settings, team: bool) -> list[str]:
                     maker,
                     settings,
                     runtime=AgentRuntime(InMemoryRunRegistry(), InMemoryEventBus()),
-                    dispatcher=FakeDispatcher(),
                 )
                 await start.wait()
                 try:
@@ -360,12 +261,12 @@ async def _race_two_creates(settings: Settings, team: bool) -> list[str]:
 
 
 async def test_team_cap_holds_across_two_replicas():
-    results = await _race_two_creates(queue_settings(run_cap_per_team=1), team=True)
+    results = await _race_two_creates(inline_settings(run_cap_per_team=1), team=True)
     assert results == ["admitted", "team"]
 
 
 async def test_global_cap_holds_across_two_replicas():
-    results = await _race_two_creates(queue_settings(), team=False)
+    results = await _race_two_creates(inline_settings(), team=False)
     assert results == ["admitted", "global"]
 
 

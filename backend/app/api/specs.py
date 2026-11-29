@@ -28,7 +28,6 @@ from app.services.access import WorkspaceAccessDeniedError
 from app.services.agents import AgentConfigurationError, AgentRunAlreadyActiveError
 from app.services.budgets import BudgetExceededError
 from app.services.github_client import GitHubApiError
-from app.services.jobs import RunQueueUnavailableError
 from app.services.repositories import (
     GitCommandError,
     PullRequestsUnsupportedError,
@@ -338,8 +337,6 @@ async def verify_spec_implement(
     """(Re)run verification of the ``implement`` phase while it awaits review."""
     try:
         run = await service.verify_implement(workspace_id, workflow_id, current_user.id)
-    except RunQueueUnavailableError:
-        raise  # the global handler answers 503
     except Exception as error:  # noqa: BLE001
         raise _map_spec_error(error) from None
     return VerificationRunResponse.model_validate(run)

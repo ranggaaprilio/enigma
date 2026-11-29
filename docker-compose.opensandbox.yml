@@ -3,14 +3,13 @@
 #
 #   ./sandbox/build-local-image.sh          # once: builds enigma-sandbox:latest
 #   podman compose -f docker-compose.yml -f docker-compose.opensandbox.yml up   # npm run dev:opensandbox
-#   # queue mode: add --profile queue
 #
 # .env needs OPENSANDBOX_API_KEY and OPENSANDBOX_EXECD_TOKEN_KEY (long random values) and
 # METRICS_TOKEN. On Podman machine or Docker Desktop (macOS, Windows) also set
 # OPENSANDBOX_SERVER_CONFIG=sandbox.compose-desktop.toml (see that file for why).
 #
 # SECURITY: the server holds the container daemon socket, which is root-equivalent on the host.
-# It is the only service that gets it: backend, worker and preview proxy reach sandboxes through
+# It is the only service that gets it: backend and preview proxy reach sandboxes through
 # the server's API and each sandbox's execd, with a per-sandbox token. The server publishes no
 # host port. Sandbox ports are published on the gateway of the `opensandbox` network (Linux) or
 # on the host's loopback (desktop). Those are host addresses: OpenSandbox sandboxes cannot reach
@@ -67,12 +66,6 @@ services:
     restart: unless-stopped
 
   backend:
-    environment:
-      <<: *opensandbox-client
-      OPENSANDBOX_UPKEEP: ${OPENSANDBOX_UPKEEP:-true}
-    depends_on: *opensandbox-wait
-    networks: [default, opensandbox]
-  worker:
     environment:
       <<: *opensandbox-client
       OPENSANDBOX_UPKEEP: ${OPENSANDBOX_UPKEEP:-true}

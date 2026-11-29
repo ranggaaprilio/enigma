@@ -114,8 +114,7 @@ async def create_verification_run(
             detail="Workspace already has an active verification run",
         ) from None
 
-    # Off-request from here: an in-process task (inline) or a worker job (queue). A queue
-    # failure ends the run and surfaces as 503 via the global RunQueueUnavailableError handler.
+    # Off-request from here: an in-process task registered for the shutdown drain.
     await start_verification_run(run.id, settings)
     return VerificationRunDetailResponse(
         **VerificationRunResponse.model_validate(run).model_dump(), evidence=[]

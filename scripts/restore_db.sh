@@ -5,8 +5,8 @@
 # By default it restores into a scratch database (<db>_restore_check), which leaves the live one
 # alone. That is how a backup gets tested: restore it, then look at alembic_version and the row
 # counts this script prints. The dump is validated before anything is dropped. The only other
-# allowed target is the live database itself, and that takes --replace-live (stop backend and
-# worker first); --yes never implies it.
+# allowed target is the live database itself, and that takes --replace-live (stop the backend
+# first); --yes never implies it.
 #
 # Usage:
 #   ./scripts/restore_db.sh backups/execute_dashboard-20261008T000000Z.dump
@@ -71,7 +71,7 @@ ${CONTAINER_RUNTIME} exec -i "${POSTGRES_CONTAINER}" pg_restore --list <"${DUMP}
   || { echo "ERROR: ${DUMP} is not a readable pg_dump custom-format archive."; exit 1; }
 
 if [[ "${REPLACE_LIVE}" == "1" ]]; then
-  echo "!! '${TARGET}' is the LIVE database. Stop backend and worker first; take a fresh"
+  echo "!! '${TARGET}' is the LIVE database. Stop the backend first; take a fresh"
   echo "!! ./scripts/backup_db.sh before replacing it."
   # Replacing live data always asks, even with --yes.
   read -r -p "Type the database name to replace it: " reply
