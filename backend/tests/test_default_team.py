@@ -261,16 +261,15 @@ async def _lead_who_is_not_admin(session, owner, team):
     return lead, svc
 
 
-async def test_a_lead_adds_to_a_single_team_project_as_project_viewer_only(session):
+async def test_a_lead_cannot_add_someone_who_is_not_in_the_project(session):
     owner = await make_user(session, role="owner")
-    team = await insert_defaults(session, owner)
+    team = await insert_defaults(session, owner)  # even with one team: an admin's call
     lead, svc = await _lead_who_is_not_admin(session, owner, team)
     newcomer = await make_user(session)
 
-    await svc.add_team_member_by_email(team.id, lead.id, newcomer.email, "member")
-
-    projects, teams = await memberships(session, newcomer.id)
-    assert ([m.role for m in projects], [m.role for m in teams]) == (["viewer"], ["member"])
+    with pytest.raises(ProjectMembershipRequiredError):
+        await svc.add_team_member_by_email(team.id, lead.id, newcomer.email, "member")
+    assert await memberships(session, newcomer.id) == ([], [])
 
 
 async def test_a_lead_cannot_add_to_a_project_with_several_teams(session):

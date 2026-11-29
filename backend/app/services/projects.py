@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.project import Project, ProjectMember, Team, TeamMember
@@ -37,7 +37,7 @@ class TeamMemberUserNotFoundError(Exception):
 
 
 class ProjectMembershipRequiredError(Exception):
-    """A team lead cannot add someone to a project with several teams: an admin must."""
+    """Only a project admin can add someone to the project; a team lead cannot."""
 
 
 # A team role implies at least this project role: a project membership is what lets a team
@@ -384,9 +384,10 @@ class SqlAlchemyProjectService:
 
         - A project admin may write the project row: a missing one at the role the team role
           needs, an existing one only ever raised (adding to a team never takes access away).
-        - A team lead who is not a project admin never changes an existing project row, and may
-          add a missing one (as ``viewer``, enough to reach the team) only while the project has
-          this one team, where project access shows nothing beyond the team.
+        - A team lead who is not a project admin never writes a project row: they can add
+          someone who is already in the project, and anyone else needs an admin first. (A row
+          created on a lead's say-so would outlive the reason for it -- a second team, or the
+          person leaving this one -- and keep showing them the whole project.)
         """
         team = await self._require_team_write(team_id, actor_id)
         actor_is_admin = (
@@ -415,12 +416,7 @@ class SqlAlchemyProjectService:
         ).scalar_one_or_none()
         if project_member is None:
             if not actor_is_admin:
-                team_count = await self.session.scalar(
-                    select(func.count()).select_from(Team).where(Team.project_id == team.project_id)
-                )
-                if team_count != 1:
-                    raise ProjectMembershipRequiredError
-                wanted = "viewer"
+                raise ProjectMembershipRequiredError
             self.session.add(
                 ProjectMember(project_id=team.project_id, user_id=user.id, role=wanted)
             )
