@@ -1,14 +1,19 @@
 # Deploying Enigma (Kubernetes)
 
-Production topology for the horizontally scaled control plane (Epic 08). The compose file at
-the repo root stays the dev setup; this directory is what runs in a cluster.
+Production topology (Epic 08, reshaped for a single team by Plan 13 step D3). The compose file
+at the repo root stays the dev setup; this directory is what runs in a cluster.
+
+**One API replica runs the work.** The API executes agent, command and verification runs itself;
+there is no worker fleet, no KEDA, and no `RUN_EXECUTION_MODE` (`queue` fails startup). It is pinned to
+`replicas: 1` with a `Recreate` strategy and no autoscaler, because its start-up sweep ends every
+active run (`AGENTS.md` gotcha 17): a second live replica, even for the length of a rolling
+update, would kill the first one's runs. The preview proxy and the frontend still scale.
 
 ```
 deploy/k8s/
   base/                     every tier, environment-neutral (example.com hosts)
     config.yaml             ConfigMap enigma-config (non-secret settings)
-    api.yaml                Deployment + Service + HPA (CPU) + PDB
-    worker.yaml             Deployment + KEDA ScaledObject (queue depth) + TriggerAuthentication
+    api.yaml                Deployment (1 replica, Recreate) + Service
     preview-proxy.yaml      Deployment + Service + HPA (CPU) + PDB
     frontend.yaml           Deployment (nginx static) + Service + PDB
     migrate-job.yaml        Job: alembic upgrade head (pre-deploy)
@@ -23,7 +28,6 @@ validates it with kubeconform, then builds and Trivy-scans both images.
 ## Cluster prerequisites
 
 - Kubernetes ≥ 1.27, a CNI that enforces NetworkPolicy (Calico, Cilium, …), metrics-server.
-- [KEDA](https://keda.sh) ≥ 2.12 (worker autoscaling).
 - ingress-nginx in namespace `ingress-nginx`. The login rate limiter keys on the first
   `X-Forwarded-For` entry. Keep the controller's default `use-forwarded-headers: false`, so a
   client cannot spoof that entry. Also make the controller see **real client IPs**: set
@@ -41,7 +45,7 @@ validates it with kubeconform, then builds and Trivy-scans both images.
   when an overlay sets real ones.
 - Managed **Postgres** (+ optional PgBouncer, epic 05) and **Redis**, outside the cluster.
 - Prometheus in namespace `monitoring` if you scrape `/metrics` (bearer `METRICS_TOKEN`): the
-  API and proxy on their HTTP ports, workers on `METRICS_PORT` (9102). Optionally an
+  API and proxy on their HTTP ports. Optionally an
   OpenTelemetry Collector there too (`OTEL_EXPORTER_OTLP_ENDPOINT`, port 4318); see Epic 09.
 
 ## Secrets
@@ -51,18 +55,17 @@ Nothing secret is in git or in an image layer. Provide these through your secret
 
 | Secret | Key | Used by |
 |---|---|---|
-| `enigma-secrets` | `DATABASE_URL` | API, worker, preview proxy (`postgresql+asyncpg://…`, may be PgBouncer) |
+| `enigma-secrets` | `DATABASE_URL` | API, preview proxy (`postgresql+asyncpg://…`, may be PgBouncer) |
 | | `MIGRATION_DATABASE_URL` | migrate Job: **direct** Postgres, never PgBouncer |
-| | `REDIS_URL` | API, worker |
+| | `REDIS_URL` | API |
 | | `AUTH_SECRET_KEY` | all (≥ 32 chars; the proxy verifies what the API signs) |
 | | `WORKSPACE_ENV_ENCRYPTION_KEY` | all (Fernet; changing it orphans stored credentials) |
 | | `METRICS_TOKEN` | all (required outside `local`) |
-| | `DAYTONA_API_KEY` | API, worker, preview proxy |
-| | `OPENSANDBOX_API_KEY`, `OPENSANDBOX_EXECD_TOKEN_KEY` | API, worker, preview proxy; only with `overlays/opensandbox-external` |
+| | `DAYTONA_API_KEY` | API, preview proxy |
+| | `OPENSANDBOX_API_KEY`, `OPENSANDBOX_EXECD_TOKEN_KEY` | API, preview proxy; only with `overlays/opensandbox-external` |
 | | `OPENAI_API_KEY`, `OPENHANDS_LLM_API_KEY` | optional LLM fallbacks (DB settings win) |
-| `enigma-keda-postgres` | `connection` | KEDA only: libpq URL of a read-only role with `SELECT` on `agent_runs`, `command_runs` |
 
-The preview proxy mounts only the keys it reads; the API, worker and Job get `enigma-secrets`.
+The preview proxy mounts only the keys it reads; the API and the Job get `enigma-secrets`.
 
 **OpenSandbox instead of Daytona (optional).** `overlays/opensandbox-external` layers on
 production: sandboxes run on an OpenSandbox server on a dedicated VM outside the cluster, and one
@@ -73,18 +76,19 @@ reaches the cluster.
 **Evidence screenshots (optional, not yet in the manifests).** Verification observations store a
 PNG in an S3-compatible bucket (AWS S3, R2, ...). To enable them:
 - Set `ARTIFACT_S3_BUCKET` (+ `ARTIFACT_S3_REGION`, and `ARTIFACT_S3_ENDPOINT_URL` for a
-  non-AWS store) on the API and the worker. Without a bucket, screenshots are skipped with a reason.
+  non-AWS store) on the API. Without a bucket, screenshots are skipped with a reason.
 - Add `ARTIFACT_S3_ACCESS_KEY_ID` / `ARTIFACT_S3_SECRET_ACCESS_KEY` to `enigma-secrets`, or use
   workload identity with empty keys.
-- Allow egress from the API and worker to the store in `network-policies.yaml`.
+- Allow egress from the API to the store in `network-policies.yaml`.
 
 Keep the bucket private: images are served only through the authenticated API. Add a
 lifecycle rule to expire `verification/` objects; rows are deleted with their run, objects are not.
 
 ## Release sequence
 
-Every release is **migrate, then roll**. Old and new replicas share the migrated schema for the
-length of the rollout, so a migration must be an *expand* step (add nullable or defaulted
+Every release is **migrate, then roll**. Old preview-proxy and frontend replicas share the
+migrated schema with the new ones for the length of the rollout, and the old API keeps running on
+it until it is replaced, so a migration must be an *expand* step (add nullable or defaulted
 columns, tables, indexes). Drops, renames, type changes and `NOT NULL` tightening ship one
 release later, once no deployed code reads the old shape, marked `# contract: <why>`.
 `backend/tests/test_migration_safety.py` fails the build otherwise.
@@ -109,7 +113,7 @@ kubectl -n enigma delete job enigma-migrate --ignore-not-found
 kubectl apply -k . -l enigma/phase=pre-deploy
 kubectl -n enigma wait --for=condition=complete job/enigma-migrate --timeout=15m
 
-# 2. roll everything else
+# 2. roll everything else -- when no run is active (see "What a rollout looks like")
 kubectl apply -k .
 kubectl -n enigma rollout status deploy/enigma-api
 kubectl -n enigma rollout status deploy/enigma-preview-proxy
@@ -124,17 +128,17 @@ construction.
 
 ## What a rollout looks like
 
-- **API / preview proxy**: `maxUnavailable: 0`, `maxSurge: 1`; a new pod takes traffic only
-  after `/ready` passes. On SIGTERM the old pod answers `/ready` with 503 for
-  `SHUTDOWN_DRAIN_DELAY_SECONDS` (10s; readiness runs every 3s and fails after 2, so the endpoint
-  is removed well inside it), then closes its listener, closes WebSockets with 1012 and drains.
-  Clients reconnect to another pod and backfill from Postgres (epics 03/07). Liveness is `/live`,
-  which checks nothing external, so a database blip never restarts the fleet.
-- **Workers**: `maxSurge: 100%`. New workers take new jobs at once. An old worker stops polling
-  and waits up to `SHUTDOWN_RUN_GRACE_SECONDS=7500` (≥ the 2h05m agent job timeout) for its runs;
-  `terminationGracePeriodSeconds: 7620` covers that plus the shutdown sweep. A rollout or
-  scale-in therefore **never interrupts a run**, but a busy old worker pod can linger for up to
-  about 2h. A worker that dies anyway is covered by leases and the reaper (epic 04).
+- **API**: `Recreate`, so **the API is unavailable for the length of the restart**. On SIGTERM
+  the old pod answers `/ready` with 503 for `SHUTDOWN_DRAIN_DELAY_SECONDS` (10s), refuses new
+  runs, then **waits up to `SHUTDOWN_RUN_GRACE_SECONDS=300` (five minutes) for active runs and
+  ends the rest as `interrupted_by_restart`**; `terminationGracePeriodSeconds: 330` covers both.
+  Only then does the new pod start; its start-up sweep ends anything still marked active.
+  **Deploy when no run is active.** Clients reconnect and backfill from Postgres (epics 03/07).
+  Liveness is `/live`, which checks nothing external, so a database blip never restarts the API
+  (and ends its runs). Five minutes is one setting: raise it if you would rather wait longer
+  than lose a finishing run, at the cost of that much downtime per deploy.
+- **Preview proxy**: `maxUnavailable: 0`, `maxSurge: 1`; a new pod takes traffic only after
+  `/ready` passes, then the old one drains the same way (no runs to wait for).
 - **Frontend**: Vite fingerprints `/assets/*` (served `immutable`); `index.html` is `no-cache`,
   so a reload picks up the release. An asset 404 is never cached, so the brief window where a
   new `index.html` asks an old pod for a new asset heals on the next load. Behind a CDN, keep
@@ -144,42 +148,55 @@ construction.
 
 | Tier | Signal | Bounds | Notes |
 |---|---|---|---|
-| API | CPU 70% of request | 2–10 | scale-down stabilised 5 min, 1 pod / 2 min (each scale-in closes WebSockets) |
+| API | — | exactly 1 | never autoscaled: see the top of this file. Scale it **up** (requests/limits), not out |
 | Preview proxy | CPU 70% | 2–10 | switch to `preview_proxy_active_websockets` once a Prometheus adapter exists |
-| Workers | Postgres: active queued runs ÷ 8 | 1–20 | `WORKER_MAX_JOBS=10`; scale-down stabilised 10 min, 1 pod / 5 min |
 
-Worker scale-to-zero: set `minReplicaCount: 0` in an overlay if a cold start (image pull + boot)
-on the first run after idle is acceptable; KEDA's activation threshold wakes the fleet on the
-first enqueued run. If the trigger itself fails (missing `enigma-keda-postgres`, revoked
-`SELECT`), KEDA's `fallback` holds 4 workers. Alert on `keda_scaler_errors_total` so this does
-not go unnoticed.
+A fresh install starts the proxy at one pod until the HPA's first evaluation (seconds) raises it
+to `minReplicas: 2`.
 
-A fresh install starts the API and proxy at one pod each until the HPA's first evaluation
-(seconds) raises them to `minReplicas: 2`.
-
-Size Postgres connections for the maxima with the default pools: `api_max × 15 + proxy_max × 5
-+ 2 × worker_max × 5`. Workers count **twice**: during a rollout or scale-in, old workers keep
-their pools for up to ~2h while they drain, next to their replacements. Or put PgBouncer in
-front (`DB_PGBOUNCER=true`).
+Size Postgres connections for the maxima with the default pools: `15 (API) + proxy_max × 5`. Or
+put PgBouncer in front (`DB_PGBOUNCER=true`).
 
 ## Resilience checklist
 
-- Two replicas minimum for every served tier, spread across nodes, `PodDisruptionBudget`
-  `maxUnavailable: 1`: losing any single pod leaves the tier serving.
+- Two replicas minimum for the preview proxy and the frontend, spread across nodes,
+  `PodDisruptionBudget` `maxUnavailable: 1`: losing any single pod leaves the tier serving. The
+  API is one pod by design; losing it (node drain, OOM) is downtime plus the end of its active
+  runs, which is why it gets the removed worker's resources (1Gi request, 2Gi limit).
 - Every container: non-root, read-only root filesystem (writable `/tmp` emptyDir), all
   capabilities dropped, no privilege escalation, no service-account token. The namespace
   enforces Pod Security `restricted`.
-- NetworkPolicy: default deny. API and worker egress goes only to kube-dns, Postgres
+- NetworkPolicy: default deny. API egress goes only to kube-dns, Postgres
   (5432/6432) and Redis (6379) on **private** addresses only, and **public** HTTPS (Daytona,
   LLM, GitHub). Private, CGNAT and
   link-local ranges are excluded, so the cluster API server and cloud metadata are unreachable.
   A self-hosted Daytona or LLM on a private IP needs an overlay rule. The proxy has no Redis;
-  `/metrics` is open only to `app.kubernetes.io/name: prometheus` pods in `monitoring`, and
-  that scrape (port 9102, bearer `METRICS_TOKEN`) is the only ingress workers accept. Every
+  `/metrics` is open only to `app.kubernetes.io/name: prometheus` pods in `monitoring`. Every
   egress rule names its destinations. Narrow the Postgres/Redis `to:` from "any private
   address" to your providers' CIDRs in the overlay.
 - Edge: two Ingresses. `enigma` (app + API) caps uploads at 12m and retries 502/503 on another
   pod. `enigma-preview` streams requests and responses, allows 100m bodies, and never retries a
   503 (that is the proxy's self-retrying "Waking preview…" page).
-- The live proof (a rolling deploy under load with zero failed requests and no interrupted
-  runs) is Epic 09's load test.
+- Epic 09's load test proved a rolling deploy with a worker fleet. With one API replica a
+  deploy is a short outage by design; deploy when idle.
+
+## Upgrading a cluster that ran the worker fleet (before Plan 13 step D3)
+
+`kubectl apply -k` does not delete objects that left the manifests. In this order:
+
+1. **Wait until no run is active.** The new API's start-up sweep ends every active run,
+   including runs an old worker is still executing.
+2. Delete what this release removed, by name:
+
+   ```bash
+   kubectl -n enigma delete hpa enigma-api            # left in place it scales the API back to 2
+   kubectl -n enigma delete pdb enigma-api
+   kubectl -n enigma delete deploy enigma-worker
+   kubectl -n enigma delete scaledobject enigma-worker
+   kubectl -n enigma delete triggerauthentication enigma-worker-keda
+   kubectl -n enigma delete networkpolicy enigma-worker
+   kubectl -n enigma delete secret enigma-keda-postgres --ignore-not-found
+   ```
+
+3. Apply as in the release sequence above. KEDA itself can then be uninstalled if nothing else
+   uses it.

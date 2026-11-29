@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import {
-  addTeamMember,
+  addTeamMemberByEmail,
   getProject,
   getTeam,
   listTeamMembers,
@@ -13,6 +13,15 @@ import {
   type TeamResponse,
   type TeamRole,
 } from "../lib/api";
+import { useHome } from "../platform/home";
+
+// Plan 13 D4: what each role grants, next to the choice. Terminal, files and preview stay
+// with a workspace's owner whatever the team role.
+const ROLE_HELP: Record<TeamRole, string> = {
+  viewer: "Reads the team's workspaces and agent transcripts.",
+  member: "Everything a viewer can, and runs agents in the team's workspaces.",
+  lead: "Everything a member can, and adds or removes people.",
+};
 
 export function TeamMembersRoute() {
   const { projectId, teamId } = useParams<{
@@ -23,7 +32,8 @@ export function TeamMembersRoute() {
   const [team, setTeam] = useState<TeamResponse | null>(null);
   const [members, setMembers] = useState<TeamMemberResponse[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [newUserId, setNewUserId] = useState("");
+  const singleTeam = useHome().home.mode === "single";
+  const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<TeamRole>("member");
   const [adding, setAdding] = useState(false);
 
@@ -44,15 +54,20 @@ export function TeamMembersRoute() {
 
   async function handleAddMember(e: FormEvent) {
     e.preventDefault();
-    if (!projectId || !teamId || !newUserId.trim()) return;
+    if (!projectId || !teamId || !newEmail.trim()) return;
     setAdding(true);
     try {
-      const member = await addTeamMember(projectId, teamId, {
-        user_id: newUserId.trim(),
+      // One action: the team membership and the project membership it needs.
+      const member = await addTeamMemberByEmail(projectId, teamId, {
+        email: newEmail.trim(),
         role: newRole,
       });
-      setMembers((prev) => [...prev, member]);
-      setNewUserId("");
+      setMembers((prev) =>
+        prev.some((m) => m.user_id === member.user_id)
+          ? prev.map((m) => (m.user_id === member.user_id ? member : m))
+          : [...prev, member],
+      );
+      setNewEmail("");
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to add member");
@@ -68,7 +83,9 @@ export function TeamMembersRoute() {
         role,
       });
       setMembers((prev) =>
-        prev.map((m) => (m.user_id === userId ? updated : m)),
+        prev.map((m) =>
+          m.user_id === userId ? { ...updated, email: m.email, name: m.name } : m,
+        ),
       );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to update role");
@@ -88,14 +105,18 @@ export function TeamMembersRoute() {
   return (
     <div className="min-h-screen bg-canvas">
       <header className="flex items-center gap-2 border-b border-line bg-panel px-6 py-3 text-sm text-body">
-        <Link to="/" className="hover:text-ink">
-          Projects
-        </Link>
-        <span>/</span>
-        <Link to={`/projects/${projectId}`} className="hover:text-ink">
-          {project?.name}
-        </Link>
-        <span>/</span>
+        {!singleTeam && (
+          <>
+            <Link to="/" className="hover:text-ink">
+              Projects
+            </Link>
+            <span>/</span>
+            <Link to={`/projects/${projectId}`} className="hover:text-ink">
+              {project?.name}
+            </Link>
+            <span>/</span>
+          </>
+        )}
         <Link
           to={`/projects/${projectId}/teams/${teamId}`}
           className="hover:text-ink"
@@ -115,11 +136,16 @@ export function TeamMembersRoute() {
           </div>
         )}
 
-        <form onSubmit={handleAddMember} className="mb-6 flex gap-2">
+        <p className="mb-3 text-sm text-body">
+          Add someone who has already signed up, by the email they registered with.
+        </p>
+        <form onSubmit={handleAddMember} className="mb-2 flex gap-2">
           <input
-            value={newUserId}
-            onChange={(e) => setNewUserId(e.target.value)}
-            placeholder="User ID"
+            type="email"
+            aria-label="Email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            placeholder="name@example.com"
             className="flex-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary/50"
           />
           <select
@@ -139,12 +165,14 @@ export function TeamMembersRoute() {
             {adding ? "Adding…" : "Add"}
           </button>
         </form>
+        <p className="mb-6 text-xs text-muted">{ROLE_HELP[newRole]}</p>
 
         <div className="rounded-xl border border-line bg-panel divide-y divide-line">
           {members.map((m) => (
             <div key={m.id} className="flex items-center gap-3 px-4 py-3">
-              <span className="flex-1 text-sm font-mono text-ink">
-                {m.user_id}
+              <span className="flex-1 text-sm text-ink">
+                {m.email ?? <span className="font-mono">{m.user_id}</span>}
+                {m.name && <span className="ml-2 text-xs text-muted">{m.name}</span>}
               </span>
               <select
                 value={m.role}

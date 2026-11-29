@@ -4,27 +4,19 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.lifecycle import lifecycle
-from app.core.metrics import observe_queue_wait, observe_run_finished, observe_run_start
+from app.core.metrics import observe_run_finished
 from app.core.middleware import current_request_id
 from app.core.tracing import current_traceparent
 from app.models import CommandRun, CustomCommand, Workspace
 from app.services.agent_tools import DangerousCommandError
 from app.services.audit import AuditLogService
-from app.services.capacity import enforce_queue_depth
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
-from app.services.jobs import (
-    ENQUEUE_FAILED,
-    RunDispatcher,
-    RunQueueUnavailableError,
-    get_run_dispatcher,
-)
-from app.services.leases import db_now, lease_deadline
 from app.services.notifications import NotificationService
 from app.services.run_paths import RunPathError, resolve_run_cwd
 from app.services.runtime import (
@@ -125,18 +117,12 @@ class CommandService:
         settings: Settings,
         runtime: CommandRuntime = command_runtime,
         sandbox_runtime: SandboxRuntime | None = None,
-        dispatcher: RunDispatcher | None = None,
     ) -> None:
         self.session = session
         self.session_maker = session_maker
         self.settings = settings
         self.runtime = runtime
         self.sandbox_runtime = sandbox_runtime or get_sandbox_runtime()
-        self._dispatcher = dispatcher
-
-    @property
-    def dispatcher(self) -> RunDispatcher:
-        return self._dispatcher if self._dispatcher is not None else get_run_dispatcher()
 
     async def create_command(
         self,
@@ -416,9 +402,6 @@ class CommandService:
         except RunPathError as error:
             raise CommandWorkspacePathError(str(error)) from error
 
-        # Command runs are not capped, but a backed-up queue refuses them too (Epic 06).
-        await enforce_queue_depth(self.session, self.settings)
-
         run = CommandRun(
             custom_command_id=custom_command.id,
             workspace_id=custom_command.workspace_id,
@@ -448,11 +431,8 @@ class CommandService:
             },
         )
 
-        if self.settings.run_execution_mode == "queue":
-            await self._enqueue_run(run)
-        else:
-            task = asyncio.create_task(self._execute_run(run.id, confirmed))
-            self.runtime.register_run(run.id, task)
+        task = asyncio.create_task(self._execute_run(run.id, confirmed))
+        self.runtime.register_run(run.id, task)
         logger.info(
             "custom_command_run_start",
             command_run_id=str(run.id),
@@ -462,96 +442,15 @@ class CommandService:
         )
         return run
 
-    async def _enqueue_run(self, run: CommandRun) -> None:
-        run.enqueued_at = datetime.now(UTC)
-        self.session.add(run)
-        await self.session.commit()
-        try:
-            await self.dispatcher.enqueue_command_run(run.id)
-        except Exception as error:
-            await self.fail_active_run(
-                run.id, ENQUEUE_FAILED, "The run could not be queued for execution."
-            )
-            raise RunQueueUnavailableError from error
-        await self.session.refresh(run)
-
-    async def claim_run(self, run_id: UUID, worker_id: str, attempt: int) -> str:
-        """Atomically take ownership of a queued run (see ``AgentService.claim_run``)."""
-        async with self.session_maker() as session:
-            claimed = await session.execute(
-                update(CommandRun)
-                .where(
-                    CommandRun.id == run_id,
-                    CommandRun.status == "running",
-                    CommandRun.claimed_at.is_(None),
-                )
-                .values(
-                    claimed_at=datetime.now(UTC),
-                    worker_id=worker_id,
-                    attempt=attempt,
-                    heartbeat_at=db_now(),
-                    lease_expires_at=lease_deadline(self.settings.run_lease_seconds),
-                )
-                .returning(CommandRun.id, CommandRun.enqueued_at, CommandRun.claimed_at)
-            )
-            row = claimed.first()
-            if row is not None:
-                await session.commit()
-                observe_queue_wait("command", row.enqueued_at, row.claimed_at)
-                return "claimed"
-            status = await session.scalar(
-                select(CommandRun.status).where(CommandRun.id == run_id)
-            )
-            if status is None:
-                return "missing"
-            return "already_claimed" if status == "running" else "already_terminal"
-
-    async def renew_lease(self, run_id: UUID, worker_id: str) -> bool:
-        """Extend the lease of a run this worker owns (see ``AgentService.renew_lease``)."""
-        async with self.session_maker() as session:
-            renewed = await session.execute(
-                update(CommandRun)
-                .where(
-                    CommandRun.id == run_id,
-                    CommandRun.worker_id == worker_id,
-                    CommandRun.status == "running",
-                )
-                .values(
-                    heartbeat_at=db_now(),
-                    lease_expires_at=lease_deadline(self.settings.run_lease_seconds),
-                )
-                .returning(CommandRun.id)
-            )
-            if renewed.scalar_one_or_none() is None:
-                return False
-            await session.commit()
-            return True
-
     async def fail_active_run(
         self,
         run_id: UUID,
         reason: str,
         message: str,
-        *,
-        lease_expired: bool = False,
-        unclaimed: bool = False,
     ) -> bool:
-        """End a still-running run as ``error``/``reason``; a no-op if it already finished.
-
-        ``lease_expired`` also requires that no worker holds a live lease at write time, and
-        ``unclaimed`` that no worker has claimed it (see ``AgentService.fail_active_run``).
-        """
+        """End a still-running run as ``error``/``reason``; a no-op if it already finished."""
         async with self.session_maker() as session:
             conditions = [CommandRun.id == run_id, CommandRun.status == "running"]
-            if lease_expired:
-                conditions.append(
-                    or_(
-                        CommandRun.lease_expires_at.is_(None),
-                        CommandRun.lease_expires_at < db_now(),
-                    )
-                )
-            if unclaimed:
-                conditions.append(CommandRun.claimed_at.is_(None))
             result = await session.execute(
                 update(CommandRun)
                 .where(*conditions)
@@ -560,7 +459,6 @@ class CommandService:
                     error_reason=reason,
                     completed_at=datetime.now(UTC),
                     output=CommandRun.output + f"\n{message}\n",
-                    lease_expires_at=None,
                 )
                 .returning(CommandRun.id)
             )
@@ -738,8 +636,6 @@ class CommandService:
         persisted = run.output[len(previous) :]
         if not persisted:
             return
-        if not previous:
-            observe_run_start("command", run.enqueued_at, datetime.now(UTC))
         session.add(run)
         await session.flush()
         await session.commit()
@@ -756,8 +652,8 @@ class CommandService:
         status: str,
         exit_code: int | None,
     ) -> None:
-        # Conditional, like AgentService._transition: a run already ended elsewhere (the reaper,
-        # an enqueue failure) keeps that outcome, and nothing is published or notified again.
+        # Conditional, like AgentService._transition: a run already ended elsewhere (the startup
+        # sweep, fail_active_run) keeps that outcome, and nothing is published or notified again.
         completed_at = datetime.now(UTC)
         finished = await session.execute(
             update(CommandRun)
@@ -766,7 +662,6 @@ class CommandService:
                 status=status,
                 exit_code=exit_code,
                 completed_at=completed_at,
-                lease_expires_at=None,
             )
             .returning(CommandRun.id)
             .execution_options(synchronize_session=False)
@@ -776,7 +671,6 @@ class CommandService:
         run.status = status
         run.exit_code = exit_code
         run.completed_at = completed_at
-        run.lease_expires_at = None
         observe_run_finished("command", status, None, run.started_at, completed_at)
         session.add(run)
         await session.flush()

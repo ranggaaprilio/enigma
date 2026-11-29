@@ -141,17 +141,6 @@ async def test_presence_listens_on_the_subscriber_client_and_commands_keep_their
     assert presence.redis is commands
 
 
-def test_arq_connections_use_the_connect_timeout():
-    from app.services.jobs import arq_redis_settings
-
-    settings = Settings(redis_url="redis://cache:6380/2", redis_connect_timeout_seconds=1.5)
-
-    redis_settings = arq_redis_settings(settings)
-
-    assert (redis_settings.host, redis_settings.port, redis_settings.database) == ("cache", 6380, 2)
-    assert redis_settings.conn_timeout == 1.5
-
-
 # --- websockets --------------------------------------------------------------------------
 
 

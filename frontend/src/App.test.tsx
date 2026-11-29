@@ -83,6 +83,26 @@ const workspace = {
 // `/terminal`, … routes, and `*` redirects to `/`.
 const workspaceBase = `/projects/${projectId}/teams/${teamId}/workspaces/${workspace.id}`;
 
+const singleProject = {
+  id: projectId,
+  name: "My project",
+  slug: "my-project",
+  description: null,
+  created_by: "user-1",
+  created_at: "2026-11-29T00:00:00Z",
+  updated_at: "2026-11-29T00:00:00Z",
+};
+const singleTeam = {
+  id: teamId,
+  project_id: projectId,
+  name: "My team",
+  slug: "my-team",
+  description: null,
+  created_by: "user-1",
+  created_at: "2026-11-29T00:00:00Z",
+  updated_at: "2026-11-29T00:00:00Z",
+};
+
 const fileTree = {
   path: "",
   name: "workspace",
@@ -210,6 +230,14 @@ const usageSummary = {
  * catch-all health payload for all of them handed the overview route a `summary` with no
  * `recent_projects`, which crashed the tree on render.
  */
+const multiHome = {
+  mode: "multi",
+  project_id: null,
+  project_name: null,
+  team_id: null,
+  team_name: null,
+};
+
 function fallbackResponse(url: string) {
   // `AuthProvider`'s sibling `LlmStatusProvider` reads this on every authenticated render, and
   // the first-run gate redirects to /setup on an affirmative `configured: false`. Answering it
@@ -223,6 +251,11 @@ function fallbackResponse(url: string) {
         model: "test-model",
       }),
     );
+  }
+  // Plan 13 D4: `HomeProvider` reads this on every authenticated render. `multi` keeps today's
+  // screens; the single-team and no-team tests answer it themselves.
+  if (url.endsWith("/home")) {
+    return Promise.resolve(jsonResponse(multiHome));
   }
   if (url.includes("/dashboard/summary")) {
     return Promise.resolve(jsonResponse(dashboardSummary));
@@ -454,6 +487,118 @@ describe("App auth routing", () => {
       "href",
       "/projects",
     );
+  });
+
+  it("takes a single-team user straight to the team's workspaces and hides the hierarchy", async () => {
+    window.history.pushState({}, "", "/");
+    const personal = { ...workspace, id: "personal-ws", name: "Scratch", team_id: null };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) return Promise.resolve(jsonResponse(authUser));
+        if (url.endsWith("/home")) {
+          return Promise.resolve(
+            jsonResponse({
+              mode: "single",
+              project_id: projectId,
+              project_name: "My project",
+              team_id: teamId,
+              team_name: "My team",
+            }),
+          );
+        }
+        if (url.endsWith(`/projects/${projectId}`)) {
+          return Promise.resolve(jsonResponse(singleProject));
+        }
+        if (url.endsWith(`/projects/${projectId}/teams/${teamId}`)) {
+          return Promise.resolve(jsonResponse(singleTeam));
+        }
+        if (url.endsWith(`/teams/${teamId}/workspaces`)) {
+          return Promise.resolve(jsonResponse([{ ...workspace, team_id: teamId }]));
+        }
+        if (url.endsWith("/members")) return Promise.resolve(jsonResponse([]));
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([{ ...workspace, team_id: teamId }, personal]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "My team", level: 1 })).toBeInTheDocument();
+    expect(window.location.pathname).toBe(`/projects/${projectId}/teams/${teamId}`);
+    expect(screen.queryByText("Project", { selector: "p,span,div" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Scratch" })).toHaveAttribute(
+      "href",
+      "/workspaces/personal-ws",
+    );
+    expect(screen.getByRole("link", { name: "Projects" })).toBeInTheDocument();
+  });
+
+  it("tells a user nobody has added yet who can add them", async () => {
+    window.history.pushState({}, "", "/");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) return Promise.resolve(jsonResponse(authUser));
+        if (url.endsWith("/home")) {
+          return Promise.resolve(jsonResponse({ ...multiHome, mode: "none" }));
+        }
+        if (url.endsWith("/workspaces")) return Promise.resolve(jsonResponse([]));
+        return fallbackResponse(url);
+      }),
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { name: "You are not on a team yet" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Ask the owner/)).toBeInTheDocument();
+  });
+
+  it("adds a team member by email in one action", async () => {
+    window.history.pushState({}, "", `/projects/${projectId}/teams/${teamId}/members`);
+    const added = {
+      id: "m2",
+      team_id: teamId,
+      user_id: "u2",
+      role: "viewer",
+      joined_at: "2026-11-29T00:00:00Z",
+      email: "mate@example.com",
+      name: null,
+    };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/me")) return Promise.resolve(jsonResponse(authUser));
+      if (url.endsWith("/members/by-email") && init?.method === "POST") {
+        return Promise.resolve(jsonResponse(added, true, 201));
+      }
+      if (url.endsWith(`/projects/${projectId}`)) {
+        return Promise.resolve(jsonResponse(singleProject));
+      }
+      if (url.endsWith(`/projects/${projectId}/teams/${teamId}`)) {
+        return Promise.resolve(jsonResponse(singleTeam));
+      }
+      if (url.endsWith("/members")) return Promise.resolve(jsonResponse([]));
+      return fallbackResponse(url);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "mate@example.com");
+    await user.selectOptions(screen.getAllByRole("combobox")[0], "viewer");
+    expect(screen.getByText(/Reads the team's workspaces/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(await screen.findByText("mate@example.com")).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/members/by-email"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      email: "mate@example.com",
+      role: "viewer",
+    });
   });
 
   it("links a personal (team-less) workspace from the overview", async () => {

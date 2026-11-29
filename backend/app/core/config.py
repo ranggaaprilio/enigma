@@ -1,6 +1,5 @@
 import os
 import re
-import socket
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Literal
@@ -56,23 +55,9 @@ class Settings(BaseSettings):
     # timeout above the sum of both.
     shutdown_drain_delay_seconds: float = 5.0
     shutdown_run_grace_seconds: float = 15.0
-    # Epic 02: where runs execute. "inline" runs them as asyncio tasks inside the API process
-    # (one replica only); "queue" enqueues the run id on Redis for `app.worker` processes (arq)
-    # and fans events/stop signals out over Redis pub/sub. Switch modes only with no active runs.
-    run_execution_mode: Literal["inline", "queue"] = "inline"
-    run_queue_name: str = "enigma:runs"
-    # Stable identity of a worker process, stamped on the runs it claims so its next
-    # incarnation can reconcile what it left behind. Must be unique per live worker.
-    worker_id: str = Field(default_factory=socket.gethostname, min_length=1)
-    worker_max_jobs: int = Field(default=10, gt=0)
-    worker_max_tries: int = Field(default=3, gt=0)
-    # A run gets this long on a worker; arq's own job timeout sits above it so the handler
-    # (which can record the timeout on the run) always fires first.
-    agent_run_timeout_seconds: int = Field(default=2 * 60 * 60, gt=0)
-    worker_job_timeout_seconds: int = Field(default=2 * 60 * 60 + 5 * 60, gt=0)
-    spec_finalize_poll_seconds: float = Field(default=5.0, gt=0)
-    # How often a verification run waiting on its fix agent run checks back (inline: sleep;
-    # queue: the job defers itself this long).
+    # Runs execute as asyncio tasks inside the one API process (Plan 13 removed queue mode;
+    # RUN_EXECUTION_MODE=queue fails startup, see `refused_execution_mode`).
+    # How often a verification run waiting on its fix agent run checks back.
     verification_poll_seconds: float = Field(default=5.0, gt=0)
     # Plan 6: the S3-compatible store (AWS S3, MinIO, R2) for evidence screenshots. Empty
     # bucket = no store: screenshots are skipped with a reason, nothing else changes.
@@ -81,16 +66,6 @@ class Settings(BaseSettings):
     artifact_s3_region: str = "us-east-1"
     artifact_s3_access_key_id: str = ""
     artifact_s3_secret_access_key: str = Field(default="", repr=False)
-    # Epic 04: a worker owns a claimed run only while its lease is fresh. It renews every
-    # `run_heartbeat_seconds`; once `lease_expires_at` passes, any worker's reaper (every
-    # `run_reaper_interval_seconds`) ends the run as `interrupted_worker_died`.
-    run_lease_seconds: float = Field(default=60.0, gt=0)
-    run_heartbeat_seconds: float = Field(default=15.0, gt=0)
-    run_reaper_interval_seconds: float = Field(default=30.0, gt=0)
-    # A queued run no worker has claimed is ended as `job_lost` once its arq job is gone from
-    # Redis (flushed, or dropped after max tries). Runs younger than this are skipped, so the
-    # gap between committing `enqueued_at` and the enqueue itself is never mistaken for a loss.
-    run_unclaimed_grace_seconds: float = Field(default=120.0, gt=0)
     # Epic 05 retention, in days; 0 keeps rows forever (the default). Agent events and command
     # output of finished runs are dropped (the run rows, with their token/cost totals, stay);
     # notifications are deleted once read for `read_…` days, or regardless after
@@ -244,14 +219,11 @@ class Settings(BaseSettings):
     # 0 disables a cap. Team-less workspaces are only subject to the global cap.
     run_cap_global: int = Field(default=0, ge=0)
     run_cap_per_team: int = Field(default=0, ge=0)
-    # Queue mode only: refuse new runs (503) once this many runs wait unclaimed. 0 disables.
-    run_queue_max_depth: int = Field(default=0, ge=0)
     run_capacity_retry_after_seconds: int = Field(default=15, gt=0)
-    # Epic 09: observability. Workers serve ``/metrics`` on their own port (the API serves it on
-    # its HTTP port). The API samples fleet-wide gauges from Postgres every
+    # Epic 09: observability. The API serves ``/metrics`` on its HTTP port and samples
+    # fleet-wide gauges from Postgres every
     # `metrics_sample_interval_seconds`; per-team series are bounded to the busiest
     # `metrics_tenant_label_limit` teams, the rest summed into ``team="other"`` (0 = all other).
-    metrics_port: int = Field(default=9102, gt=0, lt=65536)
     metrics_sample_interval_seconds: float = Field(default=15.0, gt=0)
     metrics_tenant_label_limit: int = Field(default=20, ge=0)
     # Epic 09: tracing is off until an OTLP/HTTP collector base URL is set (the standard
@@ -417,15 +389,6 @@ class Settings(BaseSettings):
             )
         return self
 
-    @model_validator(mode="after")
-    def check_lease_timing(self) -> "Settings":
-        if self.run_heartbeat_seconds >= self.run_lease_seconds:
-            raise ValueError(
-                "run_heartbeat_seconds must be shorter than run_lease_seconds, or a live "
-                "worker's lease expires between renewals and the reaper ends its run."
-            )
-        return self
-
     def insecure_setting_names(self) -> list[str]:
         """Secrets still at an insecure default (refused outside ``local``)."""
         insecure = []
@@ -519,8 +482,8 @@ DOCKER_REMOVED = (
     "(docs/self-host-opensandbox.md), or stay on v0.1.0"
 )
 
-# Settings of the removed Docker provider (Plan 8). Ignored (`extra="ignore"`), but logged once
-# at startup so operators can clean up their environment.
+# Settings of removed features: the Docker provider (Plan 8) and queue mode (Plan 13). Ignored
+# (`extra="ignore"`), but logged once at startup so operators can clean up their environment.
 REMOVED_SETTING_NAMES = (
     "DOCKER_HOST",
     "DOCKER_SANDBOX_IMAGE",
@@ -544,6 +507,26 @@ REMOVED_SETTING_NAMES = (
     "DOCKER_SINGLE_HOST",
     "DOCKER_UPKEEP",
     "SANDBOX_BUSY_MAX_MINUTES",
+    "RUN_EXECUTION_MODE",
+    "AGENT_RUN_TIMEOUT_SECONDS",
+    "RUN_QUEUE_NAME",
+    "WORKER_ID",
+    "WORKER_MAX_JOBS",
+    "WORKER_MAX_TRIES",
+    "WORKER_JOB_TIMEOUT_SECONDS",
+    "RUN_LEASE_SECONDS",
+    "RUN_HEARTBEAT_SECONDS",
+    "RUN_REAPER_INTERVAL_SECONDS",
+    "RUN_UNCLAIMED_GRACE_SECONDS",
+    "RUN_QUEUE_MAX_DEPTH",
+    "METRICS_PORT",
+    "SPEC_FINALIZE_POLL_SECONDS",
+)
+
+QUEUE_MODE_REMOVED = (
+    "RUN_EXECUTION_MODE=queue is no longer supported: queue mode and its worker were removed "
+    "after v0.2.0 (docs/superpowers/plans/2026-11-28-enigma-single-team.md). Runs execute inside "
+    "the API process; unset RUN_EXECUTION_MODE, or stay on v0.2.0"
 )
 
 
@@ -560,8 +543,25 @@ def deprecated_setting_names(
 def removed_setting_names(
     environ: Mapping[str, str] | None = None, *, env_file: str | None = ".env"
 ) -> list[str]:
-    """Settings of the removed Docker provider still set in the environment or ``env_file``."""
+    """Settings of removed features still set in the environment or ``env_file``."""
     names = {key.upper() for key in (os.environ if environ is None else environ)}
     if env_file and os.path.exists(env_file):
         names |= {key.upper() for key in dotenv_values(env_file)}
     return [name for name in REMOVED_SETTING_NAMES if name in names]
+
+
+def refused_execution_mode(
+    environ: Mapping[str, str] | None = None, *, env_file: str | None = ".env"
+) -> str | None:
+    """Why startup must stop, when the environment or ``env_file`` still asks for queue mode.
+
+    Silently running inline for an operator who configured a worker fleet would be worse than
+    refusing: their runs would execute somewhere they did not plan for.
+    """
+    source = os.environ if environ is None else environ
+    values = {key.upper(): value for key, value in source.items()}
+    if env_file and os.path.exists(env_file):
+        file_values = {key.upper(): value for key, value in dotenv_values(env_file).items()}
+        values = {**file_values, **values}
+    mode = (values.get("RUN_EXECUTION_MODE") or "").strip().lower()
+    return QUEUE_MODE_REMOVED if mode == "queue" else None

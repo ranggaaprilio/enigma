@@ -28,6 +28,7 @@ import {
   listProjectMembers,
   listTeamMembers,
   listTeamWorkspaces,
+  listWorkspaces,
   updateTeam,
   type ProjectResponse,
   type TeamResponse,
@@ -35,6 +36,7 @@ import {
   type WorkspaceStatus,
 } from "../lib/api";
 import { runtimeLabel } from "../lib/runtime";
+import { useHome } from "../platform/home";
 
 const STATUS_ORDER: WorkspaceStatus[] = [
   "ready",
@@ -94,6 +96,10 @@ export function TeamRoute() {
   const navigate = useNavigate();
   const [project, setProject] = useState<ProjectResponse | null>(null);
   const [team, setTeam] = useState<TeamResponse | null>(null);
+  // Plan 13 D4: in the single-team view this page is home, so it also lists the user's
+  // personal workspaces (private to them) next to the team's.
+  const singleTeam = useHome().home.mode === "single";
+  const [personal, setPersonal] = useState<WorkspaceResponse[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +119,15 @@ export function TeamRoute() {
   // member — including a team viewer — that the backend then always rejected.
   const [canManageBudget, setCanManageBudget] = useState(false);
   const { user } = useAuth();
+
+  useEffect(() => {
+    if (!singleTeam) return;
+    const controller = new AbortController();
+    listWorkspaces(controller.signal)
+      .then((all) => setPersonal(all.filter((workspace) => !workspace.team_id)))
+      .catch(() => setPersonal([]));
+    return () => controller.abort();
+  }, [singleTeam]);
 
   useEffect(() => {
     if (!projectId || !teamId) return;
@@ -215,14 +230,18 @@ export function TeamRoute() {
       teamName={team?.name}
     >
       <header className="flex items-center gap-2 border-b border-line bg-panel px-6 py-3 text-sm text-body">
-        <Link to="/projects" className="hover:text-ink">
-          Projects
-        </Link>
-        <span className="text-muted-soft">/</span>
-        <Link to={`/projects/${projectId}`} className="hover:text-ink">
-          {project?.name}
-        </Link>
-        <span className="text-muted-soft">/</span>
+        {!singleTeam && (
+          <>
+            <Link to="/projects" className="hover:text-ink">
+              Projects
+            </Link>
+            <span className="text-muted-soft">/</span>
+            <Link to={`/projects/${projectId}`} className="hover:text-ink">
+              {project?.name}
+            </Link>
+            <span className="text-muted-soft">/</span>
+          </>
+        )}
         <span className="font-medium text-ink">{team?.name}</span>
       </header>
 
@@ -408,6 +427,24 @@ export function TeamRoute() {
           </div>
         )}
 
+        {singleTeam && personal.length > 0 && (
+          <section className="mt-10">
+            <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted">
+              Personal workspaces
+            </h2>
+            <p className="mb-3 text-xs text-muted">Private to you; the team does not see them.</p>
+            <ul className="space-y-1 text-sm">
+              {personal.map((workspace) => (
+                <li key={workspace.id}>
+                  <Link className="text-primary hover:underline" to={`/workspaces/${workspace.id}`}>
+                    {workspace.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {teamId && (
           <div className="mt-10 flex flex-col gap-4">
             <UsagePanel scope="team" scopeId={teamId} title="Team usage" />
@@ -420,7 +457,7 @@ export function TeamRoute() {
         <CreateWorkspaceWizard
           open={showCreate}
           onClose={() => setShowCreate(false)}
-          subtitle="Provisions a sandbox for this team."
+          subtitle="Provisions a sandbox for this team. Everyone on the team will see it."
           createFn={(payload) => createTeamWorkspace(projectId, teamId, payload)}
           onCreated={(ws) =>
             navigate(`/projects/${projectId}/teams/${teamId}/workspaces/${ws.id}`)

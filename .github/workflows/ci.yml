@@ -118,12 +118,11 @@ jobs:
           kubectl kustomize deploy/k8s/overlays/production > rendered.yaml
           kubectl kustomize deploy/k8s/overlays/opensandbox-external > rendered-opensandbox.yaml
 
-      - name: Validate manifests (kubeconform, incl. KEDA CRDs)
+      - name: Validate manifests (kubeconform)
         run: >-
           docker run --rm -v "$PWD:/work:ro" "$KUBECONFORM_IMAGE"
           -strict -summary -kubernetes-version 1.30.0
           -schema-location default
-          -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           /work/rendered.yaml /work/rendered-opensandbox.yaml
 
       - name: Build backend image

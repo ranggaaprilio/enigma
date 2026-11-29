@@ -124,7 +124,7 @@ installation can offer one or both, and `/health` reports each.
 | What a sandbox is | One container per workspace, managed by an `opensandbox-server` you run (next to the stack or on its own VM) | One Daytona sandbox per workspace, created from a snapshot |
 | Needs | Docker Engine 24+ or Podman 5+ for the server, `enigma-sandbox:latest` built locally, `OPENSANDBOX_API_KEY`, `OPENSANDBOX_EXECD_TOKEN_KEY`, `METRICS_TOKEN` | A Daytona account/API key and the published custom snapshot |
 | Isolation | Server-wide container floor (`drop_capabilities = ["ALL"]`, `no_new_privileges`, pids limit, non-root), checked by Enigma on every sandbox; a per-sandbox execd token; an egress policy that always denies private ranges (`dns+nft`) | Daytona's isolation plus its network policy |
-| Scale | The server runs on one host; Enigma reaches it over a private network, also from Kubernetes (`deploy/k8s/overlays/opensandbox-external`) | Multi-replica Kubernetes deployment (`deploy/k8s`) |
+| Scale | The server runs on one host; Enigma reaches it over a private network, also from Kubernetes (`deploy/k8s/overlays/opensandbox-external`) | Kubernetes deployment (`deploy/k8s`): one API replica runs the work; the preview proxy and frontend scale |
 | Cost | Your hardware | Per-sandbox billing; idle sandboxes auto-stop |
 | Feature surface | Identical: agent, files, git, terminal, editor, preview, services, worktrees, Spec Kit | Identical |
 
@@ -368,7 +368,6 @@ which ones are offered.
 | Frontend (Vite + React) | 5173 | Hot-reload in dev mode |
 | Backend (FastAPI) | 8000 | Auto-reload with `--reload`; API docs at `/docs` |
 | Preview proxy | 8001 | Proxies sandbox previews and the embedded editor for both runtimes |
-| Worker (arq) | — | `--profile queue`; executes runs when `RUN_EXECUTION_MODE=queue` |
 | OpenSandbox server | 8080 (internal) | `docker-compose.opensandbox.yml` only; manages sandboxes, holds the daemon socket, publishes no host port |
 | PgBouncer | 5432 (internal) | `--profile pgbouncer`; optional connection pooler |
 | PostgreSQL 16 | 5432 | Persisted in `postgres_data` volume |
@@ -425,7 +424,6 @@ Copy `.env.example` to `.env`. Key variables:
 | `OPENSANDBOX_API_KEY` | Option A | The OpenSandbox server's API key. Without it, OpenSandbox is reported `insecure` and never offered |
 | `OPENSANDBOX_EXECD_TOKEN_KEY` | Option A | Keys each sandbox's execd access token. Required outside `ENVIRONMENT=local`; rotating it locks Enigma out of existing sandboxes until they are recreated |
 | `OPENSANDBOX_SERVER_CONFIG` | No | Compose only: server config under `deploy/opensandbox/` (default `sandbox.compose.toml`; `sandbox.compose-desktop.toml` on Podman machine / Docker Desktop) |
-| `RUN_EXECUTION_MODE` | No | `inline` (default, runs inside the API) or `queue` (arq workers) |
 | `AGENT_PROVIDER` | No | Agent engine: `openhands`, `openai`, or `auto`. **Fallback only** — the global LLM settings stored from the UI take precedence |
 | `OPENHANDS_LLM_BASE_URL` / `OPENHANDS_LLM_API_KEY` / `OPENHANDS_LLM_MODEL` | No | Fallback OpenAI-compatible endpoint. Overridden by the DB-backed global LLM settings |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | If `openai` | Credentials for the direct OpenAI Responses provider (cannot take a custom base URL) |
@@ -441,8 +439,9 @@ and `backend/app/core/config.py`.
 
 Compose is the dev and single-host self-host setup (`--reload`, bind mounts). Production runs on
 Kubernetes from `deploy/k8s` (Kustomize), using the default (last) stage of each Dockerfile:
-separate API, worker (KEDA, scales on queue depth) and preview-proxy deployments, a static nginx
-frontend, zero-downtime rolling updates, and a migrate Job before every rollout. The Kubernetes
+one API replica that also executes the runs (no worker fleet), an autoscaling preview proxy, a
+static nginx frontend, and a migrate Job before every rollout. The API restarts with a short
+outage and ends runs still active after five minutes, so deploy when idle. The Kubernetes
 deployment uses Daytona, or an OpenSandbox server on a dedicated VM outside the cluster
 (`deploy/k8s/overlays/opensandbox-external`). Secrets, release steps, rollback and scaling knobs:
 [`deploy/README.md`](deploy/README.md).
@@ -470,7 +469,7 @@ workspaces after an image change so they pick it up. See `daytona/README.md` for
 - [`AGENTS.md`](AGENTS.md) — architecture, commands, and gotchas for contributors (human and AI).
 - `docs/implementation-plan/` — the original MVP build plan.
 - `docs/improvement-epics/` — post-MVP feature epics.
-- `docs/horizontal-scale/` — control-plane scaling (queue mode, leases, retention, stateless proxy, Kubernetes).
+- `docs/horizontal-scale/` — control-plane scaling (retention, stateless proxy, Kubernetes; queue mode and leases there were removed by Plan 13).
 - `docs/hybrid-runtime-migration/`, `docs/copilot-workspace-parity/` — planned work.
 
 ## Contributing

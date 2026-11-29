@@ -1,9 +1,9 @@
-"""Epic 06: run admission control -- concurrent-run caps and queue-depth backpressure.
+"""Epic 06: run admission control -- concurrent-run caps.
 
 Caps are Postgres counts of active agent runs, taken under transaction-scoped advisory locks
 so the count-then-insert in ``AgentService.create_run`` is atomic across replicas (the locks
 release at its commit). Lock order is always workspace -> team -> global, so no two creates
-can wait on each other in a cycle. Command runs are not capped, only subject to backpressure.
+can wait on each other in a cycle. Command runs are not capped.
 """
 
 from fastapi import Request
@@ -12,8 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.metrics import run_capacity_rejections_total, run_queue_depth
-from app.models import AgentRun, CommandRun, Workspace
+from app.core.metrics import run_capacity_rejections_total
+from app.models import AgentRun, Workspace
 
 ACTIVE_RUN_STATUSES = ("thinking", "executing")
 ACTIVE_COMMAND_RUN_STATUS = "running"
@@ -21,7 +21,6 @@ ACTIVE_COMMAND_RUN_STATUS = "running"
 _MESSAGES = {
     "team": "Your team is at its limit of concurrent agent runs.",
     "global": "The platform is at its limit of concurrent agent runs.",
-    "queue": "The run queue is backed up.",
 }
 
 
@@ -68,49 +67,11 @@ async def enforce_run_caps(session: AsyncSession, settings: Settings, workspace:
             raise _reject("global", settings)
 
 
-async def waiting_run_counts(session: AsyncSession) -> tuple[int, int]:
-    """Agent and command runs enqueued but not yet claimed by a worker.
-
-    The one definition of queue depth: admission (below), the fleet gauges (Epic 09) and the
-    KEDA worker trigger (``deploy/k8s``) must all count these rows.
-    """
-    waiting_agents = await session.scalar(
-        select(func.count(AgentRun.id)).where(
-            AgentRun.status.in_(ACTIVE_RUN_STATUSES),
-            AgentRun.enqueued_at.is_not(None),
-            AgentRun.claimed_at.is_(None),
-        )
-    )
-    waiting_commands = await session.scalar(
-        select(func.count(CommandRun.id)).where(
-            CommandRun.status == ACTIVE_COMMAND_RUN_STATUS,
-            CommandRun.enqueued_at.is_not(None),
-            CommandRun.claimed_at.is_(None),
-        )
-    )
-    return waiting_agents or 0, waiting_commands or 0
-
-
-async def enforce_queue_depth(session: AsyncSession, settings: Settings) -> None:
-    """Refuse new runs while too many queued runs wait for a worker (queue mode only).
-
-    Unlocked on purpose: a soft brake, not an invariant, so a burst may overshoot slightly.
-    """
-    if settings.run_execution_mode != "queue" or not settings.run_queue_max_depth:
-        return
-    waiting_agents, waiting_commands = await waiting_run_counts(session)
-    depth = waiting_agents + waiting_commands
-    run_queue_depth.set(depth)
-    if depth >= settings.run_queue_max_depth:
-        raise _reject("queue", settings)
-
-
 async def run_capacity_exceeded_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RunCapacityExceededError)
-    # A cap is the tenant's own limit (429); a backed-up queue is server overload (503).
-    status_code = 503 if exc.scope == "queue" else 429
+    # A cap is the tenant's own limit: 429, never a server error.
     return JSONResponse(
-        status_code=status_code,
+        status_code=429,
         content={"detail": str(exc), "scope": exc.scope},
         headers={"Retry-After": str(exc.retry_after)},
     )

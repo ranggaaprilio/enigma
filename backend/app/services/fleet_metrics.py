@@ -1,7 +1,6 @@
 """Epic 09: fleet-wide gauges sampled from Postgres, and the Redis ping probe.
 
-Workers observe what they execute; the API has no view of the fleet except through Postgres,
-which is authoritative for queue depth, active runs and spend. A sampler task on each API
+Postgres is authoritative for active runs and spend. A sampler task on each API
 replica reads those aggregates every ``METRICS_SAMPLE_INTERVAL_SECONDS`` and sets gauges; a
 scrape never touches the database. Per-team series are bounded: the busiest
 ``METRICS_TENANT_LABEL_LIMIT`` teams are labelled by id, the rest summed into ``other``, and
@@ -25,14 +24,13 @@ from app.core.config import Settings
 from app.core.metrics import (
     fleet_active_runs,
     fleet_cost_usd_last_hour,
-    fleet_queue_depth,
     fleet_sample_timestamp_seconds,
     fleet_tokens_last_hour,
     redis_ping_errors_total,
     redis_ping_seconds,
 )
 from app.models import AgentRun, Workspace
-from app.services.capacity import ACTIVE_RUN_STATUSES, waiting_run_counts
+from app.services.capacity import ACTIVE_RUN_STATUSES
 from app.services.redis import get_redis_client
 
 logger = structlog.get_logger(__name__)
@@ -101,7 +99,7 @@ def spend_by_team(since: datetime):
 
 
 class FleetMetricsSampler:
-    """One sample = three aggregate queries, then the gauges are rebuilt from scratch."""
+    """One sample = the per-team aggregate queries, then the gauges are rebuilt from scratch."""
 
     def __init__(self, session_maker: async_sessionmaker[AsyncSession], settings: Settings):
         self._session_maker = session_maker
@@ -109,12 +107,9 @@ class FleetMetricsSampler:
 
     async def sample_once(self) -> None:
         async with self._session_maker() as session:
-            waiting_agents, waiting_commands = await waiting_run_counts(session)
             per_team = await self._per_team(session)
         teams = bound_teams(per_team, self._settings.metrics_tenant_label_limit)
 
-        fleet_queue_depth.labels(kind="agent").set(waiting_agents)
-        fleet_queue_depth.labels(kind="command").set(waiting_commands)
         for gauge in (fleet_active_runs, fleet_tokens_last_hour, fleet_cost_usd_last_hour):
             gauge.clear()
         for team, (active, tokens, cost) in teams.items():

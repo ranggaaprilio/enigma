@@ -25,7 +25,6 @@ from app.services.agents import (
 )
 from app.services.budgets import BudgetExceededError
 from app.services.capacity import RunCapacityExceededError
-from app.services.jobs import RunQueueUnavailableError
 from app.services.workspaces import WorkspaceAccessDeniedError, WorkspaceNotFoundError
 
 logger = structlog.get_logger(__name__)
@@ -72,8 +71,6 @@ def _refusal_reason(error: Exception) -> str:
         return str(error) or "agent run capacity is exhausted"
     if isinstance(error, AgentConfigurationError):
         return "no LLM is configured for agent runs"
-    if isinstance(error, RunQueueUnavailableError):
-        return "the run queue is unavailable"
     return "the run's author can no longer drive this workspace"
 
 
@@ -82,7 +79,6 @@ _REFUSALS = (
     BudgetExceededError,
     RunCapacityExceededError,
     AgentConfigurationError,
-    RunQueueUnavailableError,
     WorkspaceAccessDeniedError,
     WorkspaceNotFoundError,
 )
@@ -149,8 +145,8 @@ class AgentFixer:
         """Stop a fix agent run its verification run no longer waits for. Best effort.
 
         Goes through ``AgentService.stop_active_run`` (idempotent, no permission check: the
-        run's author may since have lost access or been deleted), so the agent's events, lease
-        and ``stopped`` control message stay consistent; a failure is logged, never raised,
+        run's author may since have lost access or been deleted), so the agent's events and
+        in-process stop signal stay consistent; a failure is logged, never raised,
         because the verification run has already ended.
         """
         try:

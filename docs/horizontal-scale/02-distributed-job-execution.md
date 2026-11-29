@@ -1,3 +1,7 @@
+> **This describes a removed mode.** Queue mode, the arq worker, leases and the reaper were removed
+> by Plan 13 step D1 (`docs/superpowers/plans/2026-11-28-enigma-single-team.md`); runs execute
+> inside the API process. Kept as history; the last release with this mode is `v0.2.0`.
+
 # Epic 02 — Distributed Job & Run Execution
 
 ## Goal

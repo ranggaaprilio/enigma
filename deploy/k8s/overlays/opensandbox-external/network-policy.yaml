@@ -19,7 +19,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: In
-        values: [api, worker, preview-proxy]
+        values: [api, preview-proxy]
   policyTypes: ["Egress"]
   egress:
     - to:

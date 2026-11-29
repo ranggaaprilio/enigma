@@ -1,6 +1,6 @@
 # The proxy takes named secrets only (least privilege, see base/preview-proxy.yaml). It resolves
 # each OpenSandbox preview's execd endpoint through the server's API and sends that sandbox's
-# execd token, so it needs both keys. API and workers get all of enigma-secrets already.
+# execd token, so it needs both keys. The API gets all of enigma-secrets already.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

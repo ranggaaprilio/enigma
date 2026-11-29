@@ -8,7 +8,12 @@ from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.api.router import api_router
-from app.core.config import deprecated_setting_names, get_settings, removed_setting_names
+from app.core.config import (
+    deprecated_setting_names,
+    get_settings,
+    refused_execution_mode,
+    removed_setting_names,
+)
 from app.core.lifecycle import (
     ServiceDrainingError,
     drain_in_flight_runs,
@@ -23,14 +28,9 @@ from app.core.tracing import UNTRACED_URLS, configure_tracing, shutdown_tracing
 from app.db.session import async_session_maker, engine
 from app.services.capacity import RunCapacityExceededError, run_capacity_exceeded_handler
 from app.services.fleet_metrics import start_fleet_sampler
-from app.services.jobs import (
-    RunQueueUnavailableError,
-    close_run_dispatcher,
-    run_queue_unavailable_handler,
-)
 from app.services.reconciliation import reconcile_interrupted_runs
 from app.services.retention import start_retention
-from app.services.runtime import RedisEventBus, event_bus, run_registry
+from app.services.runtime import run_registry
 from app.services.sandbox import close_all
 from app.services.sandbox.availability import warn_if_default_runtime_unconfigured
 from app.services.sandbox_maintenance import start_opensandbox_maintenance
@@ -57,31 +57,24 @@ async def unhandled_exception_handler(request: Request, _exc: Exception) -> JSON
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    refusal = refused_execution_mode()
+    if refusal is not None:
+        # Plan 13: a worker fleet no longer exists to run these; never run them somewhere else.
+        raise RuntimeError(refusal)
     settings = get_settings()
     warn_if_default_runtime_unconfigured(settings)
     for old_name, new_name in deprecated_setting_names().items():
         logger.warning("deprecated_setting_name", name=old_name, use=new_name)
     for name in removed_setting_names():
-        # Plan 8: a setting of the removed Docker provider; ignored, so say so once.
+        # A setting of a removed feature (Plan 8, Plan 13); ignored, so say so once.
         logger.warning("removed_setting_name", name=name)
     # Runs left active by a previous process (crash, deploy) have no owner any more; close
     # them out before serving so their workspaces are not blocked. Fails startup if Postgres
-    # is unreachable, which /ready would report as not ready anyway. In queue mode the API owns
-    # no runs -- active rows belong to live workers, which reconcile their own (app.worker).
-    if settings.run_execution_mode == "inline":
-        await reconcile_interrupted_runs(async_session_maker)
-    # Retention (Epic 05) runs where runs do: here in inline mode, on the workers in queue mode.
-    retention = (
-        start_retention(async_session_maker, settings)
-        if settings.run_execution_mode == "inline"
-        else None
-    )
-    # OpenSandbox upkeep (Plan 7a Task 5) follows the same split.
-    opensandbox_upkeep = (
-        start_opensandbox_maintenance(async_session_maker, settings)
-        if settings.run_execution_mode == "inline"
-        else None
-    )
+    # is unreachable, which /ready would report as not ready anyway.
+    await reconcile_interrupted_runs(async_session_maker)
+    # Retention (Epic 05) and OpenSandbox upkeep (Plan 7a Task 5) run where runs do: here.
+    retention = start_retention(async_session_maker, settings)
+    opensandbox_upkeep = start_opensandbox_maintenance(async_session_maker, settings)
     # Epic 09: fleet-wide gauges (queue depth, active runs and spend by team) on /metrics.
     fleet_sampler = start_fleet_sampler(async_session_maker, settings)
     restore_sigterm = install_sigterm_drain(
@@ -107,11 +100,6 @@ async def lifespan(_app: FastAPI):
         logger.exception("shutdown_drain_failed")
     finally:
         await close_all()
-        # The queue-mode Redis clients (dispatcher pool, event bus); every other caller opens
-        # and closes its own client.
-        await close_run_dispatcher()
-        if isinstance(event_bus, RedisEventBus):
-            await event_bus.aclose()
         await engine.dispose()
         restore_sigterm()
         await asyncio.to_thread(shutdown_tracing, getattr(_app.state, "tracing", None))
@@ -144,7 +132,6 @@ def create_app() -> FastAPI:
 
     app.add_exception_handler(Exception, unhandled_exception_handler)
     app.add_exception_handler(ServiceDrainingError, service_draining_handler)
-    app.add_exception_handler(RunQueueUnavailableError, run_queue_unavailable_handler)
     app.add_exception_handler(RunCapacityExceededError, run_capacity_exceeded_handler)
 
     app.include_router(api_router)
