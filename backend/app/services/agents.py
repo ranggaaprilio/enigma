@@ -1,7 +1,5 @@
 import asyncio
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -18,7 +16,6 @@ from app.core.metrics import (
     llm_time_to_first_token_seconds,
     observe_llm_usage,
     observe_run_finished,
-    observe_run_start,
 )
 from app.core.middleware import current_request_id
 from app.core.pricing import estimate_cost
@@ -113,39 +110,6 @@ class AgentRuntime:
 
     async def wait_ready(self, run_id: UUID) -> bool:
         return await self.bus.wait_ready(self._topic(run_id))
-
-    # Control signals (stop) travel over the bus too, so they reach the run on whichever worker
-    # executes it. The executing side applies them to its local registry.
-
-    @staticmethod
-    def _control_topic(run_id: UUID) -> str:
-        return f"agent_run_control:{run_id}"
-
-    async def publish_control(self, run_id: UUID, action: str) -> None:
-        await self.bus.publish(self._control_topic(run_id), {"action": action})
-
-    @asynccontextmanager
-    async def watch_control(self, run_id: UUID) -> AsyncIterator[None]:
-        """Apply control signals for ``run_id`` to this process's registry while inside."""
-        topic = self._control_topic(run_id)
-        queue = self.bus.subscribe(topic)
-        try:
-            await self.bus.wait_ready(topic)
-            watcher = asyncio.create_task(self._apply_control(run_id, queue))
-            try:
-                yield
-            finally:
-                watcher.cancel()
-                with suppress(asyncio.CancelledError):
-                    await watcher
-        finally:
-            self.bus.unsubscribe(topic, queue)
-
-    async def _apply_control(self, run_id: UUID, queue: asyncio.Queue[dict]) -> None:
-        while True:
-            message = await queue.get()
-            if message.get("action") == "stop":
-                self.registry.request_stop(run_id)
 
 
 agent_runtime = AgentRuntime(run_registry, event_bus)
@@ -372,7 +336,6 @@ class AgentService:
                     error_reason=reason,
                     error_message=message,
                     completed_at=datetime.now(UTC),
-                    lease_expires_at=None,
                 )
                 .returning(AgentRun.id)
             )
@@ -604,9 +567,6 @@ class AgentService:
             return False
         self.runtime.request_stop(run_id)
         await self._persist_event(self.session, run_id, "status", "stopped", {"status": "stopped"})
-        # The run may be executing on a worker process; after the commit, so the worker
-        # sees `stopped` when it unwinds instead of writing its own terminal status.
-        await self.runtime.publish_control(run_id, "stop")
         run = await self.session.get(AgentRun, run_id, populate_existing=True)
         await self._record_run_finished(self.session, run)
         return True
@@ -618,14 +578,13 @@ class AgentService:
 
         The run state machine: ``thinking``/``executing`` move freely between each other and to
         a terminal status (``completed``/``error``/``stopped``), and a terminal status is final.
-        Conditional on the row still being active, so concurrent actors -- a stop on another
-        replica, the reaper, the executing worker -- cannot clobber each other, and a replayed
-        transition is a no-op. Ending a run also releases its lease. In-memory ORM copies of the
-        run are left stale; callers refresh what they read afterwards.
+        Conditional on the row still being active, so concurrent actors -- a stop request, the
+        startup sweep, the executing task -- cannot clobber each other, and a replayed
+        transition is a no-op. In-memory ORM copies of the run are left stale; callers refresh
+        what they read afterwards.
         """
         if status in TERMINAL_RUN_STATUSES:
             values.setdefault("completed_at", datetime.now(UTC))
-            values["lease_expires_at"] = None
         result = await session.execute(
             update(AgentRun)
             .where(AgentRun.id == run_id, AgentRun.status.in_(ACTIVE_RUN_STATUSES))
@@ -932,7 +891,6 @@ class AgentService:
                         llm_time_to_first_token_seconds.labels(**llm_labels).observe(
                             time.perf_counter() - llm_started
                         )
-                        observe_run_start("agent", run.enqueued_at, first_event_at)
                     if stop_event.is_set():
                         break
                     if provider_event.event_type == "status":

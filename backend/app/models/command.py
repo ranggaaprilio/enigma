@@ -179,16 +179,7 @@ class CommandRun(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Stable code for why the run ended in `error` (e.g. "interrupted_by_restart").
     error_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Queue bookkeeping (Epic 02); see AgentRun.
-    enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    attempt: Mapped[int] = mapped_column(nullable=False, default=0, server_default="0")
-    # Ownership lease (Epic 04); see AgentRun.
-    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    # Queue columns unmapped since Plan 13 step D2; see AgentRun.
     # Set when retention emptied `output`; status, exit code and timings are kept.
     output_pruned_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

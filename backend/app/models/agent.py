@@ -134,21 +134,10 @@ class AgentRun(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Stable code for why the run ended in `error` (e.g. "interrupted_by_restart").
     error_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Where the agent's tools run (a worktree or spec-worktree path); persisted so a queued job,
-    # which only carries the run id, can recover it.
+    # Where the agent's tools run (a worktree or spec-worktree path).
     working_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Queue bookkeeping (Epic 02). `claimed_at` is set exactly once, by the worker that wins the
-    # conditional claim; `started_at` remains the row's creation time.
-    enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    # Ownership lease (Epic 04): stamped at claim, renewed by the owning worker's heartbeat,
-    # cleared when the run ends. NULL on an active run means it was never leased (inline mode).
-    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    # The six queue/ownership columns of Epics 02 and 04 are unmapped since Plan 13 step D2;
+    # Track A's contract migration drops them.
     # Set when retention deleted this run's events; the run row and its totals are kept.
     events_pruned_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

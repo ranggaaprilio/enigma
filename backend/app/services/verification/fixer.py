@@ -145,8 +145,8 @@ class AgentFixer:
         """Stop a fix agent run its verification run no longer waits for. Best effort.
 
         Goes through ``AgentService.stop_active_run`` (idempotent, no permission check: the
-        run's author may since have lost access or been deleted), so the agent's events, lease
-        and ``stopped`` control message stay consistent; a failure is logged, never raised,
+        run's author may since have lost access or been deleted), so the agent's events and
+        in-process stop signal stay consistent; a failure is logged, never raised,
         because the verification run has already ended.
         """
         try:

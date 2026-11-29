@@ -70,11 +70,10 @@ async def active_run_count(session) -> int:
 # ---------------------------------------------------------------------------
 
 
-def test_caps_and_backpressure_are_off_by_default():
+def test_caps_are_off_by_default():
     settings = Settings(_env_file=None)
     assert settings.run_cap_global == 0
     assert settings.run_cap_per_team == 0
-    assert settings.run_queue_max_depth == 0
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +181,7 @@ async def test_global_cap_admits_a_run_below_the_limit(db_session):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("scope", "status_code"), [("team", 429), ("global", 429), ("queue", 503)])
+@pytest.mark.parametrize(("scope", "status_code"), [("team", 429), ("global", 429)])
 async def test_capacity_errors_map_to_retryable_responses(scope, status_code):
     response = await run_capacity_exceeded_handler(None, RunCapacityExceededError(scope, 15))
 

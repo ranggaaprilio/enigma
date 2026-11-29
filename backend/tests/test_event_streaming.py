@@ -4,10 +4,9 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import fakeredis
-
 from app.models import AgentEvent
 from app.services.agents import AgentService
+from app.services.runtime import InMemoryEventBus
 from tests.run_fixtures import db_session, inline_settings, seed_run
 
 __all__ = ["db_session"]
@@ -262,16 +261,8 @@ async def test_append_output_publishes_the_offset_of_what_it_persisted(tmp_path)
 
 
 # ---------------------------------------------------------------------------
-# Acceptance: replicas and a worker on separate Redis buses (one fakeredis server)
+# Acceptance: a stream that reconnects loses nothing (Plan 13: one process, one in-memory bus)
 # ---------------------------------------------------------------------------
-# "Stop on replica B halts a run on the worker" is covered by
-# tests/test_redis_event_bus.py::test_stop_published_by_the_api_pauses_the_worker_provider.
-
-
-def make_bus(server):
-    from app.services.runtime import RedisEventBus
-
-    return RedisEventBus(fakeredis.aioredis.FakeRedis(server=server, decode_responses=True))
 
 
 async def wait_for_output(frames: list[dict], expected: str) -> None:
@@ -282,22 +273,22 @@ async def wait_for_output(frames: list[dict], expected: str) -> None:
     await asyncio.wait_for(until(), 2.0)
 
 
-async def test_command_output_reaches_any_replica_and_survives_a_replica_hop(db_session):
+async def test_command_output_survives_a_reconnect(db_session):
+    """Backfill-then-tail: a client that drops and reconnects mid-run sees every chunk once."""
     from app.api.commands import tail_command_run
     from app.services.commands import CommandRuntime, CommandService
 
-    server = fakeredis.FakeServer()
-    worker_bus, replica_b, replica_c = make_bus(server), make_bus(server), make_bus(server)
+    bus = InMemoryEventBus()
     session, session_maker = db_session
     run = await seed_command_run(session, output="boot\n")
-    worker = CommandService(
+    service = CommandService(
         session=session,
         session_maker=session_maker,
         settings=inline_settings(),
-        runtime=CommandRuntime(bus=worker_bus),
+        runtime=CommandRuntime(bus=bus),
     )
 
-    def stream_on(bus, frames: list[dict]) -> asyncio.Task:
+    def stream(frames: list[dict]) -> asyncio.Task:
         async def send(frame: dict) -> None:
             frames.append(frame)
 
@@ -313,50 +304,41 @@ async def test_command_output_reaches_any_replica_and_survives_a_replica_hop(db_
             )
         )
 
-    try:
-        on_b: list[dict] = []
-        stream_b = stream_on(replica_b, on_b)
-        await wait_for_output(on_b, "boot\n")  # backfill, then live
-        await worker._append_output(session, run, "one\n")
-        await wait_for_output(on_b, "boot\none\n")
+    first: list[dict] = []
+    stream_a = stream(first)
+    await wait_for_output(first, "boot\n")  # backfill, then live
+    await service._append_output(session, run, "one\n")
+    await wait_for_output(first, "boot\none\n")
 
-        stream_b.cancel()  # replica B dies; the client reconnects to replica C
-        await asyncio.gather(stream_b, return_exceptions=True)
-        await worker._append_output(session, run, "two\n")  # nobody is listening
+    stream_a.cancel()  # the client drops and reconnects
+    await asyncio.gather(stream_a, return_exceptions=True)
+    await service._append_output(session, run, "two\n")  # nobody is listening
 
-        on_c: list[dict] = []
-        stream_c = stream_on(replica_c, on_c)
-        await wait_for_output(on_c, "boot\none\ntwo\n")
-        await worker._append_output(session, run, "three\n")
-        await wait_for_output(on_c, "boot\none\ntwo\nthree\n")
-        await worker._mark_finished(session, run, "completed", 0)
-        await asyncio.wait_for(stream_c, 2.0)
+    second: list[dict] = []
+    stream_b = stream(second)
+    await wait_for_output(second, "boot\none\ntwo\n")
+    await service._append_output(session, run, "three\n")
+    await wait_for_output(second, "boot\none\ntwo\nthree\n")
+    await service._mark_finished(session, run, "completed", 0)
+    await asyncio.wait_for(stream_b, 2.0)
 
-        assert on_c[-1] == {"type": "status", "status": "completed", "exit_code": 0}
-        assert output_of(on_c) == "boot\none\ntwo\nthree\n"  # in order, no gaps, no duplicates
-    finally:
-        for bus in (worker_bus, replica_b, replica_c):
-            await bus.aclose()
+    assert second[-1] == {"type": "status", "status": "completed", "exit_code": 0}
+    assert output_of(second) == "boot\none\ntwo\nthree\n"  # in order, no gaps, no duplicates
 
 
-async def test_a_notification_reaches_every_tab_on_every_replica():
+async def test_a_notification_reaches_every_tab_of_its_user_only():
     from app.services.notifications import NotificationRuntime
 
-    server = fakeredis.FakeServer()
-    worker_bus, replica_a, replica_b = make_bus(server), make_bus(server), make_bus(server)
+    bus = InMemoryEventBus()
     user_id = uuid4()
-    tabs = [NotificationRuntime(replica_a), NotificationRuntime(replica_b)]
-    try:
-        queues = [tab.subscribe(user_id) for tab in tabs]
-        for tab in tabs:
-            assert await tab.bus.wait_ready(f"notifications:{user_id}")
-        other_user = NotificationRuntime(replica_a).subscribe(uuid4())
+    tabs = [NotificationRuntime(bus), NotificationRuntime(bus)]
+    queues = [tab.subscribe(user_id) for tab in tabs]
+    for tab in tabs:
+        assert await tab.bus.wait_ready(f"notifications:{user_id}")
+    other_user = NotificationRuntime(bus).subscribe(uuid4())
 
-        await NotificationRuntime(worker_bus).publish(user_id, {"id": "n1"})
+    await NotificationRuntime(bus).publish(user_id, {"id": "n1"})
 
-        for queue in queues:
-            assert await asyncio.wait_for(queue.get(), 2.0) == {"id": "n1"}
-        assert other_user.empty()
-    finally:
-        for bus in (worker_bus, replica_a, replica_b):
-            await bus.aclose()
+    for queue in queues:
+        assert await asyncio.wait_for(queue.get(), 2.0) == {"id": "n1"}
+    assert other_user.empty()

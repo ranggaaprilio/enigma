@@ -43,16 +43,3 @@ async def test_a_finished_agent_run_is_counted_timed_and_costed(db_session):
         sample("llm_tokens_total", provider="mock", model="mock-agent", kind="output")
         == tokens_out + run.output_tokens
     )
-
-
-async def test_an_inline_run_observes_no_queue_wait(db_session):
-    """Inline runs were never enqueued: the queue-wait and start-latency series stay put."""
-    session, session_maker = db_session
-    run = await seed_run(session)  # no enqueued_at
-    queue_wait = sample("run_queue_wait_seconds_count", kind="agent")
-    start = sample("run_start_latency_seconds_count", kind="agent")
-
-    assert await execute_run(session_maker, run.id) == "completed"
-
-    assert sample("run_queue_wait_seconds_count", kind="agent") == queue_wait
-    assert sample("run_start_latency_seconds_count", kind="agent") == start

@@ -24,7 +24,7 @@ from app.services.fleet_metrics import (
     ping_redis,
     spend_by_team,
 )
-from tests.run_fixtures import db_session, inline_settings, make_run, seed_command_run
+from tests.run_fixtures import db_session, inline_settings, make_run
 from tests.test_run_capacity import make_team, seed_workspace
 
 __all__ = ["db_session"]
@@ -94,25 +94,6 @@ async def test_sampler_labels_the_busiest_teams_and_rebuilds_series_each_pass(db
     assert sample("fleet_active_runs", team=str(busy.id)) is None
     assert sample("fleet_tokens_last_hour", team=str(busy.id)) is None
     assert sample("fleet_active_runs", team=str(overflow.id)) == 1
-
-
-async def test_sampler_queue_depth_counts_waiting_runs_by_kind(db_session):
-    session, session_maker = db_session
-    sampler = FleetMetricsSampler(session_maker, inline_settings())
-    await sampler.sample_once()
-    agents = sample("fleet_queue_depth", kind="agent")
-    commands = sample("fleet_queue_depth", kind="command")
-
-    user, workspace = await seed_workspace(session)
-    waiting = make_run(user, workspace, "thinking")
-    waiting.enqueued_at = datetime.now(UTC)
-    session.add(waiting)
-    await seed_command_run(session, enqueued_at=datetime.now(UTC))
-    await session.commit()
-    await sampler.sample_once()
-
-    assert sample("fleet_queue_depth", kind="agent") == agents + 1
-    assert sample("fleet_queue_depth", kind="command") == commands + 1
 
 
 def test_pool_collector_reports_this_process_pool_but_nothing_under_null_pool() -> None:

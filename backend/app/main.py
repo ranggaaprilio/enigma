@@ -30,7 +30,7 @@ from app.services.capacity import RunCapacityExceededError, run_capacity_exceede
 from app.services.fleet_metrics import start_fleet_sampler
 from app.services.reconciliation import reconcile_interrupted_runs
 from app.services.retention import start_retention
-from app.services.runtime import RedisEventBus, event_bus, run_registry
+from app.services.runtime import run_registry
 from app.services.sandbox import close_all
 from app.services.sandbox.availability import warn_if_default_runtime_unconfigured
 from app.services.sandbox_maintenance import start_opensandbox_maintenance
@@ -100,9 +100,6 @@ async def lifespan(_app: FastAPI):
         logger.exception("shutdown_drain_failed")
     finally:
         await close_all()
-        # A Redis event bus is never the default any more (Plan 13); D2 removes the class.
-        if isinstance(event_bus, RedisEventBus):
-            await event_bus.aclose()
         await engine.dispose()
         restore_sigterm()
         await asyncio.to_thread(shutdown_tracing, getattr(_app.state, "tracing", None))

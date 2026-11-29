@@ -1144,7 +1144,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = "==1.39.1" },
     { name = "prometheus-fastapi-instrumentator", specifier = ">=7.0.0" },
     { name = "pydantic-settings", specifier = ">=2.5.2" },
-    { name = "redis", specifier = ">=5.1.0,<6" },
+    { name = "redis", specifier = ">=5.1.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.35" },
     { name = "structlog", specifier = ">=24.4.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.6" },

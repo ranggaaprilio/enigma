@@ -6,22 +6,19 @@ It runs before anything else sets a global provider: the Daytona SDK and Laminar
 one only when their own env flags are set, and OpenTelemetry keeps the first. With no endpoint
 nothing is installed and every helper below is a cheap no-op on the API's non-recording spans.
 
-A run's trace crosses processes through the ``traceparent`` column on its row (migration
-0035): ``current_traceparent()`` captures it in ``create_run`` under the request's server span,
-and the worker's ``run_span`` starts a CONSUMER span as that span's child.
+``current_traceparent()`` stamps the request's trace context on a run's row in ``create_run``
+(migration 0035). Runs execute in the API process and get no span of their own (Plan 13
+removed the worker's ``run_span``).
 
 Incoming trace context is never trusted: the global propagator only *injects*, so a
 ``traceparent`` header from a browser or an upstream proxy cannot choose our trace ids or force
-sampling, and every API server span is a root sampled by our own ratio. The worker extracts
-the run row's context explicitly, which the API wrote.
+sampling, and every API server span is a root sampled by our own ratio.
 """
 
 from __future__ import annotations
 
 import socket
 import typing
-from collections.abc import Iterator
-from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import structlog
@@ -31,7 +28,6 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
-from opentelemetry.trace import SpanKind
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from app.core.config import Settings
@@ -146,28 +142,3 @@ def bind_trace_context(request_id: str | None = None) -> None:
         span.set_attribute("enigma.request_id", request_id)
     if (trace_id := current_trace_id()) is not None:
         structlog.contextvars.bind_contextvars(trace_id=trace_id)
-
-
-@contextmanager
-def run_span(name: str, traceparent: str | None, **attributes: str | int) -> Iterator[None]:
-    """A CONSUMER span for executing a run, as a child of the request that created it.
-
-    ``traceparent`` is the run row's; without one the span starts a new trace. The trace id
-    is bound into the log context for the span's duration (``trace_id``), so worker log lines
-    and spans join up.
-    """
-    parent = (
-        _W3C.extract({TRACEPARENT_HEADER: traceparent})
-        if traceparent
-        else otel_context.get_current()
-    )
-    tracer = trace.get_tracer("enigma.worker")
-    with tracer.start_as_current_span(
-        name, context=parent, kind=SpanKind.CONSUMER, attributes=attributes
-    ):
-        if (trace_id := current_trace_id()) is not None:
-            structlog.contextvars.bind_contextvars(trace_id=trace_id)
-        try:
-            yield
-        finally:
-            structlog.contextvars.unbind_contextvars("trace_id")

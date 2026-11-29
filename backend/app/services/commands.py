@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.lifecycle import lifecycle
-from app.core.metrics import observe_run_finished, observe_run_start
+from app.core.metrics import observe_run_finished
 from app.core.middleware import current_request_id
 from app.core.tracing import current_traceparent
 from app.models import CommandRun, CustomCommand, Workspace
@@ -459,7 +459,6 @@ class CommandService:
                     error_reason=reason,
                     completed_at=datetime.now(UTC),
                     output=CommandRun.output + f"\n{message}\n",
-                    lease_expires_at=None,
                 )
                 .returning(CommandRun.id)
             )
@@ -637,8 +636,6 @@ class CommandService:
         persisted = run.output[len(previous) :]
         if not persisted:
             return
-        if not previous:
-            observe_run_start("command", run.enqueued_at, datetime.now(UTC))
         session.add(run)
         await session.flush()
         await session.commit()
@@ -655,8 +652,8 @@ class CommandService:
         status: str,
         exit_code: int | None,
     ) -> None:
-        # Conditional, like AgentService._transition: a run already ended elsewhere (the reaper,
-        # an enqueue failure) keeps that outcome, and nothing is published or notified again.
+        # Conditional, like AgentService._transition: a run already ended elsewhere (the startup
+        # sweep, fail_active_run) keeps that outcome, and nothing is published or notified again.
         completed_at = datetime.now(UTC)
         finished = await session.execute(
             update(CommandRun)
@@ -665,7 +662,6 @@ class CommandService:
                 status=status,
                 exit_code=exit_code,
                 completed_at=completed_at,
-                lease_expires_at=None,
             )
             .returning(CommandRun.id)
             .execution_options(synchronize_session=False)
@@ -675,7 +671,6 @@ class CommandService:
         run.status = status
         run.exit_code = exit_code
         run.completed_at = completed_at
-        run.lease_expires_at = None
         observe_run_finished("command", status, None, run.started_at, completed_at)
         session.add(run)
         await session.flush()

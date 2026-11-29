@@ -20,7 +20,6 @@ from app.core.tracing import (
     configure_tracing,
     current_trace_id,
     current_traceparent,
-    run_span,
     shutdown_tracing,
 )
 from app.models import AgentRun
@@ -52,10 +51,6 @@ def clear_spans():
     structlog.contextvars.clear_contextvars()
 
 
-def _span(name: str):
-    return next(span for span in EXPORTER.get_finished_spans() if span.name == name)
-
-
 def test_tracing_is_a_no_op_without_an_endpoint() -> None:
     settings = inline_settings(otel_exporter_otlp_endpoint=None)
     assert configure_tracing(settings, "enigma-api") is None
@@ -78,31 +73,6 @@ def test_provider_carries_the_service_identity_and_a_parent_based_ratio_sampler(
     assert isinstance(provider.sampler._root, TraceIdRatioBased)
     assert provider.sampler._root.rate == 0.25
     provider.shutdown()
-
-
-def test_run_span_is_a_child_of_the_request_that_created_the_run() -> None:
-    tracer = trace.get_tracer("test")
-    with tracer.start_as_current_span("POST /runs") as request_span:
-        traceparent = current_traceparent()
-        assert traceparent and traceparent.startswith("00-")
-        request_context = request_span.get_span_context()
-
-    with run_span("agent_run", traceparent, run_id="r1", worker_id="w1", job_try=1):
-        context = trace.get_current_span().get_span_context()
-        assert context.trace_id == request_context.trace_id
-        assert structlog.contextvars.get_contextvars()["trace_id"] == current_trace_id()
-    assert "trace_id" not in structlog.contextvars.get_contextvars()
-
-    worker_span = _span("agent_run")
-    assert worker_span.parent.span_id == request_context.span_id
-    assert worker_span.attributes["run_id"] == "r1"
-    assert worker_span.kind is trace.SpanKind.CONSUMER
-
-
-def test_run_span_without_a_traceparent_starts_its_own_trace() -> None:
-    with run_span("command_run", None, run_id="r2"):
-        assert current_trace_id() is not None
-    assert _span("command_run").parent is None
 
 
 async def test_create_run_stamps_the_request_traceparent_on_the_row(db_session, monkeypatch):
