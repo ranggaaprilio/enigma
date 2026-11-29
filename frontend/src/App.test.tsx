@@ -317,7 +317,6 @@ function fallbackResponse(url: string) {
     url.includes("/spec/workflows") ||
     url.includes("/terminal/sessions") ||
     url.includes("/preview/sessions") ||
-    url.includes("/comments") ||
     url.includes("/budgets") ||
     url.includes("/verification/runs")
   ) {

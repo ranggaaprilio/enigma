@@ -55,20 +55,6 @@ export type NotificationResponse = {
   created_at: string;
 };
 
-export type CommentTargetType = "run" | "spec_phase" | "pr";
-
-export type CommentResponse = {
-  id: string;
-  target_type: CommentTargetType;
-  target_id: string;
-  user_id: string;
-  body: string;
-  resolved_at: string | null;
-  resolved_by: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
 export type AuditLogResponse = {
   id: string;
   user_id: string;
@@ -1071,30 +1057,6 @@ export function markNotificationRead(
 
 export function markAllNotificationsRead(): Promise<NotificationResponse[]> {
   return requestJson<NotificationResponse[]>("/notifications/read-all", { method: "POST" });
-}
-
-export function listComments(
-  targetType: CommentTargetType,
-  targetId: string,
-  signal?: AbortSignal,
-): Promise<CommentResponse[]> {
-  const params = new URLSearchParams({ target_type: targetType, target_id: targetId });
-  return requestJson<CommentResponse[]>(`/comments?${params.toString()}`, { signal });
-}
-
-export function createComment(
-  targetType: CommentTargetType,
-  targetId: string,
-  body: string,
-): Promise<CommentResponse> {
-  return requestJson<CommentResponse>("/comments", {
-    method: "POST",
-    body: JSON.stringify({ target_type: targetType, target_id: targetId, body }),
-  });
-}
-
-export function resolveComment(commentId: string): Promise<CommentResponse> {
-  return requestJson<CommentResponse>(`/comments/${commentId}/resolve`, { method: "PATCH" });
 }
 
 export function listWorkspaces(signal?: AbortSignal): Promise<WorkspaceResponse[]> {

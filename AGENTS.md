@@ -50,7 +50,7 @@ pnpm test                        # Vitest (jsdom, @testing-library/react)
 
 ### Backend (FastAPI + SQLAlchemy)
 - **Entrypoint**: `backend/app/main.py` → `app:app` (FastAPI with CORS + lifespan)
-- **Router**: `backend/app/api/router.py` aggregates 23 sub-routers
+- **Router**: `backend/app/api/router.py` aggregates 22 sub-routers
 - **Config**: `backend/app/core/config.py` via `pydantic-settings` (reads `.env` from CWD, `extra="ignore"`)
 - **Database**: PostgreSQL via SQLAlchemy 2.0 async + `asyncpg` driver (NOT psycopg2)
   - Connection string must be `postgresql+asyncpg://…`

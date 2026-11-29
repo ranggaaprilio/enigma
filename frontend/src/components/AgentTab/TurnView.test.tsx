@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { TurnView } from "./TurnView";
 import type { AgentEventResponse, AgentRunResponse } from "../../lib/api";
 
-vi.mock("../comments/CommentThread", () => ({ CommentThread: () => null }));
 vi.mock("./ChangedFiles", () => ({ ChangedFiles: () => null }));
 
 const INTERRUPTED_TEXT = "Run interrupted by a server restart. Please retry.";

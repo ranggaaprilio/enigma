@@ -82,11 +82,11 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Comment threads attach to agent turns, spec phases and pull requests. The human gates already carry approve / *Request changes*, which is the feedback the loop acts on. Table `comments` stays until A10.
 
-- [ ] Delete `backend/app/api/comments.py`, `backend/app/services/comments.py`, their schemas, and `backend/tests/test_comments.py`; remove the router.
-- [ ] Take `backend/app/models/comment.py` out of the code path but do not drop the table: delete the model module and its export from `app/models/__init__.py`, and confirm no relationship on another model points at it (`grep -rn "Comment" backend/app/models`).
-- [ ] If a notification type exists only for comments, remove its producer; leave stored notification rows alone.
-- [ ] Frontend: delete `components/comments/`, remove `CommentThread` from `WorktreesPanel.tsx`, `SpecPanel/index.tsx` (near line 865) and `AgentTab/TurnView.tsx`; remove `listComments`, `createComment`, `resolveComment` and types from `lib/api.ts`. Fix the tests of those three panels.
-- [ ] `AGENTS.md`: router count.
+- [x] Delete `backend/app/api/comments.py`, `backend/app/services/comments.py`, their schemas, and `backend/tests/test_comments.py`; remove the router.
+- [x] Take `backend/app/models/comment.py` out of the code path but do not drop the table: delete the model module and its export from `app/models/__init__.py`, and confirm no relationship on another model points at it (`grep -rn "Comment" backend/app/models`).
+- [x] If a notification type exists only for comments, remove its producer; leave stored notification rows alone.
+- [x] Frontend: delete `components/comments/`, remove `CommentThread` from `WorktreesPanel.tsx`, `SpecPanel/index.tsx` (near line 865) and `AgentTab/TurnView.tsx`; remove `listComments`, `createComment`, `resolveComment` and types from `lib/api.ts`. Fix the tests of those three panels.
+- [x] `AGENTS.md`: router count.
 
 **Verify.** Invariants; `uv run alembic upgrade head` still succeeds on a fresh database (the table is still created by its old migration).
 
