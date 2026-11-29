@@ -1938,6 +1938,20 @@ export function stopDevServer(workspaceId: string): Promise<DevServerActionRespo
 
 // ── Workspace services (Epic 11: multi-service preview) ──────────────────────
 
+/**
+ * Prepare the environment (toolchain + dependencies) without running the app.
+ * Scoped to a worktree when `worktreeId` is given (defaults to the base clone).
+ */
+export function setupWorkspaceEnvironment(
+  workspaceId: string,
+  worktreeId?: string | null,
+): Promise<WorkspaceEnvironmentState> {
+  return requestJson<WorkspaceEnvironmentState>(`/workspaces/${workspaceId}/services/setup`, {
+    method: "POST",
+    body: JSON.stringify({ worktree_id: worktreeId ?? null }),
+  });
+}
+
 export function listWorkspaceServices(
   workspaceId: string,
   signal?: AbortSignal,

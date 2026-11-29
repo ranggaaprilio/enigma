@@ -39,6 +39,7 @@ from app.services.workspace_services import (
     WorkspaceServiceRuntimeError,
     WorkspaceServiceWorkspacePathError,
 )
+from app.services.workspace_setup import EnvironmentState, WorkspaceSetupService
 from app.services.workspaces import WorkspaceNotFoundError
 from app.services.worktrees import WorktreeNotFoundError
 
@@ -100,6 +101,22 @@ async def get_workspace_service_manager(
 
 
 WORKSPACE_SERVICE_MANAGER_DEP = Depends(get_workspace_service_manager)
+
+
+class WorkspaceSetupServiceProtocol(Protocol):
+    async def setup(
+        self, workspace_id: UUID, user_id: UUID, worktree_id: UUID | None = None
+    ) -> EnvironmentState: ...
+
+
+async def get_workspace_setup_service(
+    session: AsyncSession = DB_SESSION_DEP,
+    settings: Settings = SETTINGS_DEP,
+) -> WorkspaceSetupServiceProtocol:
+    return WorkspaceSetupService(session, settings, get_sandbox_runtime())
+
+
+WORKSPACE_SETUP_SERVICE_DEP = Depends(get_workspace_setup_service)
 
 
 def workspace_not_found() -> HTTPException:
@@ -186,6 +203,35 @@ async def ensure_workspace_services(
     except SandboxRuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from None
     return await _aggregate_response(manager, workspace_id, current_user.id, rows, primary)
+
+
+@router.post(
+    "/setup",
+    response_model=WorkspaceEnvironmentState,
+    dependencies=[SANDBOX_RATE_LIMIT_DEP],
+)
+async def setup_workspace_environment(
+    workspace_id: UUID,
+    payload: ServiceActionRequest | None = None,
+    current_user: User = CURRENT_USER_DEP,
+    service: WorkspaceSetupServiceProtocol = WORKSPACE_SETUP_SERVICE_DEP,
+) -> WorkspaceEnvironmentState:
+    """Prepare the environment (toolchain + dependencies) for a worktree without running the
+    app. Defaults to the base clone when no worktree is given."""
+    worktree_id = payload.worktree_id if payload else None
+    try:
+        state = await service.setup(workspace_id, current_user.id, worktree_id)
+    except WorkspaceNotFoundError:
+        raise workspace_not_found() from None
+    except WorktreeNotFoundError:
+        raise worktree_not_found() from None
+    except WorkspaceServiceWorkspacePathError:
+        raise sandbox_not_ready() from None
+    except WorkspaceServiceNotClonedError:
+        raise not_cloned() from None
+    except (WorkspaceServiceRuntimeError, SandboxRuntimeError) as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    return WorkspaceEnvironmentState(status=state.status, message=state.message)
 
 
 @router.post(

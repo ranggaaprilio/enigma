@@ -27,6 +27,7 @@ SANDBOX_ROUTES = [
     ("POST", "/workspaces/{workspace_id}/dev/setup"),
     ("POST", "/workspaces/{workspace_id}/dev/run"),
     ("POST", "/workspaces/{workspace_id}/dev/ensure"),
+    ("POST", "/workspaces/{workspace_id}/services/setup"),
     ("POST", "/workspaces/{workspace_id}/services/ensure"),
     ("POST", "/workspaces/{workspace_id}/services/{service_id}/start"),
     ("POST", "/workspaces/{workspace_id}/services/{service_id}/restart"),

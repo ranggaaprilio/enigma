@@ -130,10 +130,10 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 `DevServerService.setup` is not a thin wrapper: it is the install pipeline (`dev_server.py` ~107–350: `kill_primary`, `build_mise_setup_script`, `dev_worktree_id` handling, the `no-config` outcome). That is why this step is two PRs.
 
 **PR A5a — move, change nothing.**
-- [ ] Inventory in the PR description: for each `/dev/*` endpoint, the `/workspaces/{id}/services/*` call that replaces it.
-- [ ] Move the setup pipeline into `WorkspaceServiceManager` (or a module beside it) behind a services endpoint (e.g. `POST /workspaces/{id}/services/setup`), with the same rate-limit dependency the `/dev/*` routes use. `/dev/*` keeps working by delegating.
-- [ ] Port every `tests/test_dev_server.py` case whose behaviour survives to `tests/test_workspace_services*.py`. A dropped test whose behaviour survives is a regression.
-- [ ] Move both frontend callers (`CreateWorkspaceWizard.tsx`, `DashboardRoute.tsx`) to the services API.
+- [x] Inventory in the PR description: for each `/dev/*` endpoint, the `/workspaces/{id}/services/*` call that replaces it.
+- [x] Move the setup pipeline into `WorkspaceServiceManager` (or a module beside it) behind a services endpoint (e.g. `POST /workspaces/{id}/services/setup`), with the same rate-limit dependency the `/dev/*` routes use. `/dev/*` keeps working by delegating.
+- [x] Port every `tests/test_dev_server.py` case whose behaviour survives to `tests/test_workspace_services*.py`. A dropped test whose behaviour survives is a regression.
+- [x] Move both frontend callers (`CreateWorkspaceWizard.tsx`, `DashboardRoute.tsx`) to the services API.
 
 **PR A5b — delete the facade.**
 - [ ] Delete `api/dev_server.py`, `services/dev_server.py`, the router, `tests/test_dev_server.py`, the five `*DevServer` functions and types in `lib/api.ts`, and the `dev/setup|run|ensure` entries in `tests/test_rate_limits.py` (~27–29), replacing them with the new services routes so the rate-limit coverage does not shrink.

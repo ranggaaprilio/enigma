@@ -39,7 +39,6 @@ import {
   createWorkspace,
   discardRepositoryChanges,
   fetchRepository,
-  setupDevServer,
   getCommitDetail,
   getRepositoryDiff,
   getRepositoryLog,
@@ -55,6 +54,7 @@ import {
   pushWorktree,
   getWorkspaceStatus,
   reprovisionWorkspace,
+  setupWorkspaceEnvironment,
   updateWorkspace,
   type AuditLogResponse,
   type GitCommitResponse,
@@ -1063,7 +1063,7 @@ function RepositoryPanel({
                 // Prepare the environment (toolchain + dependencies) from mise.toml.
                 // Fire-and-forget — the Preview tab polls progress. The app itself is
                 // started on demand from the Preview "Run App" button.
-                void setupDevServer(workspace.id).catch(() => undefined);
+                void setupWorkspaceEnvironment(workspace.id).catch(() => undefined);
                 return `${response.message} Preparing the environment…`;
               })
             }
