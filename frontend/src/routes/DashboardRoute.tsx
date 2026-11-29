@@ -19,7 +19,6 @@ import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { Spinner } from "../components/ui/Spinner";
 import { TextInput } from "../components/ui/TextInput";
 import { BudgetConfig } from "../components/usage/BudgetConfig";
-import { UsagePanel } from "../components/usage/UsagePanel";
 import { CreateWorkspaceWizard } from "../components/workspace/CreateWorkspaceWizard";
 import { ProviderAuthSelector } from "../components/workspace/ProviderAuthSelector";
 import { useActiveWorktree } from "../lib/activeWorktree";
@@ -91,7 +90,6 @@ type DashboardViewId =
   | "spec"
   | "agent"
   | "verify"
-  | "usage"
   | "audit";
 type PreviewStatusSnapshot = {
   /** Count of currently-running services (Epic 11); a single legacy dev server counts as 1. */
@@ -357,19 +355,14 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
     return <VerifyView workspace={workspace} />;
   }
 
-  if (view === "usage") {
-    return <WorkspaceUsageView workspace={workspace} />;
-  }
-
   return <AuditLogPanel workspace={workspace} />;
 }
 
-function WorkspaceUsageView({ workspace }: { workspace: WorkspaceResponse }) {
+function WorkspaceBudget({ workspace }: { workspace: WorkspaceResponse }) {
   const { user } = useAuth();
   const canManage = user?.id === workspace.owner_id;
   return (
-    <div className="flex flex-col gap-4">
-      <UsagePanel scope="workspace" scopeId={workspace.id} title="Workspace usage" />
+    <div className="mt-4">
       <BudgetConfig scope="workspace" scopeId={workspace.id} canManage={canManage} />
     </div>
   );
@@ -431,12 +424,15 @@ function DashboardOverview({
       </section>
 
       {workspaceState.status === "ready" && workspaceState.workspace && (
-        <WorkspaceSettings
-          workspace={workspaceState.workspace}
-          envVars={workspaceState.envVars}
-          onWorkspaceChanged={onWorkspaceChanged}
-          onEnvVarsChanged={onEnvVarsChanged}
-        />
+        <>
+          <WorkspaceSettings
+            workspace={workspaceState.workspace}
+            envVars={workspaceState.envVars}
+            onWorkspaceChanged={onWorkspaceChanged}
+            onEnvVarsChanged={onEnvVarsChanged}
+          />
+          <WorkspaceBudget workspace={workspaceState.workspace} />
+        </>
       )}
     </>
   );

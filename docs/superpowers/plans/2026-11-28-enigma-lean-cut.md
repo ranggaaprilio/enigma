@@ -96,10 +96,12 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Budget *enforcement* is governance and stays (`services/budgets.py`, `api/budgets.py`, `assert_within_budget` in `create_run`). The usage chart is shown in three places; the loop needs none of them in the workspace.
 
-- [ ] Remove the `usage` workspace view: the route in `src/App.tsx`, the `"usage"` branch and type member in `routes/DashboardRoute.tsx`, the sidebar entry in `components/AppSidebar.tsx`.
-- [ ] Remove `UsagePanel` from `routes/DashboardOverviewRoute.tsx`. Keep it in `routes/TeamRoute.tsx` (budgets are configured there).
-- [ ] Backend is unchanged. Do not remove `/dashboard/usage` or `/budgets`.
-- [ ] Update the affected route tests (`App.test.tsx` and any sidebar test).
+- [x] Remove the `usage` workspace view: the route in `src/App.tsx`, the `"usage"` branch and type member in `routes/DashboardRoute.tsx`, the sidebar entry in `components/AppSidebar.tsx`.
+- [x] Remove `UsagePanel` from `routes/DashboardOverviewRoute.tsx`. Keep it in `routes/TeamRoute.tsx` (budgets are configured there).
+- [x] Backend is unchanged. Do not remove `/dashboard/usage` or `/budgets`.
+- [x] Update the affected route tests (`App.test.tsx` and any sidebar test).
+
+- [x] The workspace view also held the only UI for **workspace-scoped budgets** (`BudgetConfig scope="workspace"`), the only budget a personal workspace has. Decided with the user (2026-11-29): the form moves to the workspace Overview (`WorkspaceBudget` in `routes/DashboardRoute.tsx`); only the usage chart goes.
 
 **Verify.** Invariants; `grep -rn "UsagePanel" frontend/src --include='*.tsx' | grep -v test` lists only `usage/UsagePanel.tsx` and `routes/TeamRoute.tsx`.
 

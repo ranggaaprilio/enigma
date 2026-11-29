@@ -200,7 +200,7 @@ const dashboardSummary = {
   recent_workspaces: [],
 };
 
-// `GET /dashboard/usage`, in the shape `UsageSummary` declares (the overview route mounts
+// `GET /dashboard/usage`, in the shape `UsageSummary` declares (the team route mounts
 // `UsagePanel`).
 const usageSummary = {
   scope: null,
@@ -225,7 +225,7 @@ const usageSummary = {
  *
  * Every authenticated view mounts the app shell, which resolves the workspace from the URL
  * and reads its env vars; the overview route additionally loads the dashboard summary and
- * usage. Those are hit no matter which tab a test drives, so they are answered here in
+ * the team route loads usage. Those are hit no matter which tab a test drives, so they are answered here in
  * their real shapes and each test only stubs what it actually asserts on. Serving one
  * catch-all health payload for all of them handed the overview route a `summary` with no
  * `recent_projects`, which crashed the tree on render.
@@ -685,7 +685,6 @@ describe("App auth routing", () => {
       ["Spec", `${workspaceBase}/spec`],
       ["Agent", `${workspaceBase}/agents`],
       ["Verify", `${workspaceBase}/verify`],
-      ["Usage", `${workspaceBase}/usage`],
       ["Editor", `${workspaceBase}/editor`],
       ["Terminal", `${workspaceBase}/terminal`],
       ["Preview", `${workspaceBase}/preview`],
@@ -739,6 +738,27 @@ describe("App auth routing", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("configures workspace budgets on the overview; usage lives on the team page only", async () => {
+    window.history.pushState({}, "", workspaceBase);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse(authUser));
+        }
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([workspace]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Budgets" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Usage" })).not.toBeInTheDocument();
   });
 
   it("redirects unknown routes to the overview", async () => {
