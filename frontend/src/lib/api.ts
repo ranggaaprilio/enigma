@@ -69,13 +69,6 @@ export type CommentResponse = {
   updated_at: string;
 };
 
-export type PresenceUser = {
-  user_id: string;
-  name: string;
-  connection_id: string;
-  joined_at: string;
-};
-
 export type AuditLogResponse = {
   id: string;
   user_id: string;
@@ -910,14 +903,6 @@ export function getNotificationStreamUrl() {
   const baseUrl = new URL(getApiBaseUrl());
   baseUrl.protocol = baseUrl.protocol === "https:" ? "wss:" : "ws:";
   baseUrl.pathname = "/notifications/stream";
-  baseUrl.search = "";
-  return baseUrl.toString();
-}
-
-export function getPresenceStreamUrl(workspaceId: string) {
-  const baseUrl = new URL(getApiBaseUrl());
-  baseUrl.protocol = baseUrl.protocol === "https:" ? "wss:" : "ws:";
-  baseUrl.pathname = `/workspaces/${workspaceId}/presence/stream`;
   baseUrl.search = "";
   return baseUrl.toString();
 }

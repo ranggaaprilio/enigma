@@ -68,11 +68,11 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Presence shows who else is looking at a workspace (avatars in the dashboard shell) over a WebSocket and Redis pub/sub. The loop never reads it. It has no test file of its own, but `tests/test_data_layer.py` uses it as the example for two rules. It owns no table.
 
-- [ ] Delete `backend/app/api/presence.py` and `backend/app/services/presence.py`; remove the router from `backend/app/api/router.py`.
-- [ ] `grep -rn "presence\|Presence" backend/app backend/tests` and remove what is left (schemas).
-- [ ] `tests/test_data_layer.py`: the test near lines 119–141 builds a `PresenceService` to prove that commands stay off the subscriber client, and the list near line 190 names `presence.py:stream_presence`. Remove the presence entry from the list. Presence is the only app caller of `get_redis_client(subscriber=True)`: if `grep` confirms that, remove the `subscriber` option and its test (near line 115) too, since no code is left to protect; if another caller exists, re-point the test at it.
-- [ ] Frontend: delete `components/PresenceAvatars.tsx`, remove it from `components/DashboardShell.tsx`, remove `getPresenceStreamUrl` and its types from `lib/api.ts`.
-- [ ] `AGENTS.md`: router count, and gotcha 22's "see `PresenceService`" pointer (name another example or drop the pointer).
+- [x] Delete `backend/app/api/presence.py` and `backend/app/services/presence.py`; remove the router from `backend/app/api/router.py`.
+- [x] `grep -rn "presence\|Presence" backend/app backend/tests` and remove what is left (schemas).
+- [x] `tests/test_data_layer.py`: the test near lines 119–141 builds a `PresenceService` to prove that commands stay off the subscriber client, and the list near line 190 names `presence.py:stream_presence`. Remove the presence entry from the list. Presence is the only app caller of `get_redis_client(subscriber=True)`: if `grep` confirms that, remove the `subscriber` option and its test (near line 115) too, since no code is left to protect; if another caller exists, re-point the test at it.
+- [x] Frontend: delete `components/PresenceAvatars.tsx`, remove it from `components/DashboardShell.tsx`, remove `getPresenceStreamUrl` and its types from `lib/api.ts`.
+- [x] `AGENTS.md`: router count, and gotcha 22's "see `PresenceService`" pointer (name another example or drop the pointer).
 
 **Verify.** Invariants; `grep -rni presence backend/app frontend/src` returns nothing but unrelated words.
 

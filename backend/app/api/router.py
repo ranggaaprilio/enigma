@@ -13,7 +13,6 @@ from app.api.health import router as health_router
 from app.api.home import router as home_router
 from app.api.notifications import router as notifications_router
 from app.api.platform_settings import router as platform_settings_router
-from app.api.presence import router as presence_router
 from app.api.preview import router as preview_router
 from app.api.projects import router as projects_router
 from app.api.sessions import router as sessions_router
@@ -39,7 +38,6 @@ api_router.include_router(commands_router)
 api_router.include_router(dev_server_router)
 api_router.include_router(editor_router)
 api_router.include_router(files_router)
-api_router.include_router(presence_router)
 api_router.include_router(preview_router)
 api_router.include_router(platform_settings_router)
 api_router.include_router(projects_router)
