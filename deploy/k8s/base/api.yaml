@@ -1,4 +1,7 @@
-# Stateless API tier: any replica serves any request or WebSocket (no affinity). Scales on CPU.
+# The API serves every request and WebSocket and executes the runs itself (inline mode, Plan 13).
+# Exactly ONE replica: start-up reconciliation ends every active run, so a second live replica
+# would kill the first one's runs (AGENTS.md gotcha 17). Hence replicas: 1, Recreate, no HPA,
+# no PodDisruptionBudget and no topology spread; tests/test_deployment.py guards all three.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,18 +10,15 @@ metadata:
     app.kubernetes.io/name: enigma
     app.kubernetes.io/component: api
 spec:
-  # No `replicas`: the HPA owns the count.
+  replicas: 1
   revisionHistoryLimit: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: enigma
       app.kubernetes.io/component: api
+  # The old pod drains and stops before the new one starts: never two live replicas.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      # A new pod must pass /ready before an old one starts draining.
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   template:
     metadata:
       labels:
@@ -26,23 +26,15 @@ spec:
         app.kubernetes.io/component: api
     spec:
       automountServiceAccountToken: false
-      # SHUTDOWN_DRAIN_DELAY_SECONDS (10) + SHUTDOWN_RUN_GRACE_SECONDS (15) + pool close. The
+      # SHUTDOWN_DRAIN_DELAY_SECONDS (10) + SHUTDOWN_RUN_GRACE_SECONDS (300) + pool close. The
       # app delays its own SIGTERM hand-off, so no preStop sleep is needed.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 330
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: enigma
-              app.kubernetes.io/component: api
       containers:
         - name: api
           image: enigma-backend:dev
@@ -61,7 +53,7 @@ spec:
               port: 8000
             periodSeconds: 2
             failureThreshold: 30
-          # Dependency-free: a Postgres or Redis outage must not restart every replica.
+          # Dependency-free: a Postgres or Redis outage must not restart the API (and end its runs).
           livenessProbe:
             httpGet:
               path: /live
@@ -77,12 +69,14 @@ spec:
             periodSeconds: 3
             timeoutSeconds: 2
             failureThreshold: 2
+          # Sized like the removed worker: the API runs the agents now, and an OOM kill ends
+          # every active run.
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
-            limits:
+              cpu: 500m
               memory: 1Gi
+            limits:
+              memory: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -94,7 +88,7 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: 256Mi
+            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service
@@ -111,47 +105,3 @@ spec:
     - name: http
       port: 80
       targetPort: http
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: enigma-api
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: enigma-api
-  minReplicas: 2
-  maxReplicas: 10
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
-  behavior:
-    scaleUp:
-      stabilizationWindowSeconds: 0
-      policies:
-        - type: Pods
-          value: 2
-          periodSeconds: 60
-    # Scaling in closes that pod's WebSockets (clients reconnect); don't flap.
-    scaleDown:
-      stabilizationWindowSeconds: 300
-      policies:
-        - type: Pods
-          value: 1
-          periodSeconds: 120
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: enigma-api
-spec:
-  maxUnavailable: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: enigma
-      app.kubernetes.io/component: api

@@ -1,5 +1,14 @@
 # Epic 08 — Deployment, Autoscaling & Zero-Downtime Ops
 
+> **Superseded in part (Plan 13 step D3, `docs/superpowers/plans/2026-11-28-enigma-single-team.md`).**
+> Enigma now targets a single self-hosted team. The cluster runs **one API replica** that
+> executes the runs itself (inline mode, `replicas: 1`, `Recreate`, no HPA, no PDB); the worker
+> Deployment, KEDA and the API autoscaler are gone. A deploy waits up to
+> `SHUTDOWN_RUN_GRACE_SECONDS=300` for active runs, then ends them as `interrupted_by_restart`,
+> and the API is unavailable for the length of the restart: deploy when idle. The preview proxy
+> and frontend still roll and autoscale as described below. Current runbook: `deploy/README.md`.
+> The rest of this document is the original Epic 08 design, kept as history.
+
 ## Goal
 
 Turn the now-stateless components (API, workers, preview proxy) into an orchestrated,

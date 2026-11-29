@@ -1,8 +1,8 @@
 """Guards on the production packaging and Kubernetes manifests (Epic 08).
 
 Pure file checks -- no cluster, registry or container runtime needed. They pin the properties a
-zero-downtime, autoscaling deploy relies on (probes, rollout strategy, grace periods, secret
-hygiene, network policy, the worker queue-depth query) so an edit that breaks one fails CI
+deploy relies on (probes, rollout strategy, the single API replica, grace periods, secret
+hygiene, network policy) so an edit that breaks one fails CI
 instead of the next rollout. Rendering and schema validation of the manifests happen in the CI
 `deploy` job (kustomize + kubeconform); these tests cover what a schema cannot.
 """
@@ -14,9 +14,6 @@ import pytest
 import yaml
 
 from app.core.config import Settings
-from app.models.agent import AgentRun
-from app.models.command import CommandRun
-from app.services.capacity import ACTIVE_COMMAND_RUN_STATUS, ACTIVE_RUN_STATUSES
 
 REPO = Path(__file__).resolve().parents[2]
 BASE = REPO / "deploy" / "k8s" / "base"
@@ -103,8 +100,11 @@ def _stage_names(dockerfile: str) -> set[str]:
     return set(re.findall(r"^FROM\s+\S+\s+AS\s+(\S+)", dockerfile, flags=re.MULTILINE | re.I))
 
 
-WORKLOADS = ("enigma-api", "enigma-worker", "enigma-preview-proxy", "enigma-frontend")
+WORKLOADS = ("enigma-api", "enigma-preview-proxy", "enigma-frontend")
 SERVED = ("enigma-api", "enigma-preview-proxy", "enigma-frontend")
+# Served tiers that run several replicas. The API is one replica (Plan 13): it executes the runs,
+# and its start-up sweep would end another live replica's runs.
+REPLICATED = ("enigma-preview-proxy", "enigma-frontend")
 
 
 # --- images -------------------------------------------------------------------------------
@@ -415,7 +415,7 @@ def test_opensandbox_egress_reaches_only_the_one_server():
         {
             "key": "app.kubernetes.io/component",
             "operator": "In",
-            "values": ["api", "worker", "preview-proxy"],
+            "values": ["api", "preview-proxy"],
         }
     ]
     [rule] = policy["spec"]["egress"]
@@ -499,12 +499,30 @@ def test_services_route_to_their_deployment(manifests, name):
     assert {p["targetPort"] for p in service["spec"]["ports"]} <= port_names
 
 
-def test_cluster_runs_in_queue_mode_outside_local(manifests):
+def test_cluster_runs_inline_outside_local(manifests):
     config = _config(manifests)
-    # More than one API replica is only safe in queue mode: inline startup reconciliation
-    # assumes it is the only replica and would end the other replicas' runs.
-    assert config["RUN_EXECUTION_MODE"] == "queue"
+    # Single team, self-hosted (Plan 13): the API executes the runs; there is no worker.
+    assert config["RUN_EXECUTION_MODE"] == "inline"
     assert config["ENVIRONMENT"] != "local"
+
+
+def test_api_is_a_single_replica_that_never_overlaps(manifests):
+    """Start-up reconciliation ends every active run (gotcha 17): a second live API replica, even
+    for the length of a rolling update, would kill the first one's runs."""
+    api = _get(manifests, "Deployment", "enigma-api")
+    assert api["spec"]["replicas"] == 1
+    assert api["spec"]["strategy"] == {"type": "Recreate"}
+    hpas = _of_kind(manifests, "HorizontalPodAutoscaler")
+    targets = [hpa["spec"]["scaleTargetRef"]["name"] for hpa in hpas]
+    assert "enigma-api" not in targets
+    budgets = [b["metadata"]["name"] for b in _of_kind(manifests, "PodDisruptionBudget")]
+    assert "enigma-api" not in budgets
+
+
+def test_no_worker_or_keda_objects(manifests):
+    names = {(m["kind"], m["metadata"]["name"]) for m in manifests}
+    assert not [n for n in names if "worker" in n[1]], names
+    assert not [m for m in manifests if m["apiVersion"].startswith("keda.sh/")]
 
 
 # --- workloads ----------------------------------------------------------------------------
@@ -528,14 +546,17 @@ def test_workloads_are_locked_down(manifests, name):
     assert container["image"].split(":")[0] in {"enigma-backend", "enigma-frontend"}
 
 
-@pytest.mark.parametrize("name", SERVED)
-def test_served_tiers_roll_without_losing_capacity(manifests, name):
-    workload = _get(manifests, "Deployment", name)
-    strategy = workload["spec"]["strategy"]
+@pytest.mark.parametrize("name", REPLICATED)
+def test_replicated_tiers_roll_without_losing_capacity(manifests, name):
+    strategy = _get(manifests, "Deployment", name)["spec"]["strategy"]
     assert strategy["type"] == "RollingUpdate"
     assert strategy["rollingUpdate"]["maxUnavailable"] == 0
     assert strategy["rollingUpdate"]["maxSurge"] >= 1
 
+
+@pytest.mark.parametrize("name", SERVED)
+def test_served_tiers_probe_readiness_and_liveness(manifests, name):
+    workload = _get(manifests, "Deployment", name)
     container = _container(workload)
     port = container["ports"][0]["containerPort"]
     readiness = container["readinessProbe"]["httpGet"]
@@ -592,24 +613,6 @@ def test_preview_proxy_grace_period_covers_the_drain(manifests):
     assert probe["periodSeconds"] * probe["failureThreshold"] <= drain
 
 
-def test_worker_drain_lets_in_flight_runs_finish(manifests):
-    worker = _get(manifests, "Deployment", "enigma-worker")
-    container = _container(worker)
-    job_timeout = _setting(
-        manifests,
-        container,
-        "WORKER_JOB_TIMEOUT_SECONDS",
-        Settings.model_fields["worker_job_timeout_seconds"].default,
-    )
-    # arq's job_completion_wait is SHUTDOWN_RUN_GRACE_SECONDS: a worker being rolled or scaled
-    # in stops taking jobs and lets its runs finish instead of interrupting them.
-    grace = _setting(manifests, container, "SHUTDOWN_RUN_GRACE_SECONDS", 0)
-    assert grace >= job_timeout
-    assert _pod_spec(worker)["terminationGracePeriodSeconds"] >= grace + GRACE_MARGIN_SECONDS
-    assert worker["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"] == 0
-    assert "app.worker.WorkerSettings" in " ".join(container.get("args", []))
-
-
 def test_writable_tmp_for_read_only_root_filesystems(manifests):
     for name in WORKLOADS:
         workload = _get(manifests, "Deployment", name)
@@ -617,7 +620,7 @@ def test_writable_tmp_for_read_only_root_filesystems(manifests):
         assert "/tmp" in mounts, name
 
 
-@pytest.mark.parametrize("name", SERVED)
+@pytest.mark.parametrize("name", REPLICATED)
 def test_disruption_budgets_keep_a_replica_up(manifests, name):
     budget = _get(manifests, "PodDisruptionBudget", name)
     workload = _get(manifests, "Deployment", name)
@@ -626,8 +629,8 @@ def test_disruption_budgets_keep_a_replica_up(manifests, name):
     assert budget["spec"].get("maxUnavailable") == 1 or budget["spec"].get("minAvailable") == 1
 
 
-def test_served_tiers_spread_across_nodes(manifests):
-    for name in SERVED:
+def test_replicated_tiers_spread_across_nodes(manifests):
+    for name in REPLICATED:
         spread = _pod_spec(_get(manifests, "Deployment", name))["topologySpreadConstraints"]
         assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
 
@@ -635,7 +638,7 @@ def test_served_tiers_spread_across_nodes(manifests):
 # --- autoscaling --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["enigma-api", "enigma-preview-proxy"])
+@pytest.mark.parametrize("name", ["enigma-preview-proxy"])
 def test_stateless_tiers_autoscale_on_cpu(manifests, name):
     hpa = _get(manifests, "HorizontalPodAutoscaler", name)
     spec = hpa["spec"]
@@ -647,42 +650,6 @@ def test_stateless_tiers_autoscale_on_cpu(manifests, name):
     assert spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"] >= 300
     # The HPA owns the replica count; a hardcoded one would fight it on every apply.
     assert "replicas" not in _get(manifests, "Deployment", name)["spec"]
-
-
-def test_workers_autoscale_on_queue_depth(manifests):
-    scaled = _get(manifests, "ScaledObject", "enigma-worker")
-    spec = scaled["spec"]
-    assert spec["scaleTargetRef"]["name"] == "enigma-worker"
-    assert spec["minReplicaCount"] >= 1
-    assert spec["maxReplicaCount"] > spec["minReplicaCount"]
-    assert "replicas" not in _get(manifests, "Deployment", "enigma-worker")["spec"]
-
-    (trigger,) = spec["triggers"]
-    assert trigger["type"] == "postgresql"
-    assert trigger["authenticationRef"]["name"] == "enigma-worker-keda"
-    query = trigger["metadata"]["query"]
-    # Postgres is authoritative for the queue (gotcha 23): count the same rows capacity.py
-    # counts -- runs handed to the queue that are still active, waiting or executing.
-    for table in (AgentRun.__tablename__, CommandRun.__tablename__):
-        assert re.search(rf"\bFROM\s+{table}\b", query, flags=re.I), table
-    for status in (*ACTIVE_RUN_STATUSES, ACTIVE_COMMAND_RUN_STATUS):
-        assert f"'{status}'" in query
-    assert "enqueued_at IS NOT NULL" in query
-
-    worker = _container(_get(manifests, "Deployment", "enigma-worker"))
-    max_jobs = _setting(
-        manifests, worker, "WORKER_MAX_JOBS", Settings.model_fields["worker_max_jobs"].default
-    )
-    assert float(trigger["metadata"]["targetQueryValue"]) <= max_jobs
-
-    auth = _get(manifests, "TriggerAuthentication", "enigma-worker-keda")
-    (param,) = auth["spec"]["secretTargetRef"]
-    assert param["parameter"] == "connection"
-
-    # A broken trigger (missing secret, revoked SELECT) must not pin the fleet at the minimum.
-    fallback = spec["fallback"]
-    assert fallback["failureThreshold"] >= 1
-    assert spec["minReplicaCount"] < fallback["replicas"] <= spec["maxReplicaCount"]
 
 
 # --- edge & network -----------------------------------------------------------------------
@@ -758,31 +725,16 @@ def _egress_ports(policy: dict) -> set[int]:
 
 def test_network_policies_are_least_privilege(manifests):
     api = _get(manifests, "NetworkPolicy", "enigma-api")
-    worker = _get(manifests, "NetworkPolicy", "enigma-worker")
     proxy = _get(manifests, "NetworkPolicy", "enigma-preview-proxy")
     frontend = _get(manifests, "NetworkPolicy", "enigma-frontend")
 
     # Postgres (direct or PgBouncer), Redis, DNS, HTTPS to Daytona / the LLM / GitHub, and
     # OTLP/HTTP traces to the collector.
-    for policy in (api, worker):
-        assert _egress_ports(policy) == {53, 5432, 6432, 6379, 443, 4318}
+    assert _egress_ports(api) == {53, 5432, 6432, 6379, 443, 4318}
     # The proxy never talks to Redis.
     assert _egress_ports(proxy) == {53, 5432, 6432, 443}
     assert _egress_ports(frontend) == set()
     assert "Egress" in frontend["spec"]["policyTypes"]
-    # Workers serve no traffic: their one ingress is the metrics scrape, from the Prometheus
-    # pods only (never the ingress controller), on the port the container exposes.
-    assert "Ingress" in worker["spec"]["policyTypes"]
-    (scrape,) = worker["spec"]["ingress"]
-    for peer in scrape["from"]:
-        assert peer["podSelector"]["matchLabels"] == {"app.kubernetes.io/name": "prometheus"}
-        assert peer["namespaceSelector"]["matchLabels"], "pinned to the monitoring namespace"
-    worker_container = _container(_get(manifests, "Deployment", "enigma-worker"))
-    (metrics_port,) = [p for p in worker_container["ports"] if p["name"] == "metrics"]
-    assert {p["port"] for p in scrape["ports"]} == {metrics_port["containerPort"]}
-    assert metrics_port["containerPort"] == _setting(
-        manifests, worker_container, "METRICS_PORT", Settings.model_fields["metrics_port"].default
-    )
     for policy in (api, proxy, frontend):
         (rule,) = policy["spec"]["ingress"]
         assert rule["from"][0]["namespaceSelector"]["matchLabels"], "ingress controller only"
@@ -791,7 +743,7 @@ def test_network_policies_are_least_privilege(manifests):
             assert peer["podSelector"]["matchLabels"], policy["metadata"]["name"]
 
     migrate = _get(manifests, "NetworkPolicy", "enigma-migrate")
-    for policy in (api, worker, proxy, migrate):
+    for policy in (api, proxy, migrate):
         for rule in policy["spec"]["egress"]:
             ports = {p["port"] for p in rule["ports"]}
             # A port-only rule reaches every host on that port, internet and cluster alike:

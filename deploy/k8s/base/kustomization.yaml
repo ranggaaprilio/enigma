@@ -1,4 +1,5 @@
-# Epic 08: the orchestrated, autoscaling deployment. Apply an overlay, never the base directly:
+# Epic 08, reshaped by Plan 13 (single team): one API that runs the work, an autoscaling preview
+# proxy and frontend. Apply an overlay, never the base directly:
 #   kubectl apply -k deploy/k8s/overlays/production
 # Runbook (secrets, migrations, rollout, rollback, scaling knobs): deploy/README.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -12,7 +13,6 @@ labels:
 resources:
   - config.yaml
   - api.yaml
-  - worker.yaml
   - preview-proxy.yaml
   - frontend.yaml
   - migrate-job.yaml

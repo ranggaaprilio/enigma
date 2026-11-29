@@ -124,7 +124,7 @@ installation can offer one or both, and `/health` reports each.
 | What a sandbox is | One container per workspace, managed by an `opensandbox-server` you run (next to the stack or on its own VM) | One Daytona sandbox per workspace, created from a snapshot |
 | Needs | Docker Engine 24+ or Podman 5+ for the server, `enigma-sandbox:latest` built locally, `OPENSANDBOX_API_KEY`, `OPENSANDBOX_EXECD_TOKEN_KEY`, `METRICS_TOKEN` | A Daytona account/API key and the published custom snapshot |
 | Isolation | Server-wide container floor (`drop_capabilities = ["ALL"]`, `no_new_privileges`, pids limit, non-root), checked by Enigma on every sandbox; a per-sandbox execd token; an egress policy that always denies private ranges (`dns+nft`) | Daytona's isolation plus its network policy |
-| Scale | The server runs on one host; Enigma reaches it over a private network, also from Kubernetes (`deploy/k8s/overlays/opensandbox-external`) | Multi-replica Kubernetes deployment (`deploy/k8s`) |
+| Scale | The server runs on one host; Enigma reaches it over a private network, also from Kubernetes (`deploy/k8s/overlays/opensandbox-external`) | Kubernetes deployment (`deploy/k8s`): one API replica runs the work; the preview proxy and frontend scale |
 | Cost | Your hardware | Per-sandbox billing; idle sandboxes auto-stop |
 | Feature surface | Identical: agent, files, git, terminal, editor, preview, services, worktrees, Spec Kit | Identical |
 
@@ -441,8 +441,9 @@ and `backend/app/core/config.py`.
 
 Compose is the dev and single-host self-host setup (`--reload`, bind mounts). Production runs on
 Kubernetes from `deploy/k8s` (Kustomize), using the default (last) stage of each Dockerfile:
-separate API, worker (KEDA, scales on queue depth) and preview-proxy deployments, a static nginx
-frontend, zero-downtime rolling updates, and a migrate Job before every rollout. The Kubernetes
+one API replica that also executes the runs (no worker fleet), an autoscaling preview proxy, a
+static nginx frontend, and a migrate Job before every rollout. The API restarts with a short
+outage and ends runs still active after five minutes, so deploy when idle. The Kubernetes
 deployment uses Daytona, or an OpenSandbox server on a dedicated VM outside the cluster
 (`deploy/k8s/overlays/opensandbox-external`). Secrets, release steps, rollback and scaling knobs:
 [`deploy/README.md`](deploy/README.md).

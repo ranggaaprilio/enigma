@@ -9,7 +9,7 @@
 #     open only to private (RFC1918 + CGNAT) addresses, never the internet. That still includes
 #     other private hosts: the overlay should narrow `to:` to the providers' own CIDRs.
 # Ingress comes only from the ingress controller's namespace, plus the Prometheus pods for
-# /metrics (which still needs METRICS_TOKEN). Workers admit only those Prometheus pods.
+# /metrics (which still needs METRICS_TOKEN).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -69,74 +69,6 @@ spec:
         - port: 6379
           protocol: TCP
     # Daytona API + sandboxes, the LLM endpoint, GitHub.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
-      ports:
-        - port: 443
-          protocol: TCP
-    # Epic 09: traces to an OpenTelemetry Collector in `monitoring` (inert until
-    # OTEL_EXPORTER_OTLP_ENDPOINT is set; relabel the pod selector to your collector's).
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: opentelemetry-collector
-      ports:
-        - port: 4318
-          protocol: TCP
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: enigma-worker
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: enigma
-      app.kubernetes.io/component: worker
-  policyTypes: ["Ingress", "Egress"]
-  # Workers serve no traffic. The one ingress is the metrics scrape (Epic 09), and only from
-  # the Prometheus pods -- never the ingress controller.
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: prometheus
-      ports:
-        - port: 9102
-          protocol: TCP
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
-          protocol: TCP
-    - to:
-        - ipBlock: {cidr: 10.0.0.0/8}
-        - ipBlock: {cidr: 172.16.0.0/12}
-        - ipBlock: {cidr: 192.168.0.0/16}
-        - ipBlock: {cidr: 100.64.0.0/10}
-      ports:
-        - port: 5432
-          protocol: TCP
-        - port: 6432
-          protocol: TCP
-        - port: 6379
-          protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
