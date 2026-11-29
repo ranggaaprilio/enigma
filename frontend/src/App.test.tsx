@@ -331,17 +331,6 @@ function fallbackResponse(url: string) {
   if (url.includes("/editor/status")) {
     return Promise.resolve(jsonResponse({ status: "stopped", session: null }));
   }
-  if (url.includes("/dev/status") || url.includes("/dev/ensure")) {
-    return Promise.resolve(
-      jsonResponse({
-        status: "idle",
-        port: null,
-        message: null,
-        worktree_id: null,
-        branch: null,
-      }),
-    );
-  }
   if (url.includes("/preview/composition")) {
     return Promise.resolve(
       jsonResponse({

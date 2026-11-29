@@ -13,8 +13,8 @@ from app.services.sandbox import RuntimeFileSystem, SandboxRuntime, SandboxRunti
 
 INIT_TIMEOUT_SECONDS = 180
 
-# Config filenames mise looks for (mirrors ``dev_server.MISE_CONFIG_FILES``; duplicated to keep
-# this module free of the dev-server import graph).
+# Config filenames mise looks for (mirrors ``workspace_services.MISE_CONFIG_FILES``; duplicated
+# to keep this module free of the workspace-services import graph).
 MISE_CONFIG_FILES = (
     "mise.toml",
     ".mise.toml",

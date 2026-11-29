@@ -136,8 +136,8 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 - [x] Move both frontend callers (`CreateWorkspaceWizard.tsx`, `DashboardRoute.tsx`) to the services API.
 
 **PR A5b — delete the facade.**
-- [ ] Delete `api/dev_server.py`, `services/dev_server.py`, the router, `tests/test_dev_server.py`, the five `*DevServer` functions and types in `lib/api.ts`, and the `dev/setup|run|ensure` entries in `tests/test_rate_limits.py` (~27–29), replacing them with the new services routes so the rate-limit coverage does not shrink.
-- [ ] `AGENTS.md`: domain list (`dev_server`), router count.
+- [x] Delete `api/dev_server.py`, `services/dev_server.py`, the router, `tests/test_dev_server.py`, the five `*DevServer` functions and types in `lib/api.ts`, and the `dev/setup|run|ensure` entries in `tests/test_rate_limits.py` (~27–29), replacing them with the new services routes so the rate-limit coverage does not shrink.
+- [x] `AGENTS.md`: domain list (`dev_server`), router count.
 
 **Verify.** Invariants; manual: create a workspace through the wizard, start the dev service, open its preview.
 

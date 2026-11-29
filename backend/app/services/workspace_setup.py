@@ -1,7 +1,7 @@
 """Prepare a workspace's environment (toolchain + dependencies) without starting the app.
 
 `POST /workspaces/{id}/services/setup`. The install pipeline that used to live in the
-pre-Epic-11 `/dev/setup` facade (`DevServerService.setup`), moved here unchanged (Plan 10, A5a).
+pre-Epic-11 `/dev/setup` facade, moved here unchanged (Plan 10, A5; the facade is gone).
 
 Setup only ever touches `workspace.dev_worktree_id`, never `desired`/`workspace_services`:
 running the app is an explicit, separate action (`WorkspaceServiceManager.start`). Starting any

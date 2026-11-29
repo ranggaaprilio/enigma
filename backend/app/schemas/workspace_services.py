@@ -46,7 +46,7 @@ class WorkspaceServiceResponse(BaseModel):
 
 class WorkspaceEnvironmentState(BaseModel):
     """The workspace-wide mise environment (install/mise-trust), separate from any one
-    service's run status — mirrors the pre-Epic-11 `/dev/setup` concept."""
+    service's run status; `POST /services/setup` prepares it."""
 
     status: str
     message: str | None = None

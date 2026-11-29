@@ -342,7 +342,7 @@ class FileService:
     async def _resolve_root(self, workspace: Workspace, worktree_id: UUID | None) -> str:
         """Map a worktree id to its confined working directory; ``None`` => base clone.
 
-        Mirrors ``WorktreeService.resolve_path`` / ``DevServerService._resolve_worktree`` —
+        Mirrors ``WorktreeService.resolve_path`` / ``WorkspaceSetupService._resolve_worktree`` —
         raw paths never cross the API; a worktree is only ever targeted by its database id,
         confined to the workspace."""
         if worktree_id is None:

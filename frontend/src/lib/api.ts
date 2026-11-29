@@ -674,32 +674,6 @@ export type PreviewDetectResponse = {
   session: PreviewSessionResponse | null;
 };
 
-export type DevServerStatus =
-  | "idle"
-  | "installing"
-  | "ready"
-  | "starting"
-  | "running"
-  | "stopped"
-  | "no-dev-task"
-  | "no-config"
-  | "error";
-
-export type DevServerStatusResponse = {
-  status: DevServerStatus;
-  port: number | null;
-  message: string | null;
-  // The worktree the dev server is running in (null = base clone) and its branch.
-  worktree_id: string | null;
-  branch: string | null;
-};
-
-export type DevServerActionResponse = {
-  ok: boolean;
-  status: DevServerStatus;
-  message: string | null;
-};
-
 /** A running (or desired-to-run) instance of a workspace's service command (Epic 11). */
 export type WorkspaceServiceStatus =
   | "installing"
@@ -740,7 +714,7 @@ export type WorkspaceServiceResponse = {
 };
 
 /** The workspace-wide mise environment (install/mise-trust), separate from any one
- * service's run status — the pre-Epic-11 `/dev/setup` concept. */
+ * service's run status; `setupWorkspaceEnvironment` prepares it. */
 export type WorkspaceEnvironmentState = {
   status: string;
   message: string | null;
@@ -1879,63 +1853,6 @@ export function stopPreviewSession(
   );
 }
 
-/**
- * Prepare the environment (toolchain + dependencies) without running the app.
- * Scoped to a worktree when `worktreeId` is given (defaults to the base clone).
- */
-export function setupDevServer(
-  workspaceId: string,
-  worktreeId?: string | null,
-): Promise<DevServerActionResponse> {
-  const query = worktreeId ? `?worktree_id=${encodeURIComponent(worktreeId)}` : "";
-  return requestJson<DevServerActionResponse>(`/workspaces/${workspaceId}/dev/setup${query}`, {
-    method: "POST",
-  });
-}
-
-/**
- * Run the app's dev task on demand (the Preview "Run App" button), in the given
- * worktree when `worktreeId` is set (defaults to the base clone).
- */
-export function runDevServer(
-  workspaceId: string,
-  worktreeId?: string | null,
-): Promise<DevServerActionResponse> {
-  const query = worktreeId ? `?worktree_id=${encodeURIComponent(worktreeId)}` : "";
-  return requestJson<DevServerActionResponse>(`/workspaces/${workspaceId}/dev/run${query}`, {
-    method: "POST",
-  });
-}
-
-export function getDevServerStatus(
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<DevServerStatusResponse> {
-  return requestJson<DevServerStatusResponse>(`/workspaces/${workspaceId}/dev/status`, {
-    signal,
-  });
-}
-
-/**
- * Reports dev-server status and, if it was running before the sandbox slept,
- * auto-restarts it (waking the sandbox). Safe to poll. Same shape as status.
- */
-export function ensureDevServer(
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<DevServerStatusResponse> {
-  return requestJson<DevServerStatusResponse>(`/workspaces/${workspaceId}/dev/ensure`, {
-    method: "POST",
-    signal,
-  });
-}
-
-export function stopDevServer(workspaceId: string): Promise<DevServerActionResponse> {
-  return requestJson<DevServerActionResponse>(`/workspaces/${workspaceId}/dev/stop`, {
-    method: "POST",
-  });
-}
-
 // ── Workspace services (Epic 11: multi-service preview) ──────────────────────
 
 /**
@@ -1963,8 +1880,7 @@ export function listWorkspaceServices(
 
 /**
  * Reconciles every service marked desired against the sandbox, restarting any that were
- * running before the sandbox slept. Safe to poll — mirrors `ensureDevServer` for the whole
- * service list.
+ * running before the sandbox slept. Safe to poll.
  */
 export function ensureWorkspaceServices(
   workspaceId: string,
