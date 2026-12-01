@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode } from "react";
+import { type ComponentType, Fragment, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import {
   Bot,
@@ -41,18 +41,35 @@ type NavItem = {
   badge?: "warn";
 };
 
-function workspaceNav(base: string): NavItem[] {
+type NavGroup = { label: string; items: NavItem[] };
+
+/** Plan 10 A9: the loop first (plan -> build -> prove -> review), then the tools a human steps
+ * in with, then the record. */
+function workspaceNav(base: string): NavGroup[] {
   return [
-    { label: "Overview", icon: LayoutDashboard, to: base, end: true },
-    { label: "Repository", icon: GitBranch, to: `${base}/repository` },
-    { label: "Files", icon: FolderTree, to: `${base}/files` },
-    { label: "Commands", icon: ListChecks, to: `${base}/commands` },
-    { label: "Spec", icon: ClipboardList, to: `${base}/spec` },
-    { label: "Agent", icon: Bot, to: `${base}/agents` },
-    { label: "Verify", icon: ShieldCheck, to: `${base}/verify` },
-    { label: "Terminal", icon: Terminal, to: `${base}/terminal` },
-    { label: "Preview", icon: Monitor, to: `${base}/preview` },
-    { label: "Audit", icon: Code2, to: `${base}/audit` },
+    {
+      label: "Loop",
+      items: [
+        { label: "Overview", icon: LayoutDashboard, to: base, end: true },
+        { label: "Spec", icon: ClipboardList, to: `${base}/spec` },
+        { label: "Agent", icon: Bot, to: `${base}/agents` },
+        { label: "Verify", icon: ShieldCheck, to: `${base}/verify` },
+        { label: "Repository", icon: GitBranch, to: `${base}/repository` },
+      ],
+    },
+    {
+      label: "Tools",
+      items: [
+        { label: "Files", icon: FolderTree, to: `${base}/files` },
+        { label: "Terminal", icon: Terminal, to: `${base}/terminal` },
+        { label: "Preview", icon: Monitor, to: `${base}/preview` },
+        { label: "Commands", icon: ListChecks, to: `${base}/commands` },
+      ],
+    },
+    {
+      label: "Record",
+      items: [{ label: "Audit", icon: Code2, to: `${base}/audit` }],
+    },
   ];
 }
 
@@ -136,14 +153,15 @@ export function AppSidebar({
           </>
         )}
 
-        {workspaceBasePath && (
-          <>
-            <SectionLabel>Workspace</SectionLabel>
-            {workspaceNav(workspaceBasePath).map((item) => (
-              <SidebarLink key={item.label} item={item} />
-            ))}
-          </>
-        )}
+        {workspaceBasePath &&
+          workspaceNav(workspaceBasePath).map((group) => (
+            <Fragment key={group.label}>
+              <SectionLabel>{group.label}</SectionLabel>
+              {group.items.map((item) => (
+                <SidebarLink key={item.label} item={item} />
+              ))}
+            </Fragment>
+          ))}
       </nav>
 
       {showUser && user && (

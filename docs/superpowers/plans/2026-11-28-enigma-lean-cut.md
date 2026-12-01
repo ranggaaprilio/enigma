@@ -188,9 +188,9 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** `components/AppSidebar.tsx` `workspaceNav` lists twelve flat items with the loop buried in the middle. `routes/LandingRoute.tsx` still sells an "AI development control room" ("Give every coding agent a room you can see"); its workflow ends with a human checking the result and committing, and it never mentions verification or evidence. After A3 and A4, Usage and Editor are gone from the nav.
 
-- [ ] Sidebar: three labelled groups using the existing `SectionLabel`. **Loop:** Overview, Spec, Agent, Verify, Repository. **Tools:** Files, Terminal, Preview, Commands. **Record:** Audit. No new routes, no new components, no new icons library.
-- [ ] Landing: rewrite `productFeatures`, `workflowSteps`, the eyebrow, headline and lede to the Verifiable Agent Loop (spec §2 one-liner; steps Plan → Generate → Self-test → Human gate → PR). Remove the "Editor + files" card's code-server claim. Keep the layout, type scale and `frontend/design.md` rules (display weight 400, single `primary`, hairlines).
-- [ ] Update `App.test.tsx` / sidebar and landing tests for the new labels and order.
+- [x] Sidebar: three labelled groups using the existing `SectionLabel`. **Loop:** Overview, Spec, Agent, Verify, Repository. **Tools:** Files, Terminal, Preview, Commands. **Record:** Audit. No new routes, no new components, no new icons library.
+- [x] Landing: rewrite `productFeatures`, `workflowSteps`, the eyebrow, headline and lede to the Verifiable Agent Loop (spec §2 one-liner; steps Plan → Generate → Self-test → Human gate → PR). Remove the "Editor + files" card's code-server claim. Keep the layout, type scale and `frontend/design.md` rules (display weight 400, single `primary`, hairlines).
+- [x] Update `App.test.tsx` / sidebar and landing tests for the new labels and order.
 
 **Verify.** Invariants; open `/` logged out and a workspace logged in at desktop and mobile widths.
 

@@ -367,7 +367,7 @@ describe("App auth routing", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "Give every coding agent a room you can see.",
+        name: "Agents that prove their work before you review it.",
       }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
@@ -661,21 +661,50 @@ describe("App auth routing", () => {
 
     render(<App />);
 
+    // Plan 10 A9: the loop first, then the tools a human steps in with, then the record.
     const destinations = [
       ["Overview", workspaceBase],
-      ["Repository", `${workspaceBase}/repository`],
-      ["Files", `${workspaceBase}/files`],
-      ["Commands", `${workspaceBase}/commands`],
       ["Spec", `${workspaceBase}/spec`],
       ["Agent", `${workspaceBase}/agents`],
       ["Verify", `${workspaceBase}/verify`],
+      ["Repository", `${workspaceBase}/repository`],
+      ["Files", `${workspaceBase}/files`],
       ["Terminal", `${workspaceBase}/terminal`],
       ["Preview", `${workspaceBase}/preview`],
+      ["Commands", `${workspaceBase}/commands`],
       ["Audit", `${workspaceBase}/audit`],
     ] as const;
 
     await screen.findByText("Project workspace");
     expect(screen.queryByRole("button", { name: "Overview" })).not.toBeInTheDocument();
+
+    const sidebar = screen.getByRole("link", { name: "Overview" }).closest("nav");
+    expect(sidebar).not.toBeNull();
+    const destinationLabels = new Set<string>(destinations.map(([label]) => label));
+    const sidebarOrder = within(sidebar as HTMLElement)
+      .getAllByRole("link")
+      .map((link) => link.textContent ?? "")
+      .filter((label) => destinationLabels.has(label));
+    expect(sidebarOrder).toEqual(destinations.map(([label]) => label));
+
+    const follows = (first: Element, second: Element) =>
+      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const groupStarts = [
+      ["Loop", "Overview"],
+      ["Tools", "Files"],
+      ["Record", "Audit"],
+    ] as const;
+    for (const [group, firstLink] of groupStarts) {
+      const groupLabel = within(sidebar as HTMLElement).getByText(group);
+      expect(follows(groupLabel, screen.getByRole("link", { name: firstLink }))).toBe(true);
+    }
+    expect(
+      follows(
+        screen.getByRole("link", { name: "Repository" }),
+        within(sidebar as HTMLElement).getByText("Tools"),
+      ),
+    ).toBe(true);
+    expect(within(sidebar as HTMLElement).queryByText("Workspace")).not.toBeInTheDocument();
 
     for (const [label, path] of destinations) {
       const link = screen.getByRole("link", { name: label });
