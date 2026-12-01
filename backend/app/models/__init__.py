@@ -2,7 +2,6 @@
 from app.models.agent import AgentEvent, AgentFileChange, AgentRun, AgentSession
 from app.models.budget import UsageBudget
 from app.models.command import CommandRun, CustomCommand
-from app.models.editor import EditorSession
 from app.models.notification import AuditLog, Notification
 from app.models.platform_llm import PlatformLlmSettings
 from app.models.preview import PreviewSession
@@ -32,7 +31,6 @@ __all__ = [
     "AuditLog",
     "CommandRun",
     "CustomCommand",
-    "EditorSession",
     "Notification",
     "PlatformLlmSettings",
     "PreviewSession",

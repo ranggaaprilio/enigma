@@ -5,7 +5,6 @@ from app.api.auth import router as auth_router
 from app.api.budgets import router as budgets_router
 from app.api.commands import router as commands_router
 from app.api.dashboard import router as dashboard_router
-from app.api.editor import router as editor_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
 from app.api.home import router as home_router
@@ -32,7 +31,6 @@ api_router.include_router(agents_router)
 api_router.include_router(sessions_router)
 api_router.include_router(budgets_router)
 api_router.include_router(commands_router)
-api_router.include_router(editor_router)
 api_router.include_router(files_router)
 api_router.include_router(preview_router)
 api_router.include_router(platform_settings_router)

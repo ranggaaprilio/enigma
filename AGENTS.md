@@ -50,7 +50,7 @@ pnpm test                        # Vitest (jsdom, @testing-library/react)
 
 ### Backend (FastAPI + SQLAlchemy)
 - **Entrypoint**: `backend/app/main.py` → `app:app` (FastAPI with CORS + lifespan)
-- **Router**: `backend/app/api/router.py` aggregates 21 sub-routers
+- **Router**: `backend/app/api/router.py` aggregates 20 sub-routers
 - **Config**: `backend/app/core/config.py` via `pydantic-settings` (reads `.env` from CWD, `extra="ignore"`)
 - **Database**: PostgreSQL via SQLAlchemy 2.0 async + `asyncpg` driver (NOT psycopg2)
   - Connection string must be `postgresql+asyncpg://…`
@@ -70,7 +70,7 @@ pnpm test                        # Vitest (jsdom, @testing-library/react)
   - WebSocket helpers: `getAgentStreamUrl()`, `getTerminalSessionSocketUrl()`, `getCommandRunStreamUrl()`, `getNotificationStreamUrl()`
 - **Styling**: Tailwind CSS 3 with a custom Cursor-inspired palette (`canvas`, `panel`, `ink`, `primary` #f54e00, etc.). Fonts: Inter (UI), JetBrains Mono (code/terminal).
 - **Terminal**: `@xterm/xterm` + `@xterm/addon-fit` in `TerminalPanel.tsx`
-- **Panels**: domain UIs live in `src/components/` — `AgentTab/`, `SpecPanel/`, `WorktreesPanel.tsx`, `EditorPanel.tsx`, `PreviewPanel.tsx`, `TerminalPanel.tsx`, `FileManagementPanel.tsx`, `CustomCommandsPanel.tsx`
+- **Panels**: domain UIs live in `src/components/` — `AgentTab/`, `SpecPanel/`, `WorktreesPanel.tsx`, `PreviewPanel.tsx`, `TerminalPanel.tsx`, `FileManagementPanel.tsx`, `CustomCommandsPanel.tsx`
 - **Active worktree**: `src/lib/activeWorktree.ts` persists the selected worktree per workspace in `localStorage` and broadcasts an `enigma:active-worktree` window event. The selection drives which branch the agent and terminal target.
 - **Icons**: `lucide-react` (only)
 - **Testing**: Vitest + jsdom + `@testing-library/react`. Setup file: `src/test/setup.ts`
@@ -78,7 +78,7 @@ pnpm test                        # Vitest (jsdom, @testing-library/react)
 ### Domain Organization
 
 Backend follows domain-driven layout. Each domain has its own: `api/` (route), `models/` (ORM), `schemas/` (Pydantic), `services/` (logic).
-Domains: `auth`, `workspaces`, `repositories`, `worktrees`, `agents`, `terminal`, `editor`, `preview`, `commands`, `notifications`, `files`, `workspace_services`, `specs`, `projects`, `teams`, `dashboard`, `platform_settings`.
+Domains: `auth`, `workspaces`, `repositories`, `worktrees`, `agents`, `terminal`, `preview`, `commands`, `notifications`, `files`, `workspace_services`, `specs`, `projects`, `teams`, `dashboard`, `platform_settings`.
 
 Some domains live in the service layer without their own top-level router — `repositories`, `worktrees`, and the GitHub PR client (`github_client.py`) are exposed through `workspaces` routes under `/{workspace_id}/repo/*` (e.g. `/repo/pull`, `/repo/worktrees`, `/repo/pull-requests`).
 
@@ -86,7 +86,7 @@ Some domains live in the service layer without their own top-level router — `r
 
 The backend manages ephemeral sandboxes through the provider-neutral `SandboxRuntime` interface in `backend/app/services/sandbox/`: `base.py` (protocols, DTOs, errors), `daytona.py` (the Daytona provider and the **only** module that imports the `daytona` SDK), `factory.py` (`get_sandbox_runtime()` returns a dispatcher that routes each call by `Workspace.runtime`; `close_all()` runs in every lifespan). `tests/sandbox/test_boundary.py` fails the build if an SDK import or a raw sandbox object leaks outside the package; `tests/sandbox/test_conformance.py` is the provider contract. The `agent_tools.py` service maps agent tool calls to sandbox operations (write file, run command, etc.).
 
-**Custom snapshot required**: For the preview (dev-server) and editor (code-server) features, a custom Daytona snapshot with `mise` and `code-server` pre-installed is needed. Build it via:
+**Custom snapshot required**: For the preview (dev-server) feature, a custom Daytona snapshot with `mise` pre-installed is needed (the embedded code-server editor was removed in Plan 10 A4; stale `EDITOR_*` variables are logged as `removed_setting_name`). Build it via:
 ```bash
 ./daytona/build-snapshot.sh
 ```
@@ -99,7 +99,7 @@ Then set `DAYTONA_DEFAULT_SNAPSHOT=enigma-mise-code` in `.env`. The stock `dayto
 - **`/health`** carries a `runtimes` block (daytona and opensandbox, each with `configured`, `status` ok/error/unconfigured/disabled/insecure, `reason`) plus `sandbox_runtime_default`. An unconfigured provider is not a fault, a configured one that is down is; the top-level `daytona` field stays for monitors.
 - **Settings:** neutral names are canonical (`SANDBOX_HOME`, `SANDBOX_WORKSPACE_PATH`, `PREVIEW_PROXY_*`, `SANDBOX_NETWORK_*`, `SANDBOX_AUTO_STOP_MINUTES`, `SANDBOX_UPKEEP_INTERVAL_SECONDS`); the `DAYTONA_*` aliases and `DOCKER_REAPER_INTERVAL_SECONDS` work for one release and are logged as `deprecated_setting_name` (`DEPRECATED_SETTING_NAMES`). The base compose forwards `SANDBOX_NETWORK_*` (with the `DAYTONA_*` fallback) to backend and worker — never drop it.
 - **`sandbox_id`:** `0037` added `workspaces.sandbox_id`, `0038` moved reads to it, `0039` (`# contract:`) dropped `daytona_sandbox_id` and made `ix_workspaces_sandbox_id` unique (deploy `0039` only after a release with `0038` is live everywhere). Use `Workspace.sandbox_id` (tests too: `Workspace(sandbox_id=...)`).
-- **Exec hygiene:** inside a sandbox never exec a bare command name from the backend: `~/.local/bin` leads PATH and is the tenant's (use `/bin/cat`, shell builtins). Never guard a launch with `pgrep -f '<pattern>'`: the exec shell's argv holds the script, so the pattern matches itself; check the listen table instead (see `editor.py`).
+- **Exec hygiene:** inside a sandbox never exec a bare command name from the backend: `~/.local/bin` leads PATH and is the tenant's (use `/bin/cat`, shell builtins). Never guard a launch with `pgrep -f '<pattern>'`: the exec shell's argv holds the script, so the pattern matches itself; check whether the port is bound instead (see `services/sandbox_probe.py`).
 
 ### Global LLM Configuration
 

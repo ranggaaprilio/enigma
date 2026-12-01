@@ -13,7 +13,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How would you like it to work? Mention which surface (agent, preview, editor, repository, sandbox runtime, ...) it touches.
+      description: How would you like it to work? Mention which surface (agent, preview, repository, sandbox runtime, ...) it touches.
     validations:
       required: true
   - type: textarea

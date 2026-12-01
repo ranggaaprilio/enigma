@@ -90,7 +90,7 @@ WebSocket connection caps are deferred.
   and fails closed — a Redis error is a 503 with `Retry-After`. The login limiter is unchanged.
 - **Endpoints**: agent runs, session turns and command runs were already limited. Added
   `SPEC_RUN_RATE_LIMIT_*` (10/60s) on Spec Kit's create-workflow, run-phase, analyze-answers and
-  request-changes, and `SANDBOX_RATE_LIMIT_*` (20/60s) on file write/upload, editor start, dev
+  request-changes, and `SANDBOX_RATE_LIMIT_*` (20/60s) on file write/upload, dev
   server setup/run/ensure, service ensure/start/restart and terminal create (`api/rate_limits.py`).
   All keyed `user:workspace` (authenticated identity, SHA-256 hashed, prefix-namespaced).
 - **Caps** (`services/capacity.py`, `RUN_CAP_PER_TEAM` / `RUN_CAP_GLOBAL`, 0 = off): inside

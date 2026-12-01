@@ -38,8 +38,6 @@ export type AgentRunStatus = "thinking" | "executing" | "completed" | "error" | 
 export type AgentEventType = "status" | "output_text" | "tool_call" | "tool_result" | "error";
 export type CommandRunStatus = "running" | "completed" | "failed" | "error";
 export type TerminalSessionStatus = "active" | "stopped" | "error";
-export type EditorSessionStatus = "active" | "stopped" | "error";
-export type EditorAvailability = "inactive" | EditorSessionStatus;
 export type PreviewSessionStatus = "active" | "stopped" | "error";
 export type PreviewAvailability = "inactive" | PreviewSessionStatus;
 export type WorkspaceFileType = "file" | "directory";
@@ -627,30 +625,6 @@ export type TerminalSessionResponse = {
 
 export type TerminalSessionCreatePayload = {
   name?: string;
-};
-
-export type EditorSessionResponse = {
-  id: string;
-  workspace_id: string;
-  user_id: string;
-  /** Stable alias URL. Carries no credential, so it is safe to display or copy. */
-  url: string;
-  /**
-   * The same URL plus a short-lived grant. This is what the iframe must load: only a request
-   * carrying the grant gets the proxy's host-scoped cookie set. Minted per response, and empty
-   * when the session is not active.
-   */
-  prime_url: string;
-  status: EditorSessionStatus;
-  worktree_id: string | null;
-  folder: string | null;
-  started_at: string;
-  last_active_at: string;
-};
-
-export type EditorStatusResponse = {
-  status: EditorAvailability;
-  session: EditorSessionResponse | null;
 };
 
 export type PreviewSessionResponse = {
@@ -1790,31 +1764,6 @@ export function deleteTerminalSession(
     `/workspaces/${workspaceId}/terminal/sessions/${sessionId}`,
     { method: "DELETE" },
   );
-}
-
-export function startEditorSession(
-  workspaceId: string,
-  worktreeId?: string | null,
-): Promise<EditorSessionResponse> {
-  return requestJson<EditorSessionResponse>(`/workspaces/${workspaceId}/editor/start`, {
-    method: "POST",
-    body: JSON.stringify({ worktree_id: worktreeId ?? null }),
-  });
-}
-
-export function getEditorStatus(
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<EditorStatusResponse> {
-  return requestJson<EditorStatusResponse>(`/workspaces/${workspaceId}/editor/status`, {
-    signal,
-  });
-}
-
-export function stopEditorSession(workspaceId: string): Promise<EditorSessionResponse> {
-  return requestJson<EditorSessionResponse>(`/workspaces/${workspaceId}/editor/stop`, {
-    method: "POST",
-  });
 }
 
 export function listPreviewSessions(

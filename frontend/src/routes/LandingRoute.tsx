@@ -40,9 +40,9 @@ const productFeatures = [
   },
   {
     icon: FileCode2,
-    label: "Editor + files",
+    label: "Files + terminal",
     title: "Step in whenever the code needs you.",
-    body: "Browse project files or open the workspace in code-server without losing the context of the run.",
+    body: "Browse project files or open a terminal without losing the context of the run.",
   },
   {
     icon: Terminal,
@@ -77,7 +77,7 @@ const workflowSteps = [
   {
     number: "04",
     title: "Inspect the result",
-    body: "Review the diff, run checks, open the editor, and verify the live preview.",
+    body: "Review the diff, run checks, and verify the live preview.",
   },
   {
     number: "05",
@@ -207,7 +207,7 @@ export function LandingRoute() {
               </div>
               <div className="lg:col-span-4 lg:pb-2">
                 <p className="max-w-md text-base leading-7 text-body sm:text-lg sm:leading-8">
-                  Enigma brings the agent, repository, terminal, editor, preview, and audit
+                  Enigma brings the agent, repository, terminal, preview, and audit
                   trail into one observable workspace you run yourself.
                 </p>
                 <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -289,7 +289,7 @@ export function LandingRoute() {
                   {[
                     "Cookie-based access to private project workspaces",
                     "Persistent repository and runtime context",
-                    "Short-lived access to editor and preview surfaces",
+                    "Short-lived access to preview surfaces",
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-3 text-sm text-[#e6e5e0]">
                       <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#9fc9a2]" aria-hidden="true" />

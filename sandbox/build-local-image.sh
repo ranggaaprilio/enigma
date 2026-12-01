@@ -3,7 +3,7 @@
 #
 # Uses the same Dockerfile as the Daytona snapshot (daytona/build-snapshot.sh) so the two
 # providers run an identical toolchain. Needs network from THIS machine at build time only
-# (mise.run, code-server.dev, astral.sh, github.com).
+# (mise.run, astral.sh, github.com).
 #
 # Usage:
 #   ./sandbox/build-local-image.sh                       # tags enigma-sandbox:latest

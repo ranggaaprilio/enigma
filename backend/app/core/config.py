@@ -125,7 +125,7 @@ class Settings(BaseSettings):
     )
     daytona_provision_timeout_seconds: int = 120
     daytona_preview_url_ttl_seconds: int = Field(default=60 * 60, gt=0)
-    # The capability proxy fronts every provider's previews and the editor. The
+    # The capability proxy fronts every provider's previews. The
     # DAYTONA_PREVIEW_PROXY_* names stay accepted for one release after Epic 06.
     preview_proxy_base_url: str = Field(
         default="http://localhost:8001",
@@ -192,14 +192,6 @@ class Settings(BaseSettings):
     model_pricing_overrides: str | dict = Field(default_factory=dict)
     terminal_default_cols: int = 120
     terminal_default_rows: int = 34
-    editor_code_server_binary: str = "code-server"
-    editor_port: int = 13337
-    # TTL of the one-shot grant handed to the browser in the editor iframe's `src`. It only has
-    # to survive the first navigation, after which the proxy's host-scoped cookie takes over --
-    # so it is deliberately far shorter than `preview_alias_cookie_ttl_seconds`.
-    editor_prime_ttl_seconds: int = Field(default=120, gt=0)
-    editor_install_timeout_seconds: int = 180
-    editor_auto_install: bool = True
     mise_auto_install: bool = True
     mise_install_url: str = "https://mise.run"
     dev_server_command_timeout_seconds: int = 30
@@ -210,7 +202,7 @@ class Settings(BaseSettings):
     command_run_rate_limit_attempts: int = 30
     command_run_rate_limit_window_seconds: int = 60
     # Epic 06: per-(user, workspace) limits for Spec Kit run triggers and sandbox actions
-    # (uploads/writes, editor/dev-server/service start, terminal create).
+    # (uploads/writes, dev-server/service start, terminal create).
     spec_run_rate_limit_attempts: int = Field(default=10, gt=0)
     spec_run_rate_limit_window_seconds: int = Field(default=60, gt=0)
     sandbox_rate_limit_attempts: int = Field(default=20, gt=0)
@@ -521,6 +513,12 @@ REMOVED_SETTING_NAMES = (
     "RUN_QUEUE_MAX_DEPTH",
     "METRICS_PORT",
     "SPEC_FINALIZE_POLL_SECONDS",
+    # Plan 10 A4: the embedded editor was removed.
+    "EDITOR_CODE_SERVER_BINARY",
+    "EDITOR_PORT",
+    "EDITOR_PRIME_TTL_SECONDS",
+    "EDITOR_INSTALL_TIMEOUT_SECONDS",
+    "EDITOR_AUTO_INSTALL",
 )
 
 QUEUE_MODE_REMOVED = (

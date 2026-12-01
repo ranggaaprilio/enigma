@@ -631,3 +631,39 @@ def test_websocket_with_capability_only_no_cookie_closes_1008():
                 "/ws?__enigma_cap=thecap", headers={"host": ALIAS_HOST}
             ):
                 pass
+
+
+# ---------------------------------------------------------------------------
+# Plan 10 A4: the editor host family is gone. An `editor-<12 hex>` host is just an
+# alias-shaped label now, and with no such alias it is refused like any unknown alias.
+# ---------------------------------------------------------------------------
+
+EDITOR_SHAPED_HOST = "editor-0123456789ab.localhost:8001"
+
+
+def test_former_editor_host_is_refused_as_an_unknown_alias():
+    resolver = FakeAliasResolver()  # no aliases registered at all
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    app = _app(resolver, FakeRuntime([]), http_client)
+
+    with TestClient(app, base_url=f"http://{ALIAS_HOST}") as client:
+        unknown = client.get("/")
+    with TestClient(app, base_url=f"http://{EDITOR_SHAPED_HOST}") as client:
+        response = client.get("/")
+
+    asyncio.run(http_client.aclose())
+    assert response.status_code == 404
+    assert response.content == unknown.content
+    assert "set-cookie" not in {k.lower() for k in response.headers.keys()}
+    assert resolver.resolve_alias_calls == ["demo-api-a1b2c3", "editor-0123456789ab"]
+
+
+def test_former_editor_host_websocket_is_refused_as_an_unknown_alias():
+    resolver = FakeAliasResolver()
+    app = _app(resolver, FakeRuntime([]), _ok_http_client())
+
+    with TestClient(app, base_url=f"http://{EDITOR_SHAPED_HOST}") as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws", headers={"host": EDITOR_SHAPED_HOST}):
+                pass
+    assert resolver.resolve_alias_calls == ["editor-0123456789ab"]

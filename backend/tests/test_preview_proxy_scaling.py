@@ -831,46 +831,6 @@ def test_an_unauthorised_navigation_still_gets_the_uniform_404_not_the_waking_pa
     assert "Waking preview" not in response.text
 
 
-def test_an_editor_navigation_that_would_503_gets_the_waking_page_and_keeps_its_grant_cookie():
-    from app.preview_proxy import EditorProxyTarget
-
-    workspace = make_workspace()
-    alias = "editor-0123456789ab"
-
-    class EditorResolver(FakeAliasResolver):
-        async def resolve_editor_alias(self, label: str) -> EditorProxyTarget:
-            return EditorProxyTarget(workspace=workspace, editor_session=None)
-
-    settings = _settings()
-    grant = encode_alias_grant(
-        alias=alias,
-        workspace_id=workspace.id,
-        secret_key=SECRET,
-        ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-    )
-    app, http_client = _app(resolver=EditorResolver())
-
-    with TestClient(app, base_url=f"http://{alias}.localhost:8001") as client:
-        page = client.get(
-            "/",
-            params={settings.preview_alias_capability_query_param: grant},
-            headers=NAVIGATION_HEADERS,
-        )
-        # The grant cookie is `Secure`, which the test client will not send back over http.
-        api = client.get(
-            "/api",
-            params={settings.preview_alias_capability_query_param: grant},
-            headers={"accept": "application/json"},
-        )
-
-    asyncio.run(http_client.aclose())
-    assert page.status_code == 503
-    assert "Waking preview" in page.text
-    assert settings.preview_alias_cookie_name in page.headers["set-cookie"]
-    assert api.status_code == 503
-    assert api.json() == {"detail": "Editor is unavailable"}
-
-
 def test_health_requires_the_bearer_token_when_one_is_configured():
     """`/health` makes a live Daytona call, so an anonymous flood must not reach it."""
     _workspace, _preview, session = _fixture()

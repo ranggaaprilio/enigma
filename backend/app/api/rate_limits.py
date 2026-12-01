@@ -37,7 +37,7 @@ async def enforce_sandbox_rate_limit(
     settings: Settings = SETTINGS_DEP,
 ) -> None:
     """Throttle actions that do work in the workspace sandbox (uploads, writes, starting the
-    editor, dev server, services or a terminal)."""
+    dev server, services or a terminal)."""
     limiter = RedisRateLimiter(
         prefix="sandbox",
         scope="sandbox",

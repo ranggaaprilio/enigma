@@ -262,7 +262,7 @@ class WorktreeService:
         ``RepositoryService.fetch``), so this merges/rebases the already-fetched ``origin/<base>``
         entirely inside the worktree — the base clone is never checked out or dirtied. A conflict
         leaves the worktree mid-merge/rebase and raises ``MergeConflictError`` for the user to
-        resolve in the editor/terminal.
+        resolve in the terminal.
         """
         workspace = await self._get_workspace(workspace_id, owner_id)
         row = await self._get_row(workspace_id, worktree_id)

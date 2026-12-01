@@ -109,11 +109,11 @@ compose; ≥2 replicas without stickiness is proven at test level (multi-replica
   error rate = errors / requests), `preview_proxy_active_websockets`. The bearer check is now
   shared with the API as `metrics_token_authorized`.
 - **Waking page**: when a page load (`Sec-Fetch-Mode: navigate` or `Accept: text/html`) would be
-  a 503 — sandbox waking (Daytona error), upstream unreachable, alias service not running, editor
-  not running — the proxy serves a small HTML page that reloads itself with backoff (2s doubling
-  to 30s) and sends `Retry-After` and `Cache-Control: no-store`. XHR/fetch keep the JSON 503. The
-  editor 503 still sets its grant cookie, and an upstream connect failure on the editor now does
-  too (it used to be a cookieless 503). Unauthorised requests still get the uniform 404.
+  a 503 — sandbox waking (Daytona error), upstream unreachable, alias service not running — the
+  proxy serves a small HTML page that reloads itself with backoff (2s doubling
+  to 30s) and sends `Retry-After` and `Cache-Control: no-store`. XHR/fetch keep the JSON 503.
+  Unauthorised requests still get the uniform 404. (The embedded editor and its host family
+  were removed in Plan 10 A4.)
 - **Signed-URL refresh** needed no code: `PreviewService._proxy_url` re-mints in the last
   ≤60s of a URL's life and the panel polls every 15s, so the iframe `src` rotates before
   expiry. A test now pins the re-mint.

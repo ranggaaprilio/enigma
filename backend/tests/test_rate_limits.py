@@ -23,7 +23,6 @@ SPEC_RUN_ROUTES = [
 SANDBOX_ROUTES = [
     ("POST", "/workspaces/{workspace_id}/files/write"),
     ("POST", "/workspaces/{workspace_id}/files/upload"),
-    ("POST", "/workspaces/{workspace_id}/editor/start"),
     ("POST", "/workspaces/{workspace_id}/services/setup"),
     ("POST", "/workspaces/{workspace_id}/services/ensure"),
     ("POST", "/workspaces/{workspace_id}/services/{service_id}/start"),
@@ -57,7 +56,7 @@ async def test_rate_limited_route_returns_429_with_retry_after():
     app.dependency_overrides[enforce_sandbox_rate_limit] = limited
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.post(f"/workspaces/{uuid4()}/editor/start")
+            response = await client.post(f"/workspaces/{uuid4()}/terminal/sessions")
     finally:
         app.dependency_overrides.clear()
 

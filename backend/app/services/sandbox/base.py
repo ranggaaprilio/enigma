@@ -1,6 +1,6 @@
 """Provider-neutral sandbox runtime interface.
 
-Every consumer (agent tools, files, git, terminal, editor, preview, dev server, Spec Kit,
+Every consumer (agent tools, files, git, terminal, preview, dev server, Spec Kit,
 the worker, the preview proxy) talks to these protocols only. The ``daytona`` SDK is
 imported by ``app.services.sandbox.daytona`` alone; a future provider gets its own module
 next to it and is selected per workspace through ``Workspace.runtime`` (``factory.py``).
