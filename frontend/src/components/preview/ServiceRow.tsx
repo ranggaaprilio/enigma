@@ -1,8 +1,7 @@
 import { ChevronDown, ChevronUp, Copy, ExternalLink, Play, RotateCw, Square } from "lucide-react";
 
-import type { ServiceDiagnosisResponse, WorkspaceServiceResponse } from "../../lib/api";
+import type { WorkspaceServiceResponse } from "../../lib/api";
 import { StatusPill } from "../ui/StatusPill";
-import { CorsDiagnosis } from "./CorsDiagnosis";
 import { HealthBadge } from "./HealthBadge";
 import { ServiceLogPane } from "./ServiceLogPane";
 
@@ -38,7 +37,6 @@ export function ServiceRow({
   logsOpen,
   logResetToken,
   copyLabel,
-  diagnoses = [],
   onRun,
   onStop,
   onRestart,
@@ -56,8 +54,6 @@ export function ServiceRow({
   /** Bumped on restart so the log pane remounts and drops stale pre-restart output. */
   logResetToken: number;
   copyLabel: string;
-  /** Unresolved CORS diagnoses for this service, from the composed preview descriptor. */
-  diagnoses?: ServiceDiagnosisResponse[];
   onRun: () => void;
   onStop: () => void;
   onRestart: () => void;
@@ -178,10 +174,6 @@ export function ServiceRow({
           {message}
         </p>
       )}
-
-      {diagnoses.map((diagnosis) => (
-        <CorsDiagnosis key={diagnosis.id} diagnosis={diagnosis} />
-      ))}
 
       {logsOpen && (
         <ServiceLogPane key={logResetToken} workspaceId={workspaceId} serviceId={service.id} />

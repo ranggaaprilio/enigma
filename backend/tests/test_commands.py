@@ -1368,7 +1368,7 @@ async def test_real_db_command_run_with_a_bad_template_fails_the_run_cleanly(rea
         requires_confirmation=False,
     )
     await add_workspace_env_var(
-        session, workspace, key="API_BASE_URL", value="${ENIGMA_PREVIEW_URL:nonexistent}"
+        session, workspace, key="API_BASE_URL", value="${ENIGMA_SERVICE_URL:nonexistent}"
     )
 
     run = await service.create_run(workspace.id, custom_command.id, user.id, confirmed=True)

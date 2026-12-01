@@ -4,7 +4,7 @@ AI agent workspace platform built with FastAPI, React, PostgreSQL, and Redis.
 
 Organises work in a three-tier hierarchy: **Projects → Teams → Workspaces**.
 Each workspace is an isolated sandbox with a full dev environment — git, files, terminal, AI agent
-runner, `code-server` editor, live preview server, and a spec-driven development pipeline. The
+runner, live preview server, and a spec-driven development pipeline. The
 sandbox runs either on [Daytona](https://daytona.io/) or on a self-hosted
 [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server **on your own machine**, so
 Enigma can be fully self-hosted without any subscription. The agent and
@@ -43,7 +43,6 @@ The workspace dashboard exposes each capability as a surface (tab):
 | **Pull Requests** | Open and list GitHub pull requests from a worktree branch via the GitHub REST API (cached locally). Other providers: push the branch and open the MR/PR on the host. |
 | **Spec (SDD)** | Run the GitHub Spec Kit pipeline (`constitution → specify → clarify → plan → analyze → tasks → implement`) with human review gates between phases. |
 | **Agents** | Run an AI coding agent against the sandbox; stream thinking/tool-call events live over WebSocket, review the files it changed, and stop a run mid-flight. Multi-turn sessions, per-team budgets, and usage analytics are built in. |
-| **Editor** | `code-server` (VS Code in the browser) embedded directly in the dashboard, served through the preview proxy on a stable per-workspace hostname. Pick which worktree to open, reload the frame, or pop it out into its own tab. |
 | **Terminal** | Full interactive PTY shell into the sandbox over WebSocket (`xterm.js`). |
 | **Preview** | After clone, auto-detect the project toolchain via `mise` and install dependencies (environment only — the app is not started). A **Run App** button then runs the `dev` task on demand; the open port is detected and served through a signed preview proxy. Multi-service projects get one tracked service per port. |
 | **Files** | Browse the workspace tree, read, upload, and manage files. |
@@ -96,7 +95,6 @@ flowchart TD
     G --> RP[Repository<br/>status / diff / commit / push]
     G --> WT[Worktrees<br/>one branch per feature]
     G --> PR[Pull Requests]
-    G --> ED[Editor<br/>code-server]
     G --> TM[Terminal<br/>PTY shell]
     G --> PV[Preview<br/>live dev server]
     G --> FM[Files]
@@ -126,7 +124,7 @@ installation can offer one or both, and `/health` reports each.
 | Isolation | Server-wide container floor (`drop_capabilities = ["ALL"]`, `no_new_privileges`, pids limit, non-root), checked by Enigma on every sandbox; a per-sandbox execd token; an egress policy that always denies private ranges (`dns+nft`) | Daytona's isolation plus its network policy |
 | Scale | The server runs on one host; Enigma reaches it over a private network, also from Kubernetes (`deploy/k8s/overlays/opensandbox-external`) | Kubernetes deployment (`deploy/k8s`): one API replica runs the work; the preview proxy and frontend scale |
 | Cost | Your hardware | Per-sandbox billing; idle sandboxes auto-stop |
-| Feature surface | Identical: agent, files, git, terminal, editor, preview, services, worktrees, Spec Kit | Identical |
+| Feature surface | Identical: agent, files, git, terminal, preview, services, worktrees, Spec Kit | Identical |
 
 Both providers run the **same image** (`sandbox/Dockerfile`), so a project behaves the same
 wherever it runs. The full operator guide for OpenSandbox is
@@ -138,7 +136,7 @@ leftover workspaces.
 ### Sandbox strategy
 
 Every workspace owns one long-lived sandbox. The backend never runs user code locally — it
-proxies file, command, terminal, editor, and preview operations into the sandbox through the
+proxies file, command, terminal, and preview operations into the sandbox through the
 provider selected for that workspace.
 
 ```mermaid
@@ -156,16 +154,14 @@ flowchart LR
     subgraph SB[Workspace Sandbox]
         direction TB
         WS[/workspace = base clone/]
-        TL[Baked tools:<br/>git · mise · code-server · specify · uv · tmux]
-        CS[code-server :13337]
+        TL[Baked tools:<br/>git · mise · specify · uv · tmux]
         DEV[dev server e.g. :3000]
     end
 
     RT -->|exec / streamed commands| WS
     RT -->|PTY session| WS
-    RT -->|launch| CS
     RT -->|mise install + run dev| DEV
-    PX -->|proxy preview + editor traffic| DEV
+    PX -->|proxy preview traffic| DEV
 ```
 
 Sandbox lifecycle (cost-managed: idle sandboxes stop automatically and resume on next access):
@@ -187,7 +183,7 @@ Key points:
 - **One sandbox per workspace**, named `execute-<workspace-id>`, private, with auto-stop on idle.
   Re-provisioning is idempotent (it reuses an existing sandbox of the same name).
 - **Custom image required.** The sandbox network blocks runtime `curl | sh` installs, so `mise`,
-  `code-server`, the `specify` CLI (Spec Kit), `uv`, and `tmux` are **baked into the image at
+  the `specify` CLI (Spec Kit), `uv`, and `tmux` are **baked into the image at
   build time** (`sandbox/Dockerfile`). See [Sandbox image](#sandbox-image).
 - **Confined agent tools.** The agent can `list_files`, `read_file`, `write_file`, `apply_patch`,
   `search_code`, and `run_command` (`backend/app/services/agent_tools.py`). Commands are
@@ -197,15 +193,6 @@ Key points:
   the background (toolchain + dependencies only). The app's `dev` task is started on demand from the
   **Run App** button; the panel then polls for the open port and exposes it through the preview proxy
   on port 8001 using short-lived signed URLs. An app that was run auto-resumes after a sandbox sleep.
-- **Editor** runs `code-server` on port 13337 inside the sandbox and serves it through the same
-  proxy, on a **stable** hostname (`editor-<token>.<proxy-host>`) minted once per workspace. The
-  hostname has to be stable because code-server keeps its whole workbench state (open editors,
-  layout, settings) in `localStorage`, which is keyed by origin — a rotating capability URL would
-  reset the editor about once an hour. Because the URL therefore carries no credential, the browser
-  is authorised instead by a short-lived, signed, `HttpOnly` grant cookie: the dashboard loads the
-  iframe once with a one-shot grant in the query string, the proxy exchanges it for the cookie, and
-  every later request (including code-server's WebSocket) rides that. The cookie is `Partitioned`
-  (CHIPS) because it is always set on a cross-site iframe.
 
 ### Git strategy
 
@@ -233,7 +220,7 @@ returned to the client, and all git/API output is sanitised to redact tokens):
 
 ```mermaid
 flowchart LR
-    A["Edit files<br/>agent · editor · terminal"] --> B["Review<br/>git status / diff"]
+    A["Edit files<br/>agent · files · terminal"] --> B["Review<br/>git status / diff"]
     B --> C["Commit<br/>signed-in user identity"]
     C --> D["Push to the git host<br/>token or SSH deploy key"]
     D --> E["Open Pull Request<br/>GitHub REST API"]
@@ -358,7 +345,7 @@ which ones are offered.
 4. On the **Repository** tab, connect a repository (token or SSH deploy key) and click **Clone** —
    or create the workspace from a template / blank and connect a remote later.
 5. Use the workspace surfaces: run the **Agent** or the **Spec** pipeline, branch in **Worktrees**,
-   open a **Terminal** or **Editor**, watch the **Preview**, then **commit / push** and open a
+   open a **Terminal**, watch the **Preview**, then **commit / push** and open a
    **Pull Request**.
 
 ## Services
@@ -367,7 +354,7 @@ which ones are offered.
 |---|---|---|
 | Frontend (Vite + React) | 5173 | Hot-reload in dev mode |
 | Backend (FastAPI) | 8000 | Auto-reload with `--reload`; API docs at `/docs` |
-| Preview proxy | 8001 | Proxies sandbox previews and the embedded editor for both runtimes |
+| Preview proxy | 8001 | Proxies sandbox previews for both runtimes |
 | OpenSandbox server | 8080 (internal) | `docker-compose.opensandbox.yml` only; manages sandboxes, holds the daemon socket, publishes no host port |
 | PgBouncer | 5432 (internal) | `--profile pgbouncer`; optional connection pooler |
 | PostgreSQL 16 | 5432 | Persisted in `postgres_data` volume |
@@ -419,7 +406,7 @@ Copy `.env.example` to `.env`. Key variables:
 | `SANDBOX_NETWORK_BLOCK_ALL` / `SANDBOX_NETWORK_ALLOW_LIST` | No | Sandbox egress policy: block everything, or allow only the given CIDRs. Applies to both runtimes |
 | `DAYTONA_API_KEY` | Option B | Daytona API key for sandbox provisioning. Leave empty for an OpenSandbox-only install |
 | `DAYTONA_API_URL` / `DAYTONA_TARGET` | No | Self-hosted Daytona URL / target region |
-| `DAYTONA_DEFAULT_SNAPSHOT` | Option B | Custom snapshot name (e.g. `enigma-mise-code`), needed for preview/editor/SDD |
+| `DAYTONA_DEFAULT_SNAPSHOT` | Option B | Custom snapshot name (e.g. `enigma-mise-code`), needed for preview/SDD |
 | `METRICS_TOKEN` | Option A | Bearer token for `/health` and `/metrics` on the preview proxy. Required by the OpenSandbox override and outside `ENVIRONMENT=local` |
 | `OPENSANDBOX_API_KEY` | Option A | The OpenSandbox server's API key. Without it, OpenSandbox is reported `insecure` and never offered |
 | `OPENSANDBOX_EXECD_TOKEN_KEY` | Option A | Keys each sandbox's execd access token. Required outside `ENVIRONMENT=local`; rotating it locks Enigma out of existing sandboxes until they are recreated |
@@ -449,8 +436,8 @@ deployment uses Daytona, or an OpenSandbox server on a dedicated VM outside the 
 ## Sandbox image
 
 Both runtimes use the same image definition, `sandbox/Dockerfile`. It provides a Linux shell,
-Git, Python 3, standard networking/process utilities, and, for the **preview**, **editor**, and
-**spec-driven development** features, `mise`, `code-server`, `uv`, `tmux`, and the `specify` CLI.
+Git, Python 3, standard networking/process utilities, and, for the **preview** and
+**spec-driven development** features, `mise`, `uv`, `tmux`, and the `specify` CLI.
 The stock `daytonaio/sandbox` image lacks these and **cannot** install them at runtime because
 sandbox egress blocks `curl | sh`. The build host needs network access; the tools are baked in.
 

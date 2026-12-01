@@ -25,11 +25,7 @@ function service(overrides: Partial<ComposedServiceResponse> = {}): ComposedServ
     preview_session_id: "prev-1",
     capability_url: "https://cap.localhost:8001/",
     capability_url_rotates: true,
-    alias: null,
-    alias_url: null,
-    alias_prime_url: null,
     localhost_url: "http://127.0.0.1:5173",
-    diagnoses: [],
     ...overrides,
   };
 }
@@ -57,14 +53,10 @@ describe("HealthBadge", () => {
 });
 
 describe("PreviewUrlLabel", () => {
-  it("labels a capability URL as temporary, rotating hourly", () => {
-    render(<PreviewUrlLabel kind="capability" />);
+  it("labels the preview URL as temporary, rotating hourly", () => {
+    render(<PreviewUrlLabel />);
     expect(screen.getByText(/Temporary link.*rotates hourly/)).toBeInTheDocument();
-  });
-
-  it("labels an alias URL as stable", () => {
-    render(<PreviewUrlLabel kind="alias" />);
-    expect(screen.getByText(/Stable link/)).toBeInTheDocument();
+    expect(screen.queryByText(/Stable link/)).not.toBeInTheDocument();
   });
 });
 
@@ -99,18 +91,6 @@ describe("EntryPointCard", () => {
 
     rerender(<EntryPointCard service={service()} isSelected={true} onOpen={onOpen} />);
     expect(screen.getByRole("button", { name: "Showing" })).toBeInTheDocument();
-  });
-
-  it("prefers the stable alias URL over the rotating capability URL for the label and copy", () => {
-    render(
-      <EntryPointCard
-        service={service({ alias_url: "https://demo-dev-abc123.localhost:8001/" })}
-        isSelected={false}
-        onOpen={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText(/Stable link/)).toBeInTheDocument();
   });
 
   it("labels a capability-only URL as temporary", () => {

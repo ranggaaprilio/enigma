@@ -24,7 +24,6 @@ from app.models import (
     CustomCommand,
     Workspace,
     WorkspaceEnvVar,
-    WorkspacePreviewAlias,
     WorkspaceService,
 )
 from app.models.workspace_service import WORKSPACE_SERVICE_ACTIVE_STATUSES
@@ -37,7 +36,6 @@ from app.services.env_templates import (
     strip_templates,
     substitute,
 )
-from app.services.preview_alias import alias_url
 from app.services.run_detection import infer_port
 from app.services.run_paths import join_subpath
 from app.services.sandbox import SandboxRuntime
@@ -139,7 +137,7 @@ def redactable_env_values(
     visible.
 
     Epic 13 adds two exclusions, both instances of the same `DEBUG=1` over-redaction class:
-    - a value that is *only* `${ENIGMA_*}` template text (e.g. `${ENIGMA_PREVIEW_URL:api}`,
+    - a value that is *only* `${ENIGMA_*}` template text (e.g. `${ENIGMA_SERVICE_URL:api}`,
       26 chars) is never a secret, yet is long enough to match the length rule -- so every log
       line mentioning it would be blanked for no reason;
     - `exclude` lets a caller name the *resolved* Enigma-derived values themselves (a preview
@@ -229,8 +227,7 @@ async def build_template_context(
 ) -> TemplateContext:
     """The DB-touching half of the template engine -- everything in `env_templates.py` itself
     is pure. One query for every `workspace_services` row (outer-joined to its `CustomCommand`,
-    since the built-in row has none), plus one for the workspace's minted aliases when aliases
-    are enabled.
+    since the built-in row has none).
 
     Self-reference is keyed on `WorkspaceService.id` (`self_service_id`), not
     `custom_command_id`: by the time a launch calls this, the row already exists (created
@@ -244,19 +241,6 @@ async def build_template_context(
         .where(WorkspaceService.workspace_id == workspace.id)
     )
     rows = result.all()
-
-    alias_by_command: dict[UUID | None, str] = {}
-    if workspace.preview_alias_enabled:
-        alias_result = await session.execute(
-            select(WorkspacePreviewAlias).where(
-                WorkspacePreviewAlias.workspace_id == workspace.id,
-                WorkspacePreviewAlias.enabled.is_(True),
-            )
-        )
-        for alias_row in alias_result.scalars().all():
-            alias_by_command[alias_row.custom_command_id] = alias_url(
-                alias_row.alias, base_url=settings.preview_proxy_base_url
-            )
 
     refs: list[ServiceRef] = []
     for service_row, command in rows:
@@ -279,14 +263,12 @@ async def build_template_context(
                 running_port=service_row.port,
                 declared_port=declared_port,
                 is_builtin=service_row.custom_command_id is None,
-                alias_url=alias_by_command.get(service_row.custom_command_id),
             )
         )
 
     return TemplateContext(
         workspace_id=str(workspace.id),
         branch=branch,
-        aliases_enabled=bool(workspace.preview_alias_enabled),
         services=tuple(refs),
         self_service_id=str(self_service_id) if self_service_id is not None else None,
     )

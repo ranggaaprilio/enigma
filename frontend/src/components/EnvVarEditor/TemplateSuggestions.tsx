@@ -1,8 +1,9 @@
 import type { CustomCommandResponse } from "../../lib/api";
 
 /**
- * `${ENIGMA_PREVIEW_URL:<selector>}` templates, one per service command -- the most common
- * cross-service wiring a user reaches for. This does not attempt to reproduce the backend's
+ * `${ENIGMA_SERVICE_URL:<selector>}` templates, one per service command -- the most common
+ * cross-service wiring a user reaches for (`${ENIGMA_PREVIEW_URL:…}` went with stable preview
+ * aliases in Plan 10 A7). This does not attempt to reproduce the backend's
  * full selector-derivation chain (`env_templates.py`'s slug/tail/role/id fallback); it only
  * needs to be a plausible, clickable starting point -- the backend's write-time check is what
  * actually validates a selector and reports an `unknown_service`/`ambiguous_service` warning
@@ -20,7 +21,7 @@ function selectorFor(command: CustomCommandResponse): string {
 }
 
 export function templateSuggestionsFor(serviceCommands: CustomCommandResponse[]): string[] {
-  return serviceCommands.map((command) => `\${ENIGMA_PREVIEW_URL:${selectorFor(command)}}`);
+  return serviceCommands.map((command) => `\${ENIGMA_SERVICE_URL:${selectorFor(command)}}`);
 }
 
 /** Rendered once per page -- any `TextInput` can opt in via its `listId` prop. */

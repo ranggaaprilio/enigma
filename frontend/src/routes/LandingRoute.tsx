@@ -10,7 +10,6 @@ import {
   FileCode2,
   GitBranch,
   Menu,
-  Monitor,
   Server,
   ShieldCheck,
   Terminal,
@@ -21,68 +20,68 @@ import { Link } from "react-router";
 
 const productFeatures = [
   {
+    icon: Workflow,
+    label: "Plan",
+    title: "Start from a spec, not a prompt.",
+    body: "Spec Kit turns a request into a spec, a plan and tasks, and each one waits for your approval before the next.",
+  },
+  {
     icon: Bot,
-    label: "Agent runs",
-    title: "Watch the work, not just the answer.",
-    body: "Follow prompts, tool calls, changed files, and streamed output as one readable execution history.",
-  },
-  {
-    icon: Server,
-    label: "Isolated runtime",
-    title: "One persistent workspace per project.",
-    body: "Keep the repository, environment variables, terminal, and running services together inside an isolated sandbox: Daytona in the cloud, or OpenSandbox on your own servers.",
-  },
-  {
-    icon: GitBranch,
-    label: "Repository control",
-    title: "Review before anything leaves.",
-    body: "Inspect status and diffs, then pull, commit, and push from the same place where the agent did its work.",
-  },
-  {
-    icon: FileCode2,
-    label: "Editor + files",
-    title: "Step in whenever the code needs you.",
-    body: "Browse project files or open the workspace in code-server without losing the context of the run.",
+    label: "Generate",
+    title: "Code written in its own sandbox.",
+    body: "The agent works on a worktree branch inside an isolated workspace: Daytona in the cloud, or OpenSandbox on your own servers.",
   },
   {
     icon: Terminal,
-    label: "Terminal + commands",
-    title: "Keep the real tools close.",
-    body: "Use a live terminal and reusable project commands for tests, builds, and the checks your repository already trusts.",
+    label: "Self-test",
+    title: "Tests run before you look.",
+    body: "Verification runs the workspace's own test command on the result. A failure goes back to the agent to fix, on the same branch.",
   },
   {
-    icon: Monitor,
-    label: "Preview + audit",
-    title: "See the result and the record.",
-    body: "Open the running application, track workspace status, and review the important actions that happened along the way.",
+    icon: Eye,
+    label: "Observe",
+    title: "It opens the app and looks.",
+    body: "The running preview is loaded and captured as a screenshot, stored as evidence when an artifact store is set up.",
+  },
+  {
+    icon: ShieldCheck,
+    label: "Human gate",
+    title: "You approve evidence, not claims.",
+    body: "The evidence sits in one place: test results, fixes and screenshots. A verified change completes only when a person approves it.",
+  },
+  {
+    icon: GitBranch,
+    label: "Pull request",
+    title: "Hand-off as a reviewable PR.",
+    body: "Open a pull request from a completed spec workflow, with a summary of its evidence attached.",
   },
 ];
 
 const workflowSteps = [
   {
     number: "01",
-    title: "Connect the repository",
-    body: "Create an isolated project workspace and clone the code into it.",
+    title: "Plan",
+    body: "Write the spec, plan and tasks with the agent, and approve each before code is written.",
   },
   {
     number: "02",
-    title: "Brief the agent",
-    body: "Describe the change from the same control room that holds the project context.",
+    title: "Generate",
+    body: "The agent writes the change on a worktree branch, inside the workspace sandbox.",
   },
   {
     number: "03",
-    title: "Observe execution",
-    body: "See files read, commands run, edits made, and output streamed in real time.",
+    title: "Self-test",
+    body: "Verification runs your test command and observes the live preview; failures loop back to the agent to fix.",
   },
   {
     number: "04",
-    title: "Inspect the result",
-    body: "Review the diff, run checks, open the editor, and verify the live preview.",
+    title: "Human gate",
+    body: "Review the evidence (test output and screenshots) and approve, or ask for changes.",
   },
   {
     number: "05",
-    title: "Commit with confidence",
-    body: "Commit and push the reviewed changes with an audit trail left behind.",
+    title: "Pull request",
+    body: "Open the approved work as a pull request, with its evidence summary and audit trail behind it.",
   },
 ];
 
@@ -199,16 +198,16 @@ export function LandingRoute() {
               <div className="lg:col-span-8">
                 <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-line-strong bg-white px-3 py-1.5 text-xs font-medium text-body">
                   <span className="h-1.5 w-1.5 rounded-full bg-signal" />
-                  Self-hosted AI development control room
+                  Self-hosted verifiable agent loop
                 </div>
                 <h1 className="max-w-5xl text-[46px] font-normal leading-[0.98] tracking-[-0.045em] sm:text-[64px] lg:text-[82px]">
-                  Give every coding agent a room you can see.
+                  Agents that prove their work before you review it.
                 </h1>
               </div>
               <div className="lg:col-span-4 lg:pb-2">
                 <p className="max-w-md text-base leading-7 text-body sm:text-lg sm:leading-8">
-                  Enigma brings the agent, repository, terminal, editor, preview, and audit
-                  trail into one observable workspace you run yourself.
+                  Enigma&apos;s agent plans, writes the code, runs it, watches it work and fixes
+                  what fails, then hands you the evidence to approve.
                 </p>
                 <div className="mt-7 flex flex-wrap items-center gap-3">
                   <a className="landing-button-dark" href="#quickstart">
@@ -232,16 +231,16 @@ export function LandingRoute() {
           <div className="mx-auto max-w-[1200px]">
             <div className="grid gap-8 lg:grid-cols-12">
               <div className="lg:col-span-4">
-                <p className="landing-eyebrow">One room, complete context</p>
+                <p className="landing-eyebrow">The verifiable agent loop</p>
                 <h2 className="mt-4 max-w-sm text-4xl font-normal leading-[1.08] tracking-[-0.035em] sm:text-5xl">
-                  The whole development loop stays visible.
+                  Working means observed, not claimed.
                 </h2>
               </div>
               <div className="lg:col-span-8 lg:pt-2">
                 <p className="max-w-2xl text-lg leading-8 text-body">
-                  An AI coding run touches more than a chat box. Enigma keeps the code,
-                  runtime, tools, and result together so you can understand what changed
-                  and take over at any moment.
+                  An agent that only writes code leaves the proving to you. Enigma&apos;s agent
+                  runs what it wrote, watches it work and records the evidence, so your review
+                  starts from proof and you can still step in at any moment.
                 </p>
               </div>
             </div>
@@ -289,7 +288,7 @@ export function LandingRoute() {
                   {[
                     "Cookie-based access to private project workspaces",
                     "Persistent repository and runtime context",
-                    "Short-lived access to editor and preview surfaces",
+                    "Short-lived access to preview surfaces",
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-3 text-sm text-[#e6e5e0]">
                       <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#9fc9a2]" aria-hidden="true" />
@@ -310,16 +309,15 @@ export function LandingRoute() {
           <div className="mx-auto max-w-[1200px]">
             <div className="grid gap-8 lg:grid-cols-12">
               <div className="lg:col-span-5">
-                <p className="landing-eyebrow">A reviewable workflow</p>
+                <p className="landing-eyebrow">Plan, build, prove, review</p>
                 <h2 className="mt-4 max-w-md text-4xl font-normal leading-[1.08] tracking-[-0.035em] sm:text-5xl">
-                  From repository to reviewed change.
+                  From spec to verified pull request.
                 </h2>
               </div>
               <div className="lg:col-span-7 lg:pt-3">
                 <p className="max-w-2xl text-lg leading-8 text-body">
-                  Let the agent move quickly without turning the work into a black box.
-                  Every stage leads naturally to a place where you can inspect, verify,
-                  or intervene.
+                  The agent moves fast; the evidence keeps it honest. Every stage stops where a
+                  person can inspect, approve or send the work back.
                 </p>
               </div>
             </div>
@@ -355,7 +353,7 @@ export function LandingRoute() {
                   <div>
                     <p className="landing-eyebrow">Quickstart</p>
                     <h2 className="mt-4 max-w-md text-4xl font-normal leading-[1.08] tracking-[-0.035em] sm:text-5xl">
-                      Bring up the whole control room.
+                      Bring up the whole loop.
                     </h2>
                     <p className="mt-6 max-w-md text-base leading-7 text-body">
                       Enigma ships as a FastAPI and React stack with PostgreSQL, Redis,
@@ -430,7 +428,7 @@ export function LandingRoute() {
               <Workflow className="h-4 w-4" aria-hidden="true" />
             </span>
             <span className="font-medium text-ink">Enigma</span>
-            <span className="text-muted">Self-hosted AI development control room.</span>
+            <span className="text-muted">Self-hosted verifiable agent loop.</span>
           </div>
           <div className="flex items-center gap-6">
             <a className="landing-text-link" href="#product">

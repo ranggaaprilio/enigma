@@ -2,8 +2,8 @@
 
 Kept for one release so out-of-tree callers keep working; nothing in this repository
 imports it. The ``Daytona*`` error names are aliases of the provider-neutral classes.
-``DaytonaRuntime.signed_preview_url`` was removed (it had no callers; the editor uses the
-proxy's stable alias host), and ``provision`` now takes the ``Workspace`` row.
+``DaytonaRuntime.signed_preview_url`` was removed (it had no callers),
+and ``provision`` now takes the ``Workspace`` row.
 """
 
 from app.services.sandbox.base import (

@@ -382,14 +382,6 @@ export function FileManagementPanel({ workspace }: { workspace: WorkspaceRespons
             Select a file or folder.
           </div>
         )}
-
-        <button
-          className="mt-5 rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-ink/50"
-          type="button"
-          disabled
-        >
-          Open in editor
-        </button>
       </div>
 
       {pendingAction && (

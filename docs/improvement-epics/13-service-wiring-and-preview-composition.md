@@ -1,5 +1,7 @@
 # Epic 13 - Service Wiring & Preview Composition
 
+> **Partly removed (Plan 10 A6 and A7, 2026-12-01):** the advisory layer described here — dev-proxy wiring hints, recorded CORS diagnoses (`service_diagnostics`) and the other workspace advisories — is gone (A6), and so are stable preview aliases, their grant cookie and the `${ENIGMA_PREVIEW_URL|HOST:…}` templates (A7; use `${ENIGMA_SERVICE_URL:…}`). The composition descriptor now lists services, health and the rotating capability URL only.
+
 ## Goal
 
 Make a multi-service preview actually *work together*. Once a frontend and a backend both run

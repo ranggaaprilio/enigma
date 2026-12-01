@@ -88,8 +88,8 @@ def test_deprecated_daytona_names_in_use_are_reported(tmp_path):
 
 
 def test_non_local_environment_requires_https_or_localhost_preview_proxy():
-    """Epic 13: the preview-alias grant cookie needs SameSite=None; Secure, which cannot be set
-    over plain HTTP except on the browser's localhost exemption."""
+    """A preview hostname carries its capability, so outside local development the proxy must
+    be served over HTTPS (or localhost)."""
     with pytest.raises(ValueError, match="preview_proxy_base_url"):
         Settings(
             environment="production",

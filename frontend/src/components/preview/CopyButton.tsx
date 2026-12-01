@@ -4,7 +4,7 @@ import { Copy } from "lucide-react";
 /**
  * The copy-with-"Copied"-feedback pattern, extracted from `PreviewPanel.copyServiceUrl` and
  * `EnvVarEditor.exportTemplate` (both open-coded it identically) so new copy sites (the entry
- * point card, the wiring advisor's snippet) share one implementation.
+ * point card) share one implementation.
  */
 export function CopyButton({
   text,

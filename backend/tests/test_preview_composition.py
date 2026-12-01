@@ -2,7 +2,7 @@
 
 Pure functions (`classify_service`, `entry_point_service`) are tested standalone; the service
 itself is tested against real Postgres, reusing the same `db_session` fixture pattern as
-`test_workspace_services.py` and `test_preview_alias.py`.
+`test_workspace_services.py`.
 """
 
 from datetime import UTC, datetime
@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models import CustomCommand, User, Workspace
-from app.services.preview_alias import PreviewAliasService
 from app.services.preview_composition import (
     PreviewCompositionService,
     classify_service,
@@ -154,9 +153,7 @@ async def db_session():
     await engine.dispose()
 
 
-async def _make_workspace(
-    session, *, preview_alias_enabled: bool = False
-) -> tuple[User, Workspace]:
+async def _make_workspace(session) -> tuple[User, Workspace]:
     user = User(
         id=uuid4(),
         email=f"owner-{uuid4().hex[:8]}@example.com",
@@ -177,7 +174,6 @@ async def _make_workspace(
         sandbox_id=f"sandbox-{uuid4().hex[:8]}",
         workspace_path="/workspace",
         status="ready",
-        preview_alias_enabled=preview_alias_enabled,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -188,7 +184,7 @@ async def _make_workspace(
 
 
 class FailingRuntime:
-    """Any exec must raise -- proves `check_proxy=False` never touches the sandbox."""
+    """Any exec must raise -- proves composing never touches the sandbox."""
 
     async def exec(self, *args, **kwargs):
         raise SandboxRuntimeError("must not be called")
@@ -200,7 +196,7 @@ class FailingRuntime:
         return None
 
 
-async def test_compose_with_check_proxy_false_never_touches_the_sandbox(db_session):
+async def test_compose_never_touches_the_sandbox(db_session):
     user, workspace = await _make_workspace(db_session)
     command = CustomCommand(
         id=uuid4(),
@@ -217,65 +213,18 @@ async def test_compose_with_check_proxy_false_never_touches_the_sandbox(db_sessi
     settings = get_settings()
     runtime = FailingRuntime()
     manager = WorkspaceServiceManager(db_session, settings, runtime)
-    alias_service = PreviewAliasService(db_session, settings)
-    composition_service = PreviewCompositionService(
-        db_session, settings, service_manager=manager, alias_service=alias_service
-    )
+    composition_service = PreviewCompositionService(db_session, settings, service_manager=manager)
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
 
     assert result.workspace_id == workspace.id
     assert len(result.services) >= 1
-
-
-async def test_compose_alias_url_survives_the_service_being_stopped(db_session):
-    """The stability property: alias_url stays populated even when the service (and therefore
-    its rotating capability_url) is not currently running."""
-    user, workspace = await _make_workspace(db_session, preview_alias_enabled=True)
-    command = CustomCommand(
-        id=uuid4(),
-        workspace_id=workspace.id,
-        name="API",
-        command="uvicorn app.main:app",
-        role="custom",
-        kind="service",
-        enabled=True,
-    )
-    db_session.add(command)
-    await db_session.flush()
-
-    settings = get_settings()
-    alias_service = PreviewAliasService(db_session, settings)
-    await alias_service.enable(workspace)
-
-    manager = WorkspaceServiceManager(db_session, settings, FailingRuntime())
-    composition_service = PreviewCompositionService(
-        db_session, settings, service_manager=manager, alias_service=alias_service
-    )
-
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
-    api_service = next(s for s in result.services if s.custom_command_id == command.id)
-
-    assert api_service.status != "running"
-    assert api_service.capability_url is None
-    assert api_service.alias_url is not None  # stable, regardless of run state
-
-
-async def test_compose_alias_url_is_none_when_aliases_disabled(db_session):
-    user, workspace = await _make_workspace(db_session, preview_alias_enabled=False)
-    settings = get_settings()
-    manager = WorkspaceServiceManager(db_session, settings, FailingRuntime())
-    alias_service = PreviewAliasService(db_session, settings)
-    composition_service = PreviewCompositionService(
-        db_session, settings, service_manager=manager, alias_service=alias_service
-    )
-
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
-
-    assert result.preview_alias_enabled is False
-    for service in result.services:
-        assert service.alias_url is None
-        assert service.alias_prime_url is None
+    # Plan 10 A6: the descriptor carries no advice and no CORS findings.
+    assert not hasattr(result, "advisories")
+    assert all(not hasattr(service, "diagnoses") for service in result.services)
+    # Plan 10 A7: one URL form -- the rotating capability. No alias fields remain.
+    assert not hasattr(result, "preview_alias_enabled")
+    assert all(not hasattr(service, "alias_url") for service in result.services)
 
 
 async def test_compose_infers_the_builtin_dev_row_as_entry_point_when_nothing_is_explicit(
@@ -302,12 +251,9 @@ async def test_compose_infers_the_builtin_dev_row_as_entry_point_when_nothing_is
     manager = WorkspaceServiceManager(db_session, settings, FailingRuntime())
     composition_service = PreviewCompositionService(db_session, settings, service_manager=manager)
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
 
     entry = next(s for s in result.services if s.is_entry_point)
     assert entry.role == "dev"
     assert entry.entry_point_source == "inferred"
     assert result.entry_point_service_id == entry.service_id
-    # An entry point *was* found (inferred), so the "unset" advisory must not fire.
-    codes = {a.code for a in result.advisories}
-    assert "entry_point_unset" not in codes

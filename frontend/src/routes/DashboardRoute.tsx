@@ -6,7 +6,6 @@ import { AgentTab } from "../components/AgentTab";
 import { DiffView } from "../components/AgentTab/DiffView";
 import { DashboardShell } from "../components/DashboardShell";
 import { CustomCommandsPanel } from "../components/CustomCommandsPanel";
-import { EditorPanel } from "../components/EditorPanel";
 import { EnvVarEditor } from "../components/EnvVarEditor";
 import { FileManagementPanel } from "../components/FileManagementPanel";
 import { PreviewPanel } from "../components/PreviewPanel";
@@ -84,7 +83,6 @@ type DashboardViewId =
   | "repository"
   | "files"
   | "commands"
-  | "editor"
   | "terminal"
   | "preview"
   | "spec"
@@ -324,10 +322,6 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
 
   if (view === "commands") {
     return <CustomCommandsPanel workspace={workspace} />;
-  }
-
-  if (view === "editor") {
-    return <EditorPanel workspace={workspace} />;
   }
 
   if (view === "terminal") {

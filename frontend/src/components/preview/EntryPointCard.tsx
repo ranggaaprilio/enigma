@@ -20,9 +20,8 @@ export function EntryPointCard({
   onOpen: () => void;
   isSelected: boolean;
 }) {
-  const url = service.alias_url ?? service.capability_url;
+  const url = service.capability_url;
   const canOpen = service.status === "running" && Boolean(url);
-  const urlKind = service.alias_url ? "alias" : "capability";
 
   return (
     <div className="mb-4 rounded-md border border-primary/30 bg-[#fff8f4] p-4">
@@ -52,7 +51,7 @@ export function EntryPointCard({
       </div>
       {url && (
         <div className="mt-2">
-          <PreviewUrlLabel kind={urlKind} />
+          <PreviewUrlLabel />
         </div>
       )}
     </div>

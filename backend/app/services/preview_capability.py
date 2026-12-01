@@ -106,13 +106,12 @@ def decode_preview_capability(
 
 
 def proxy_host_label(host: str, *, base_url: str) -> str:
-    """The single DNS label directly under the proxy's own hostname -- e.g. ``capability`` (or,
-    from Epic 13 onward, an alias) out of ``capability.preview.example.com``.
+    """The single DNS label directly under the proxy's own hostname -- e.g. ``capability`` out
+    of ``capability.preview.example.com``.
 
     Hardens against trailing-dot, uppercase and multi-label tricks: the ``Host`` header is
     lowercased and its trailing dot stripped before the suffix check, and a remainder containing
-    a dot (a second, nested subdomain) is rejected outright. Epic 13's alias resolution reuses
-    this exact function -- unmodified -- rather than duplicating the hardening.
+    a dot (a second, nested subdomain) is rejected outright.
     """
     parsed = parse_proxy_base_url(base_url)
     hostname, _, port = host.partition(":")
@@ -132,9 +131,8 @@ def proxy_host_label(host: str, *, base_url: str) -> str:
 
 # A capability label is exactly 63 base32 characters: a 23-byte payload (1-byte version +
 # 16-byte session UUID + uint16 port + uint32 expiry) plus a 16-byte truncated HMAC, base32
-# encoded over [A-Z2-7] and lowercased. `-` (used by every alias, Epic 13) is not in that
-# alphabet, and no alias can reach 63 characters (its format caps it at 62) -- so the two label
-# shapes are mutually exclusive by construction, not by checking one first.
+# encoded over [A-Z2-7] and lowercased. Any other label shape (Plan 10 A7 removed the hyphenated
+# preview aliases) fails to decode and is refused as an unknown capability.
 CAPABILITY_LABEL_LENGTH = 63
 _CAPABILITY_LABEL_PATTERN = re.compile(r"^[a-z2-7]{63}$")
 

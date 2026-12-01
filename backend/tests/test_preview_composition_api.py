@@ -42,10 +42,10 @@ class FakeCompositionService:
     def __init__(self, composition=None, error: Exception | None = None) -> None:
         self.composition = composition
         self.error = error
-        self.calls: list[tuple[UUID, UUID, bool]] = []
+        self.calls: list[tuple[UUID, UUID]] = []
 
-    async def compose(self, workspace_id, user_id, *, check_proxy=False):
-        self.calls.append((workspace_id, user_id, check_proxy))
+    async def compose(self, workspace_id, user_id):
+        self.calls.append((workspace_id, user_id))
         if self.error is not None:
             raise self.error
         return self.composition
@@ -83,19 +83,13 @@ def _composition(workspace_id) -> PreviewComposition:
         preview_session_id=uuid4(),
         capability_url="https://cap.localhost:8001/",
         capability_url_rotates=True,
-        alias=None,
-        alias_url=None,
-        alias_prime_url=None,
         localhost_url="http://127.0.0.1:5173",
-        diagnoses=[],
     )
     return PreviewComposition(
         workspace_id=workspace_id,
-        preview_alias_enabled=False,
         proxy_base_url="http://localhost:8001",
         entry_point_service_id=service.service_id,
         services=[service],
-        advisories=[],
     )
 
 
@@ -131,19 +125,25 @@ async def test_composition_endpoint_returns_the_composed_shape(composition_conte
     assert len(body["services"]) == 1
     assert body["services"][0]["is_entry_point"] is True
     assert body["entry_point_service_id"] == body["services"][0]["service_id"]
-    assert fake_service.calls[0][2] is False  # check_proxy defaults to False
+    # Plan 10 A6: no advice and no CORS findings in the descriptor.
+    assert "advisories" not in body
+    assert "diagnoses" not in body["services"][0]
+    # Plan 10 A7: no alias fields either.
+    assert "preview_alias_enabled" not in body
+    assert "alias_url" not in body["services"][0]
 
 
-async def test_composition_endpoint_forwards_check_proxy_query_param(composition_context):
+async def test_composition_endpoint_ignores_a_stale_check_proxy_query_param(composition_context):
     _user, workspace_id, fake_service = composition_context
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await login(client)
-        await client.get(
+        response = await client.get(
             f"/workspaces/{workspace_id}/preview/composition", params={"check_proxy": "true"}
         )
 
-    assert fake_service.calls[-1][2] is True
+    assert response.status_code == 200
+    assert fake_service.calls[-1] == (workspace_id, _user.id)
 
 
 async def test_composition_endpoint_maps_workspace_not_found_to_404(composition_context):
@@ -187,27 +187,3 @@ async def test_composition_endpoint_requires_auth(composition_context):
         response = await client.get(f"/workspaces/{workspace_id}/preview/composition")
 
     assert response.status_code == 401
-
-
-async def test_alias_url_stability_property_survives_json_round_trip(composition_context):
-    """The stability property (alias_url populated while capability_url reflects run state)
-    must survive the response schema's validation unchanged."""
-    _user, workspace_id, fake_service = composition_context
-    composition = fake_service.composition
-    stable_alias_url = "https://demo-dev-abc123.localhost:8001/"
-    composition.services[0] = ComposedService(
-        **{
-            **composition.services[0].__dict__,
-            "status": "stopped",
-            "capability_url": None,
-            "alias_url": stable_alias_url,
-        },
-    )
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        await login(client)
-        response = await client.get(f"/workspaces/{workspace_id}/preview/composition")
-
-    body = response.json()
-    assert body["services"][0]["capability_url"] is None
-    assert body["services"][0]["alias_url"] == stable_alias_url

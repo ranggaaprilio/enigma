@@ -23,21 +23,16 @@ from app.core.config import Settings
 from app.core.lifecycle import AppLifecycle, lifecycle
 from app.models import PreviewSession, User, Workspace
 from app.preview_proxy import (
-    AliasResolution,
     PreviewProxyResolver,
-    PreviewProxyTarget,
     create_preview_proxy_app,
 )
-from app.services.preview_alias import encode_alias_grant
 from app.services.preview_capability import (
-    InvalidPreviewCapabilityError,
     create_preview_proxy_url,
 )
 from app.services.sandbox import RuntimePreviewLink, SandboxRuntimeError
 
 BASE_URL = "http://localhost:8001"
 PROBE_HOST = "localhost:8001"
-ALIAS_HOST = "demo-api-a1b2c3.localhost:8001"
 SECRET = "replica-shared-secret"
 UPSTREAM = "https://5173-sandbox.proxy.daytona.example"
 NAVIGATION_HEADERS = {"accept": "text/html,application/xhtml+xml", "sec-fetch-mode": "navigate"}
@@ -66,7 +61,6 @@ def make_workspace() -> Workspace:
         sandbox_id="sandbox-demo",
         workspace_path="/workspace",
         status="ready",
-        preview_alias_enabled=True,
     )
 
 
@@ -138,33 +132,6 @@ class FakeRuntime:
         return None
 
 
-class NoopDiagnostics:
-    def record(self, _event) -> None:
-        return None
-
-    async def start(self) -> None:
-        return None
-
-    async def stop(self) -> None:
-        return None
-
-
-class FakeAliasResolver:
-    def __init__(self, resolution: AliasResolution | None = None) -> None:
-        self.resolution = resolution
-
-    async def resolve(self, host: str) -> PreviewProxyTarget:
-        raise InvalidPreviewCapabilityError
-
-    async def resolve_alias(self, alias: str) -> AliasResolution:
-        if self.resolution is None:
-            raise InvalidPreviewCapabilityError
-        return self.resolution
-
-    async def verify_capability_for_workspace(self, capability_value, workspace_id) -> bool:
-        return False
-
-
 def _app(*, resolver, runtime=None, handler=None, settings=None):
     http_client = httpx.AsyncClient(
         transport=httpx.MockTransport(handler or (lambda _r: httpx.Response(200, text="ok")))
@@ -174,7 +141,6 @@ def _app(*, resolver, runtime=None, handler=None, settings=None):
         resolver=resolver,
         runtime=runtime or FakeRuntime(),  # type: ignore[arg-type]
         http_client=http_client,
-        diagnostics=NoopDiagnostics(),  # type: ignore[arg-type]
     )
     return app, http_client
 
@@ -281,31 +247,26 @@ def test_two_independent_replicas_reject_expired_and_tampered_capabilities(tampe
         asyncio.run(http_client.aclose())
 
 
-def test_an_alias_grant_minted_by_one_replica_is_honoured_by_another():
-    workspace = make_workspace()
-    resolution = AliasResolution(
-        workspace=workspace, custom_command_id=None, preview_session=make_preview(workspace)
+def test_a_capability_minted_from_one_replicas_settings_is_honoured_by_another():
+    """Nothing a replica keeps in memory takes part in validation: a capability minted from
+    one replica's own Settings object verifies on a replica built from a separate one, because
+    both read only the shared secret and Postgres. (This case used to run through a preview
+    alias's grant cookie; aliases were removed in Plan 10 A7.)"""
+    _workspace, preview, session = _fixture()
+    minting_settings = _settings()
+    url = create_preview_proxy_url(
+        preview.id,
+        preview.port,
+        base_url=minting_settings.preview_proxy_base_url,
+        secret_key=minting_settings.auth_secret_key,
+        ttl_seconds=3600,
     )
-    cookie_name = _settings().preview_alias_cookie_name
-    capability_param = _settings().preview_alias_capability_query_param
+    host = httpx.URL(url).netloc.decode()
 
-    class CapabilityAcceptingResolver(FakeAliasResolver):
-        async def verify_capability_for_workspace(self, capability_value, workspace_id):
-            return capability_value == "cap" and workspace_id == workspace.id
-
-    replica_a, http_a = _app(resolver=CapabilityAcceptingResolver(resolution))
-    replica_b, http_b = _app(resolver=FakeAliasResolver(resolution))
-
-    with TestClient(replica_a, base_url=f"http://{ALIAS_HOST}") as client:
-        primed = client.get(f"/?{capability_param}=cap", follow_redirects=False)
-    grant = primed.cookies.get(cookie_name)
-    assert grant
-
-    with TestClient(replica_b, base_url=f"http://{ALIAS_HOST}") as client:
-        client.cookies.set(cookie_name, grant)
+    replica_b, http_b = _capability_app(session, settings=_settings())
+    with TestClient(replica_b, base_url=f"http://{host}") as client:
         assert client.get("/").status_code == 200
 
-    asyncio.run(http_a.aclose())
     asyncio.run(http_b.aclose())
 
 
@@ -474,13 +435,6 @@ def test_each_proxy_app_owns_its_lifecycle_and_never_drains_the_api_singleton():
 async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch):
     calls: list[str] = []
 
-    class Diagnostics(NoopDiagnostics):
-        async def start(self) -> None:
-            calls.append("diagnostics.start")
-
-        async def stop(self) -> None:
-            calls.append("diagnostics.stop")
-
     class Runtime(FakeRuntime):
         async def close(self) -> None:
             calls.append("daytona.close")
@@ -501,7 +455,6 @@ async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch
         settings=_settings(shutdown_drain_delay_seconds=2.0),
         runtime=Runtime(),  # type: ignore[arg-type]
         http_client=httpx.AsyncClient(),
-        diagnostics=Diagnostics(),  # type: ignore[arg-type]
     )
 
     async with app.router.lifespan_context(app):
@@ -511,10 +464,8 @@ async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch
     await app.state.http_client.aclose()
     assert app.state.lifecycle.draining
     assert calls == [
-        "diagnostics.start",
         "sigterm:2.0",
         "serving",
-        "diagnostics.stop",
         "daytona.close",
         "engine.dispose",
         "sigterm.restore",
@@ -760,13 +711,12 @@ def test_upstream_redirects_to_internal_hosts_are_never_followed_or_rewritten():
 _WAKING_KINDS = [
     "capability-sandbox-asleep",
     "capability-upstream-unreachable",
-    "alias-not-running",
 ]
 
 
 def _waking_case(kind: str):
     """(app, http_client, host, cookies) for a request the proxy must answer with a 503."""
-    workspace, preview, session = _fixture()
+    _workspace, preview, session = _fixture()
     if kind == "capability-sandbox-asleep":
         app, http_client = _capability_app(
             session, runtime=FakeRuntime(error=SandboxRuntimeError("stopped"))
@@ -779,17 +729,7 @@ def _waking_case(kind: str):
 
         app, http_client = _capability_app(session, handler=refuse)
         return app, http_client, _capability_host(preview), {}
-    # An authorised alias whose service is not running.
-    resolution = AliasResolution(workspace=workspace, custom_command_id=None, preview_session=None)
-    app, http_client = _app(resolver=FakeAliasResolver(resolution))
-    settings = _settings()
-    grant = encode_alias_grant(
-        alias=ALIAS_HOST.split(".", 1)[0],
-        workspace_id=workspace.id,
-        secret_key=SECRET,
-        ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-    )
-    return app, http_client, ALIAS_HOST, {settings.preview_alias_cookie_name: grant}
+    raise AssertionError(f"unknown waking case {kind!r}")
 
 
 @pytest.mark.parametrize("kind", _WAKING_KINDS)
@@ -821,7 +761,9 @@ def test_a_non_navigation_request_that_would_503_keeps_the_json_body(kind):
 
 
 def test_an_unauthorised_navigation_still_gets_the_uniform_404_not_the_waking_page():
-    app, http_client, host, _cookies = _waking_case("alias-not-running")
+    _workspace, preview, session = _fixture()
+    app, http_client = _capability_app(session)
+    host = _capability_host(preview, now=datetime.now(UTC) - timedelta(hours=2))
 
     with TestClient(app, base_url=f"http://{host}") as client:
         response = client.get("/", headers=NAVIGATION_HEADERS)
@@ -829,46 +771,6 @@ def test_an_unauthorised_navigation_still_gets_the_uniform_404_not_the_waking_pa
     asyncio.run(http_client.aclose())
     assert response.status_code == 404
     assert "Waking preview" not in response.text
-
-
-def test_an_editor_navigation_that_would_503_gets_the_waking_page_and_keeps_its_grant_cookie():
-    from app.preview_proxy import EditorProxyTarget
-
-    workspace = make_workspace()
-    alias = "editor-0123456789ab"
-
-    class EditorResolver(FakeAliasResolver):
-        async def resolve_editor_alias(self, label: str) -> EditorProxyTarget:
-            return EditorProxyTarget(workspace=workspace, editor_session=None)
-
-    settings = _settings()
-    grant = encode_alias_grant(
-        alias=alias,
-        workspace_id=workspace.id,
-        secret_key=SECRET,
-        ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-    )
-    app, http_client = _app(resolver=EditorResolver())
-
-    with TestClient(app, base_url=f"http://{alias}.localhost:8001") as client:
-        page = client.get(
-            "/",
-            params={settings.preview_alias_capability_query_param: grant},
-            headers=NAVIGATION_HEADERS,
-        )
-        # The grant cookie is `Secure`, which the test client will not send back over http.
-        api = client.get(
-            "/api",
-            params={settings.preview_alias_capability_query_param: grant},
-            headers={"accept": "application/json"},
-        )
-
-    asyncio.run(http_client.aclose())
-    assert page.status_code == 503
-    assert "Waking preview" in page.text
-    assert settings.preview_alias_cookie_name in page.headers["set-cookie"]
-    assert api.status_code == 503
-    assert api.json() == {"detail": "Editor is unavailable"}
 
 
 def test_health_requires_the_bearer_token_when_one_is_configured():

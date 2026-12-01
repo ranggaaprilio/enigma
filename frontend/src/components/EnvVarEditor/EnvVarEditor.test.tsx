@@ -376,10 +376,10 @@ describe("EnvVarEditor", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Bulk edit" }));
 
-    const chip = await screen.findByText("${ENIGMA_PREVIEW_URL:web}");
+    const chip = await screen.findByText("${ENIGMA_SERVICE_URL:web}");
     await userEvent.click(chip);
 
-    expect(screen.getByLabelText("Paste .env text")).toHaveValue("${ENIGMA_PREVIEW_URL:web}");
+    expect(screen.getByLabelText("Paste .env text")).toHaveValue("${ENIGMA_SERVICE_URL:web}");
   });
 
   it("lists one datalist option per service command for the replace-value input", async () => {
@@ -400,7 +400,7 @@ describe("EnvVarEditor", () => {
       "#enigma-preview-template-suggestions option",
     );
     expect(options).toHaveLength(1);
-    expect((options[0] as HTMLOptionElement).value).toBe("${ENIGMA_PREVIEW_URL:web}");
+    expect((options[0] as HTMLOptionElement).value).toBe("${ENIGMA_SERVICE_URL:web}");
   });
 
   it("renders a server-reported template warning in the existing warnings list", async () => {
@@ -415,7 +415,7 @@ describe("EnvVarEditor", () => {
           dry_run: true,
           affected_services: [],
           warnings: [
-            'API_BASE references unknown service "worker" in ${ENIGMA_PREVIEW_URL:worker}.',
+            'API_BASE references unknown service "worker" in ${ENIGMA_SERVICE_URL:worker}.',
           ],
         });
       }
@@ -433,7 +433,7 @@ describe("EnvVarEditor", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Bulk edit" }));
     fireEvent.change(screen.getByLabelText("Paste .env text"), {
-      target: { value: "API_BASE=${ENIGMA_PREVIEW_URL:worker}" },
+      target: { value: "API_BASE=${ENIGMA_SERVICE_URL:worker}" },
     });
     await userEvent.click(screen.getByRole("button", { name: "Preview" }));
 

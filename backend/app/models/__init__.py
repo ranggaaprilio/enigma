@@ -2,14 +2,12 @@
 from app.models.agent import AgentEvent, AgentFileChange, AgentRun, AgentSession
 from app.models.budget import UsageBudget
 from app.models.command import CommandRun, CustomCommand
-from app.models.editor import EditorSession
 from app.models.notification import AuditLog, Notification
 from app.models.platform_llm import PlatformLlmSettings
 from app.models.preview import PreviewSession
 from app.models.project import Project, ProjectMember, Team, TeamMember
 from app.models.repository import RepositoryCredential
 from app.models.sandbox_activity import SandboxActivity, SandboxInstallation
-from app.models.service_diagnostic import ServiceDiagnostic
 from app.models.speckit import SpecPhase, SpecWorkflow
 from app.models.template import WorkspaceTemplate
 from app.models.terminal import TerminalSession
@@ -20,7 +18,6 @@ from app.models.verification import (
     VerificationRun,
 )
 from app.models.workspace import Workspace, WorkspaceEnvVar
-from app.models.workspace_preview_alias import WorkspacePreviewAlias
 from app.models.workspace_service import WorkspaceService
 from app.models.worktree import PullRequest, WorkspaceWorktree
 
@@ -32,7 +29,6 @@ __all__ = [
     "AuditLog",
     "CommandRun",
     "CustomCommand",
-    "EditorSession",
     "Notification",
     "PlatformLlmSettings",
     "PreviewSession",
@@ -42,7 +38,6 @@ __all__ = [
     "RepositoryCredential",
     "SandboxActivity",
     "SandboxInstallation",
-    "ServiceDiagnostic",
     "SpecPhase",
     "SpecWorkflow",
     "Team",
@@ -55,7 +50,6 @@ __all__ = [
     "VerificationRun",
     "Workspace",
     "WorkspaceEnvVar",
-    "WorkspacePreviewAlias",
     "WorkspaceService",
     "WorkspaceTemplate",
     "WorkspaceWorktree",

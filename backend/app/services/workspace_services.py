@@ -875,11 +875,7 @@ class WorkspaceServiceManager:
     async def _discover_port(
         self, workspace: Workspace, row: WorkspaceService, exclude_ports: set[int]
     ) -> None:
-        candidates = [
-            port
-            for port in self.common_ports
-            if port != self.settings.editor_port and port not in exclude_ports
-        ]
+        candidates = [port for port in self.common_ports if port not in exclude_ports]
         if not candidates:
             return
         open_ports = await probe_ports(self.runtime, workspace, candidates)
@@ -902,10 +898,6 @@ class WorkspaceServiceManager:
     ) -> str | None:
         if port is None:
             return None
-        if port == self.settings.editor_port:
-            raise WorkspaceServicePortConflictError(
-                f"Port {port} is reserved for the code editor."
-            )
         siblings = await self._active_sibling_rows(workspace, row.id)
         for sibling in siblings:
             if sibling.port == port:

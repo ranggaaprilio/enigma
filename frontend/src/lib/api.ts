@@ -38,8 +38,6 @@ export type AgentRunStatus = "thinking" | "executing" | "completed" | "error" | 
 export type AgentEventType = "status" | "output_text" | "tool_call" | "tool_result" | "error";
 export type CommandRunStatus = "running" | "completed" | "failed" | "error";
 export type TerminalSessionStatus = "active" | "stopped" | "error";
-export type EditorSessionStatus = "active" | "stopped" | "error";
-export type EditorAvailability = "inactive" | EditorSessionStatus;
 export type PreviewSessionStatus = "active" | "stopped" | "error";
 export type PreviewAvailability = "inactive" | PreviewSessionStatus;
 export type WorkspaceFileType = "file" | "directory";
@@ -627,30 +625,6 @@ export type TerminalSessionResponse = {
 
 export type TerminalSessionCreatePayload = {
   name?: string;
-};
-
-export type EditorSessionResponse = {
-  id: string;
-  workspace_id: string;
-  user_id: string;
-  /** Stable alias URL. Carries no credential, so it is safe to display or copy. */
-  url: string;
-  /**
-   * The same URL plus a short-lived grant. This is what the iframe must load: only a request
-   * carrying the grant gets the proxy's host-scoped cookie set. Minted per response, and empty
-   * when the session is not active.
-   */
-  prime_url: string;
-  status: EditorSessionStatus;
-  worktree_id: string | null;
-  folder: string | null;
-  started_at: string;
-  last_active_at: string;
-};
-
-export type EditorStatusResponse = {
-  status: EditorAvailability;
-  session: EditorSessionResponse | null;
 };
 
 export type PreviewSessionResponse = {
@@ -1792,31 +1766,6 @@ export function deleteTerminalSession(
   );
 }
 
-export function startEditorSession(
-  workspaceId: string,
-  worktreeId?: string | null,
-): Promise<EditorSessionResponse> {
-  return requestJson<EditorSessionResponse>(`/workspaces/${workspaceId}/editor/start`, {
-    method: "POST",
-    body: JSON.stringify({ worktree_id: worktreeId ?? null }),
-  });
-}
-
-export function getEditorStatus(
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<EditorStatusResponse> {
-  return requestJson<EditorStatusResponse>(`/workspaces/${workspaceId}/editor/status`, {
-    signal,
-  });
-}
-
-export function stopEditorSession(workspaceId: string): Promise<EditorSessionResponse> {
-  return requestJson<EditorSessionResponse>(`/workspaces/${workspaceId}/editor/stop`, {
-    method: "POST",
-  });
-}
-
 export function listPreviewSessions(
   workspaceId: string,
   signal?: AbortSignal,
@@ -1943,24 +1892,7 @@ export function getWorkspaceServiceLogs(
 
 // ── Preview composition (Epic 13: service wiring) ─────────────────────────────
 
-export type PreviewUrlKind = "capability" | "alias";
-export type ServiceDiagnosticKind = "cors_missing_allow_origin" | "cors_preflight_rejected";
-export type PreviewAdvisorySeverity = "info" | "warning" | "error";
 export type EntryPointSource = "explicit" | "inferred";
-
-export type ServiceDiagnosisResponse = {
-  id: string;
-  kind: ServiceDiagnosticKind;
-  origin: string;
-  request_method: string | null;
-  required_header: string | null;
-  request_path: string | null;
-  status_code: number | null;
-  detail: string | null;
-  occurrences: number;
-  first_seen_at: string;
-  last_seen_at: string;
-};
 
 export type ComposedServiceResponse = {
   service_id: string;
@@ -1980,85 +1912,24 @@ export type ComposedServiceResponse = {
   /** Rotates hourly by default -- label it "temporary link" in the UI. */
   capability_url: string | null;
   capability_url_rotates: boolean;
-  /** Stable -- safe to paste into an environment variable. Both null when aliases are
-   * disabled for the workspace, or none has been minted yet for this row. */
-  alias: string | null;
-  alias_url: string | null;
-  alias_prime_url: string | null;
   localhost_url: string | null;
-  diagnoses: ServiceDiagnosisResponse[];
-};
-
-export type PreviewAdvisoryResponse = {
-  code: string;
-  severity: PreviewAdvisorySeverity;
-  title: string;
-  detail: string;
-  framework: string | null;
-  snippet: string | null;
-  snippet_language: string | null;
-  target_file: string | null;
-  service_ids: string[];
 };
 
 export type PreviewCompositionResponse = {
   workspace_id: string;
-  preview_alias_enabled: boolean;
   proxy_base_url: string;
   entry_point_service_id: string | null;
   services: ComposedServiceResponse[];
-  advisories: PreviewAdvisoryResponse[];
 };
 
-/**
- * `checkProxy=false` (the default -- every poll-loop call) costs zero sandbox round-trips.
- * Pass `true` only on mount and on an explicit "Re-check".
- */
+/** Costs zero sandbox round-trips: the preview panel polls it. */
 export function getPreviewComposition(
   workspaceId: string,
-  checkProxy: boolean,
   signal?: AbortSignal,
 ): Promise<PreviewCompositionResponse> {
-  const query = checkProxy ? "?check_proxy=true" : "";
   return requestJson<PreviewCompositionResponse>(
-    `/workspaces/${workspaceId}/preview/composition${query}`,
+    `/workspaces/${workspaceId}/preview/composition`,
     { signal },
-  );
-}
-
-export type PreviewAliasToggleResponse = {
-  preview_alias_enabled: boolean;
-};
-
-export function enablePreviewAliases(workspaceId: string): Promise<PreviewAliasToggleResponse> {
-  return requestJson<PreviewAliasToggleResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/enable`,
-    { method: "POST" },
-  );
-}
-
-export function disablePreviewAliases(workspaceId: string): Promise<PreviewAliasToggleResponse> {
-  return requestJson<PreviewAliasToggleResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/disable`,
-    { method: "POST" },
-  );
-}
-
-export type PreviewAliasRegenerateResponse = {
-  alias: string;
-  alias_url: string;
-};
-
-export function regeneratePreviewAlias(
-  workspaceId: string,
-  customCommandId: string | null,
-): Promise<PreviewAliasRegenerateResponse> {
-  return requestJson<PreviewAliasRegenerateResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/regenerate`,
-    {
-      method: "POST",
-      body: JSON.stringify({ custom_command_id: customCommandId }),
-    },
   );
 }
 
