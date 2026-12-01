@@ -1,5 +1,7 @@
 # Epic 13 - Service Wiring & Preview Composition
 
+> **Partly removed (Plan 10 A6, 2026-12-01):** the advisory layer described here — dev-proxy wiring hints, recorded CORS diagnoses (`service_diagnostics`) and the other workspace advisories — is gone. The composition descriptor now lists services, health and URLs only.
+
 ## Goal
 
 Make a multi-service preview actually *work together*. Once a frontend and a backend both run

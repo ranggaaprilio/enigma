@@ -188,7 +188,7 @@ async def _make_workspace(
 
 
 class FailingRuntime:
-    """Any exec must raise -- proves `check_proxy=False` never touches the sandbox."""
+    """Any exec must raise -- proves composing never touches the sandbox."""
 
     async def exec(self, *args, **kwargs):
         raise SandboxRuntimeError("must not be called")
@@ -200,7 +200,7 @@ class FailingRuntime:
         return None
 
 
-async def test_compose_with_check_proxy_false_never_touches_the_sandbox(db_session):
+async def test_compose_never_touches_the_sandbox(db_session):
     user, workspace = await _make_workspace(db_session)
     command = CustomCommand(
         id=uuid4(),
@@ -222,10 +222,13 @@ async def test_compose_with_check_proxy_false_never_touches_the_sandbox(db_sessi
         db_session, settings, service_manager=manager, alias_service=alias_service
     )
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
 
     assert result.workspace_id == workspace.id
     assert len(result.services) >= 1
+    # Plan 10 A6: the descriptor carries no advice and no CORS findings.
+    assert not hasattr(result, "advisories")
+    assert all(not hasattr(service, "diagnoses") for service in result.services)
 
 
 async def test_compose_alias_url_survives_the_service_being_stopped(db_session):
@@ -253,7 +256,7 @@ async def test_compose_alias_url_survives_the_service_being_stopped(db_session):
         db_session, settings, service_manager=manager, alias_service=alias_service
     )
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
     api_service = next(s for s in result.services if s.custom_command_id == command.id)
 
     assert api_service.status != "running"
@@ -270,7 +273,7 @@ async def test_compose_alias_url_is_none_when_aliases_disabled(db_session):
         db_session, settings, service_manager=manager, alias_service=alias_service
     )
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
 
     assert result.preview_alias_enabled is False
     for service in result.services:
@@ -302,12 +305,9 @@ async def test_compose_infers_the_builtin_dev_row_as_entry_point_when_nothing_is
     manager = WorkspaceServiceManager(db_session, settings, FailingRuntime())
     composition_service = PreviewCompositionService(db_session, settings, service_manager=manager)
 
-    result = await composition_service.compose(workspace.id, user.id, check_proxy=False)
+    result = await composition_service.compose(workspace.id, user.id)
 
     entry = next(s for s in result.services if s.is_entry_point)
     assert entry.role == "dev"
     assert entry.entry_point_source == "inferred"
     assert result.entry_point_service_id == entry.service_id
-    # An entry point *was* found (inferred), so the "unset" advisory must not fire.
-    codes = {a.code for a in result.advisories}
-    assert "entry_point_unset" not in codes

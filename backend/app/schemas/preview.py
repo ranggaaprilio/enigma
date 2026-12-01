@@ -36,25 +36,7 @@ class PreviewDetectResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 PreviewHealth = Literal["unknown", "starting", "healthy", "unhealthy"]
-ServiceDiagnosticKind = Literal["cors_missing_allow_origin", "cors_preflight_rejected"]
 EntryPointSource = Literal["explicit", "inferred"]
-AdvisorySeverity = Literal["info", "warning", "error"]
-
-
-class ServiceDiagnosisResponse(BaseModel):
-    id: UUID
-    kind: ServiceDiagnosticKind
-    origin: str
-    request_method: str | None = None
-    required_header: str | None = None
-    request_path: str | None = None
-    status_code: int | None = None
-    detail: str | None = None
-    occurrences: int
-    first_seen_at: datetime
-    last_seen_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class PreviewCompositionServiceResponse(BaseModel):
@@ -81,21 +63,6 @@ class PreviewCompositionServiceResponse(BaseModel):
     alias_url: str | None = None
     alias_prime_url: str | None = None
     localhost_url: str | None = None
-    diagnoses: list[ServiceDiagnosisResponse] = []
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class PreviewAdvisoryResponse(BaseModel):
-    code: str
-    severity: AdvisorySeverity
-    title: str
-    detail: str
-    framework: str | None = None
-    snippet: str | None = None
-    snippet_language: str | None = None
-    target_file: str | None = None
-    service_ids: list[UUID] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -106,7 +73,6 @@ class PreviewCompositionResponse(BaseModel):
     proxy_base_url: str
     entry_point_service_id: UUID | None = None
     services: list[PreviewCompositionServiceResponse]
-    advisories: list[PreviewAdvisoryResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -138,17 +138,6 @@ class FakeRuntime:
         return None
 
 
-class NoopDiagnostics:
-    def record(self, _event) -> None:
-        return None
-
-    async def start(self) -> None:
-        return None
-
-    async def stop(self) -> None:
-        return None
-
-
 class FakeAliasResolver:
     def __init__(self, resolution: AliasResolution | None = None) -> None:
         self.resolution = resolution
@@ -174,7 +163,6 @@ def _app(*, resolver, runtime=None, handler=None, settings=None):
         resolver=resolver,
         runtime=runtime or FakeRuntime(),  # type: ignore[arg-type]
         http_client=http_client,
-        diagnostics=NoopDiagnostics(),  # type: ignore[arg-type]
     )
     return app, http_client
 
@@ -474,13 +462,6 @@ def test_each_proxy_app_owns_its_lifecycle_and_never_drains_the_api_singleton():
 async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch):
     calls: list[str] = []
 
-    class Diagnostics(NoopDiagnostics):
-        async def start(self) -> None:
-            calls.append("diagnostics.start")
-
-        async def stop(self) -> None:
-            calls.append("diagnostics.stop")
-
     class Runtime(FakeRuntime):
         async def close(self) -> None:
             calls.append("daytona.close")
@@ -501,7 +482,6 @@ async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch
         settings=_settings(shutdown_drain_delay_seconds=2.0),
         runtime=Runtime(),  # type: ignore[arg-type]
         http_client=httpx.AsyncClient(),
-        diagnostics=Diagnostics(),  # type: ignore[arg-type]
     )
 
     async with app.router.lifespan_context(app):
@@ -511,10 +491,8 @@ async def test_lifespan_installs_the_drain_and_closes_pools_in_order(monkeypatch
     await app.state.http_client.aclose()
     assert app.state.lifecycle.draining
     assert calls == [
-        "diagnostics.start",
         "sigterm:2.0",
         "serving",
-        "diagnostics.stop",
         "daytona.close",
         "engine.dispose",
         "sigterm.restore",

@@ -1893,23 +1893,7 @@ export function getWorkspaceServiceLogs(
 // ── Preview composition (Epic 13: service wiring) ─────────────────────────────
 
 export type PreviewUrlKind = "capability" | "alias";
-export type ServiceDiagnosticKind = "cors_missing_allow_origin" | "cors_preflight_rejected";
-export type PreviewAdvisorySeverity = "info" | "warning" | "error";
 export type EntryPointSource = "explicit" | "inferred";
-
-export type ServiceDiagnosisResponse = {
-  id: string;
-  kind: ServiceDiagnosticKind;
-  origin: string;
-  request_method: string | null;
-  required_header: string | null;
-  request_path: string | null;
-  status_code: number | null;
-  detail: string | null;
-  occurrences: number;
-  first_seen_at: string;
-  last_seen_at: string;
-};
 
 export type ComposedServiceResponse = {
   service_id: string;
@@ -1935,19 +1919,6 @@ export type ComposedServiceResponse = {
   alias_url: string | null;
   alias_prime_url: string | null;
   localhost_url: string | null;
-  diagnoses: ServiceDiagnosisResponse[];
-};
-
-export type PreviewAdvisoryResponse = {
-  code: string;
-  severity: PreviewAdvisorySeverity;
-  title: string;
-  detail: string;
-  framework: string | null;
-  snippet: string | null;
-  snippet_language: string | null;
-  target_file: string | null;
-  service_ids: string[];
 };
 
 export type PreviewCompositionResponse = {
@@ -1956,21 +1927,15 @@ export type PreviewCompositionResponse = {
   proxy_base_url: string;
   entry_point_service_id: string | null;
   services: ComposedServiceResponse[];
-  advisories: PreviewAdvisoryResponse[];
 };
 
-/**
- * `checkProxy=false` (the default -- every poll-loop call) costs zero sandbox round-trips.
- * Pass `true` only on mount and on an explicit "Re-check".
- */
+/** Costs zero sandbox round-trips: the preview panel polls it. */
 export function getPreviewComposition(
   workspaceId: string,
-  checkProxy: boolean,
   signal?: AbortSignal,
 ): Promise<PreviewCompositionResponse> {
-  const query = checkProxy ? "?check_proxy=true" : "";
   return requestJson<PreviewCompositionResponse>(
-    `/workspaces/${workspaceId}/preview/composition${query}`,
+    `/workspaces/${workspaceId}/preview/composition`,
     { signal },
   );
 }

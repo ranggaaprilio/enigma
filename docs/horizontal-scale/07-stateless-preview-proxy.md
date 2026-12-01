@@ -86,10 +86,8 @@ compose; ≥2 replicas without stickiness is proven at test level (multi-replica
   connection. `tests/test_preview_proxy_scaling.py` keeps it that way: an AST guard fails any
   function in `preview_proxy.py` that writes a module-level binding (or uses `global`), and two
   independently built apps must accept the same capability / alias grant and reject the same
-  expired or tampered one. The one leak was `ServiceDiagnosticsRecorder._last_enqueued`, a
-  per-key throttle map that never shrank; the consumer loop now prunes keys whose window has
-  passed. Per-replica throttling means up to N upserts per key per window, which is harmless
-  (they are idempotent). `stop()` now flushes what is still queued (best-effort).
+  expired or tampered one. (The proxy's CORS-diagnosis recorder, which held the one per-key
+  throttle map, was removed in Plan 10 A6.)
 - **Probes** (`create_preview_proxy_app`): `/live` (dependency-free), `/ready` (Postgres only;
   503 `draining` after SIGTERM), `/health` (Postgres + Daytona) and `/metrics` (Prometheus).
   The last two need the `METRICS_TOKEN` bearer, because `/health` makes a live Daytona call and the bare
@@ -98,7 +96,7 @@ compose; ≥2 replicas without stickiness is proven at test level (multi-replica
   path, `/health` included, still goes to the previewed app.
 - **Drain**: each proxy app owns an `AppLifecycle` (never the API's `lifecycle` singleton, which
   a proxy app's shutdown would otherwise flip for the whole process) wired to
-  `install_sigterm_drain`. Shutdown: diagnostics flush → HTTP client → Daytona client →
+  `install_sigterm_drain`. Shutdown: HTTP client → Daytona client →
   `engine.dispose()` (only when the app uses the shared engine). Compose runs uvicorn with
   `--timeout-graceful-shutdown 20` and `stop_grace_period: 30s`; uvicorn closes open WebSockets
   with 1012 and the browser reconnects through another replica.

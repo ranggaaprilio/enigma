@@ -249,10 +249,6 @@ class Settings(BaseSettings):
     # the alias grant cookie (it must ride along on a cross-site request), which otherwise
     # leaves the previewed app CSRF-reachable from anywhere.
     preview_alias_strict_origin: bool = True
-    # Epic 13: CORS diagnosis storage (service_diagnostics), recorded by the preview proxy.
-    service_diagnostic_throttle_seconds: int = Field(default=60, ge=0)
-    service_diagnostic_retention_days: int = Field(default=7, gt=0)
-    service_diagnostic_queue_maxsize: int = Field(default=256, gt=0)
     github_api_base_url: str = "https://api.github.com"
     github_api_timeout_seconds: int = 30
     max_worktrees_per_workspace: int = 5
@@ -519,6 +515,10 @@ REMOVED_SETTING_NAMES = (
     "EDITOR_PRIME_TTL_SECONDS",
     "EDITOR_INSTALL_TIMEOUT_SECONDS",
     "EDITOR_AUTO_INSTALL",
+    # Plan 10 A6: the preview proxy no longer records CORS findings.
+    "SERVICE_DIAGNOSTIC_THROTTLE_SECONDS",
+    "SERVICE_DIAGNOSTIC_RETENTION_DAYS",
+    "SERVICE_DIAGNOSTIC_QUEUE_MAXSIZE",
 )
 
 QUEUE_MODE_REMOVED = (

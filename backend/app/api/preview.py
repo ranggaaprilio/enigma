@@ -168,16 +168,12 @@ async def stop_preview_session(
 @router.get("/composition", response_model=PreviewCompositionResponse)
 async def get_preview_composition(
     workspace_id: UUID,
-    check_proxy: bool = False,
     current_user: User = CURRENT_USER_DEP,
     service: PreviewCompositionService = PREVIEW_COMPOSITION_SERVICE_DEP,
 ) -> PreviewCompositionResponse:
-    """`check_proxy=false` (the default, and every poll-loop call) performs **zero** sandbox
-    round-trips. Only pass `check_proxy=true` on mount and on an explicit "Re-check" -- it reads
-    each service's own repository files to look for a dev-proxy configuration.
-    """
+    """Performs **zero** sandbox round-trips: the frontend polls it every few seconds."""
     try:
-        composition = await service.compose(workspace_id, current_user.id, check_proxy=check_proxy)
+        composition = await service.compose(workspace_id, current_user.id)
     except WorkspaceNotFoundError:
         raise not_found() from None
     except WorkspaceServiceWorkspacePathError:

@@ -362,7 +362,7 @@ def enigma_exports(context: TemplateContext) -> dict[str, str]:
 def references(values: dict[str, str]) -> list[TemplateReference]:
     """Every service-addressing template reference in `values` -- key/template/selector only,
     never the surrounding value -- for the write-time "references a service that does not
-    exist" warning and the composition endpoint's `template_unresolved` advisory."""
+    exist" warning."""
     found: list[TemplateReference] = []
     for key, value in values.items():
         for match in _TEMPLATE.finditer(value):

@@ -29,7 +29,6 @@ function service(overrides: Partial<ComposedServiceResponse> = {}): ComposedServ
     alias_url: null,
     alias_prime_url: null,
     localhost_url: "http://127.0.0.1:5173",
-    diagnoses: [],
     ...overrides,
   };
 }

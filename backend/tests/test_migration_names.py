@@ -41,16 +41,6 @@ def test_workspace_preview_alias_constraint_names_match_migration():
     assert not missing, f"Names in model but not migration: {missing}"
 
 
-def test_service_diagnostic_constraint_names_match_migration():
-    model_path = (
-        Path(__file__).resolve().parent.parent / "app" / "models" / "service_diagnostic.py"
-    )
-    model_names = _names_in(model_path)
-    migration_names = _names_in(MIGRATION_PATH)
-    missing = model_names - migration_names
-    assert not missing, f"Names in model but not migration: {missing}"
-
-
 def test_command_and_workspace_service_new_constraint_names_match_migration():
     """The Epic 13 additions to existing models (custom_commands, workspace_services,
     workspaces) -- checked individually since these files also carry pre-existing names from

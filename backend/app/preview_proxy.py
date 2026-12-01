@@ -52,7 +52,6 @@ from app.services.sandbox import (
     get_sandbox_runtime,
 )
 from app.services.sandbox.availability import PROVIDERS, check_runtime
-from app.services.service_diagnostics import DiagnosticEvent, ServiceDiagnosticsRecorder
 
 HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 HOP_BY_HOP_HEADERS = {
@@ -250,12 +249,10 @@ def create_preview_proxy_app(
     resolver: PreviewProxyResolver | None = None,
     runtime: SandboxRuntime | None = None,
     http_client: httpx.AsyncClient | None = None,
-    diagnostics: ServiceDiagnosticsRecorder | None = None,
 ) -> FastAPI:
     proxy_settings = settings or get_settings()
     proxy_runtime = runtime or get_sandbox_runtime()
     proxy_resolver = resolver or PreviewProxyResolver(proxy_settings)
-    proxy_diagnostics = diagnostics or ServiceDiagnosticsRecorder(proxy_settings)
     owns_http_client = http_client is None
     # Without an injected resolver the app resolves through the shared engine, so it owns it.
     owns_engine = resolver is None
@@ -269,7 +266,6 @@ def create_preview_proxy_app(
             follow_redirects=False,
             timeout=None,
         )
-        await proxy_diagnostics.start()
         # SIGTERM flips `/ready` to 503 and keeps serving for the drain delay so the load
         # balancer moves away; uvicorn then closes open WebSockets (1012, clients reconnect
         # through another replica) and waits out in-flight HTTP streams.
@@ -281,7 +277,6 @@ def create_preview_proxy_app(
         yield
         proxy_lifecycle.begin_drain()
         try:
-            await proxy_diagnostics.stop()
             if owns_http_client:
                 await app.state.http_client.aclose()
             await proxy_runtime.close()
@@ -302,7 +297,6 @@ def create_preview_proxy_app(
     app.state.settings = proxy_settings
     app.state.resolver = proxy_resolver
     app.state.runtime = proxy_runtime
-    app.state.diagnostics = proxy_diagnostics
     app.state.lifecycle = proxy_lifecycle
     if http_client is not None:
         app.state.http_client = http_client
@@ -400,7 +394,6 @@ def create_preview_proxy_app(
         preview_proxy_requests_total.labels(protocol="http").inc()
 
         grant_to_set: str | None = None
-        target: PreviewProxyTarget | None = None
         query = request.url.query
 
         # Dispatch on shape: an alias always contains a hyphen (by construction -- see
@@ -481,15 +474,6 @@ def create_preview_proxy_app(
         except (SandboxRuntimeError, PreviewUpstreamUnavailableError):
             preview_proxy_upstream_errors_total.labels(protocol="http").inc()
             return _preview_unavailable(request)
-
-        if target is not None:
-            _maybe_record_cors_diagnosis(
-                proxy_diagnostics,
-                request=request,
-                target=target,
-                upstream_response=upstream_response,
-                self_origin=_proxy_origin(proxy_settings, original_host),
-            )
 
         response = StreamingResponse(
             _response_body(upstream_response),
@@ -1013,111 +997,6 @@ async def _response_body(response: httpx.Response) -> AsyncIterator[bytes]:
 
 def _proxy_origin(settings: Settings, host: str) -> str:
     return f"{urlsplit(settings.preview_proxy_base_url).scheme}://{host}"
-
-
-# Epic 13: CORS diagnosis. Pure read of request/response headers -- never injects, removes, or
-# reorders a header; `_response_headers` above is completely untouched.
-_MAX_DIAGNOSTIC_PATH_LENGTH = 512
-
-
-def _maybe_record_cors_diagnosis(
-    diagnostics: ServiceDiagnosticsRecorder,
-    *,
-    request: Request,
-    target: PreviewProxyTarget,
-    upstream_response: httpx.Response,
-    self_origin: str,
-) -> None:
-    service_id = target.preview_session.service_id
-    if service_id is None:
-        # A legacy (pre-Epic-11) preview session detected via the old single-port scan has no
-        # owning service row to attribute a diagnosis to.
-        return
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    if origin.rstrip("/").lower() == self_origin.rstrip("/").lower():
-        return
-
-    request_path = request.url.path[:_MAX_DIAGNOSTIC_PATH_LENGTH]
-    base_kwargs = dict(
-        workspace_id=target.workspace.id,
-        service_id=service_id,
-        preview_session_id=target.preview_session.id,
-        origin=origin,
-        request_path=request_path,
-    )
-
-    if _is_preflight(request):
-        requested_method = request.headers.get("access-control-request-method")
-        acao = upstream_response.headers.get("access-control-allow-origin")
-        if not (200 <= upstream_response.status_code < 300):
-            diagnostics.record(
-                DiagnosticEvent(
-                    **base_kwargs,
-                    kind="cors_preflight_rejected",
-                    required_header="Access-Control-Allow-Origin",
-                    request_method=requested_method,
-                    status_code=upstream_response.status_code,
-                )
-            )
-            return
-        if not acao:
-            diagnostics.record(
-                DiagnosticEvent(
-                    **base_kwargs,
-                    kind="cors_preflight_rejected",
-                    required_header="Access-Control-Allow-Origin",
-                    request_method=requested_method,
-                    status_code=upstream_response.status_code,
-                )
-            )
-            return
-        requested_headers = {
-            token.strip().lower()
-            for token in request.headers.get("access-control-request-headers", "").split(",")
-            if token.strip()
-        }
-        allowed_headers = {
-            token.strip().lower()
-            for token in upstream_response.headers.get(
-                "access-control-allow-headers", ""
-            ).split(",")
-            if token.strip()
-        }
-        missing = requested_headers - allowed_headers
-        if missing:
-            diagnostics.record(
-                DiagnosticEvent(
-                    **base_kwargs,
-                    kind="cors_preflight_rejected",
-                    required_header="Access-Control-Allow-Headers",
-                    request_method=requested_method,
-                    status_code=upstream_response.status_code,
-                    detail=f"missing: {', '.join(sorted(missing))}",
-                )
-            )
-        return
-
-    acao = upstream_response.headers.get("access-control-allow-origin")
-    if not acao:
-        diagnostics.record(
-            DiagnosticEvent(
-                **base_kwargs,
-                kind="cors_missing_allow_origin",
-                required_header="Access-Control-Allow-Origin",
-                request_method=request.method,
-                status_code=upstream_response.status_code,
-            )
-        )
-    else:
-        diagnostics.record(
-            DiagnosticEvent(
-                **base_kwargs,
-                kind="cors_missing_allow_origin",
-                resolve=True,
-            )
-        )
 
 
 async def _browser_to_upstream(websocket: WebSocket, upstream) -> None:

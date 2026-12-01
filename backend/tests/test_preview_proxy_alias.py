@@ -117,19 +117,7 @@ def _app(
         resolver=resolver,  # type: ignore[arg-type]
         runtime=runtime,  # type: ignore[arg-type]
         http_client=http_client,
-        diagnostics=_NoopDiagnostics(),
     )
-
-
-class _NoopDiagnostics:
-    def record(self, _event) -> None:
-        return None
-
-    async def start(self) -> None:
-        return None
-
-    async def stop(self) -> None:
-        return None
 
 
 def _ok_http_client() -> httpx.AsyncClient:

@@ -336,7 +336,6 @@ function fallbackResponse(url: string) {
         proxy_base_url: "http://localhost:8001",
         entry_point_service_id: null,
         services: [],
-        advisories: [],
       }),
     );
   }
@@ -1417,10 +1416,8 @@ describe("App auth routing", () => {
                 localhost_url: currentService.port
                   ? `http://127.0.0.1:${currentService.port}`
                   : null,
-                diagnoses: [],
               },
             ],
-            advisories: [],
           }),
         );
       }
@@ -1451,6 +1448,12 @@ describe("App auth routing", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Healthy").length).toBeGreaterThan(0);
     });
+    // Plan 10 A6: the composition is a pure read -- no dev-proxy check is ever requested.
+    const compositionUrls = fetchMock.mock.calls
+      .map(([requestUrl]) => String(requestUrl))
+      .filter((requestUrl) => requestUrl.includes("/preview/composition"));
+    expect(compositionUrls.length).toBeGreaterThan(0);
+    expect(compositionUrls.some((requestUrl) => requestUrl.includes("check_proxy"))).toBe(false);
 
     await userEvent.click(screen.getByRole("button", { name: "Mobile" }));
     expect(frame).toHaveClass("max-w-[390px]");
