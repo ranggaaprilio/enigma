@@ -20,7 +20,9 @@ from app.services.workspace_services import (
     WorkspaceServiceNotFoundError,
     WorkspaceServicePortConflictError,
 )
+from app.services.workspace_setup import EnvironmentState
 from app.services.workspaces import WorkspaceNotFoundError
+from app.services.worktrees import WorktreeNotFoundError
 
 
 class FakeUserStore:
@@ -184,6 +186,24 @@ class FakeWorkspaceServiceManager:
         raise NotImplementedError
 
 
+class FakeWorkspaceSetupService:
+    def __init__(self, user: User, workspace: Workspace) -> None:
+        self.user = user
+        self.workspace = workspace
+        self.calls: list[UUID | None] = []
+
+    async def setup(
+        self, workspace_id: UUID, user_id: UUID, worktree_id: UUID | None = None
+    ) -> EnvironmentState:
+        if self.workspace.id != workspace_id or self.workspace.owner_id != user_id:
+            raise WorkspaceNotFoundError
+        if worktree_id is not None and worktree_id != self.workspace.id:
+            # Any id other than the workspace's own stands in for an unknown worktree.
+            raise WorktreeNotFoundError
+        self.calls.append(worktree_id)
+        return EnvironmentState(status="installing", message="Setting up environment…")
+
+
 @pytest.fixture
 def workspace_services_context():
     user = User(
@@ -217,6 +237,11 @@ def workspace_services_context():
     app.dependency_overrides[workspace_services_module.get_workspace_service_manager] = (
         lambda: manager
     )
+    setup_service = FakeWorkspaceSetupService(user, workspace)
+    app.dependency_overrides[workspace_services_module.get_workspace_setup_service] = (
+        lambda: setup_service
+    )
+    manager.setup_service = setup_service
     yield user, workspace, manager
     app.dependency_overrides.clear()
 
@@ -268,6 +293,45 @@ async def test_list_ensure_start_stop_restart_round_trip(workspace_services_cont
     assert stopped.json()["service"]["status"] == "stopped"
     assert restarted.status_code == 200
     assert restarted.json()["service"]["status"] == "installing"
+
+
+async def test_setup_requires_auth(workspace_services_context):
+    _user, workspace, _manager = workspace_services_context
+    app.dependency_overrides[auth_module.get_user_store] = lambda: FakeUserStore(None)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/workspaces/{workspace.id}/services/setup")
+
+    assert response.status_code == 401
+
+
+async def test_setup_enforces_ownership(workspace_services_context):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await login(client)
+        response = await client.post(f"/workspaces/{uuid4()}/services/setup")
+
+    assert response.status_code == 404
+
+
+async def test_setup_prepares_the_base_clone_or_the_given_worktree(workspace_services_context):
+    _user, workspace, manager = workspace_services_context
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await login(client)
+        base = await client.post(f"/workspaces/{workspace.id}/services/setup")
+        in_worktree = await client.post(
+            f"/workspaces/{workspace.id}/services/setup",
+            json={"worktree_id": str(workspace.id)},
+        )
+        unknown = await client.post(
+            f"/workspaces/{workspace.id}/services/setup", json={"worktree_id": str(uuid4())}
+        )
+
+    assert base.status_code == 200
+    assert base.json() == {"status": "installing", "message": "Setting up environment…"}
+    assert in_worktree.status_code == 200
+    assert unknown.status_code == 404
+    assert manager.setup_service.calls == [None, workspace.id]
 
 
 async def test_start_unknown_service_returns_404(workspace_services_context):

@@ -7,7 +7,6 @@ import { Bell, CheckCheck } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 
 import { AppSidebar } from "./AppSidebar";
-import { PresenceAvatars } from "./PresenceAvatars";
 import { ProviderBadge } from "./ProviderBadge";
 import {
   getNotificationStreamUrl,
@@ -114,7 +113,6 @@ export function DashboardShell({
                 runtime={workspace?.runtime}
                 detail={workspaceStatusDetail}
               />
-              {user && workspace && <PresenceAvatars workspaceId={workspace.id} />}
               {user && <NotificationBell onConnectionStateChange={setStreamState} />}
               {user && <UserMenu user={user} onLogout={handleLogout} />}
             </div>

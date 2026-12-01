@@ -72,7 +72,7 @@ async def resolve_worktree(
 ) -> tuple[str, str, UUID | None]:
     """Map a worktree id to ``(checkout path, branch, worktree_id)``; ``None`` => base clone.
 
-    Mirrors ``WorktreeService.resolve_path`` / ``DevServerService._resolve_worktree``.
+    Mirrors ``WorktreeService.resolve_path`` / ``WorkspaceSetupService._resolve_worktree``.
     """
     if worktree_id is None:
         return workspace.workspace_path, workspace.default_branch, None

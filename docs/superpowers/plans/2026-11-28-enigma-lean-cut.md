@@ -68,11 +68,11 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Presence shows who else is looking at a workspace (avatars in the dashboard shell) over a WebSocket and Redis pub/sub. The loop never reads it. It has no test file of its own, but `tests/test_data_layer.py` uses it as the example for two rules. It owns no table.
 
-- [ ] Delete `backend/app/api/presence.py` and `backend/app/services/presence.py`; remove the router from `backend/app/api/router.py`.
-- [ ] `grep -rn "presence\|Presence" backend/app backend/tests` and remove what is left (schemas).
-- [ ] `tests/test_data_layer.py`: the test near lines 119–141 builds a `PresenceService` to prove that commands stay off the subscriber client, and the list near line 190 names `presence.py:stream_presence`. Remove the presence entry from the list. Presence is the only app caller of `get_redis_client(subscriber=True)`: if `grep` confirms that, remove the `subscriber` option and its test (near line 115) too, since no code is left to protect; if another caller exists, re-point the test at it.
-- [ ] Frontend: delete `components/PresenceAvatars.tsx`, remove it from `components/DashboardShell.tsx`, remove `getPresenceStreamUrl` and its types from `lib/api.ts`.
-- [ ] `AGENTS.md`: router count, and gotcha 22's "see `PresenceService`" pointer (name another example or drop the pointer).
+- [x] Delete `backend/app/api/presence.py` and `backend/app/services/presence.py`; remove the router from `backend/app/api/router.py`.
+- [x] `grep -rn "presence\|Presence" backend/app backend/tests` and remove what is left (schemas).
+- [x] `tests/test_data_layer.py`: the test near lines 119–141 builds a `PresenceService` to prove that commands stay off the subscriber client, and the list near line 190 names `presence.py:stream_presence`. Remove the presence entry from the list. Presence is the only app caller of `get_redis_client(subscriber=True)`: if `grep` confirms that, remove the `subscriber` option and its test (near line 115) too, since no code is left to protect; if another caller exists, re-point the test at it.
+- [x] Frontend: delete `components/PresenceAvatars.tsx`, remove it from `components/DashboardShell.tsx`, remove `getPresenceStreamUrl` and its types from `lib/api.ts`.
+- [x] `AGENTS.md`: router count, and gotcha 22's "see `PresenceService`" pointer (name another example or drop the pointer).
 
 **Verify.** Invariants; `grep -rni presence backend/app frontend/src` returns nothing but unrelated words.
 
@@ -82,11 +82,11 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Comment threads attach to agent turns, spec phases and pull requests. The human gates already carry approve / *Request changes*, which is the feedback the loop acts on. Table `comments` stays until A10.
 
-- [ ] Delete `backend/app/api/comments.py`, `backend/app/services/comments.py`, their schemas, and `backend/tests/test_comments.py`; remove the router.
-- [ ] Take `backend/app/models/comment.py` out of the code path but do not drop the table: delete the model module and its export from `app/models/__init__.py`, and confirm no relationship on another model points at it (`grep -rn "Comment" backend/app/models`).
-- [ ] If a notification type exists only for comments, remove its producer; leave stored notification rows alone.
-- [ ] Frontend: delete `components/comments/`, remove `CommentThread` from `WorktreesPanel.tsx`, `SpecPanel/index.tsx` (near line 865) and `AgentTab/TurnView.tsx`; remove `listComments`, `createComment`, `resolveComment` and types from `lib/api.ts`. Fix the tests of those three panels.
-- [ ] `AGENTS.md`: router count.
+- [x] Delete `backend/app/api/comments.py`, `backend/app/services/comments.py`, their schemas, and `backend/tests/test_comments.py`; remove the router.
+- [x] Take `backend/app/models/comment.py` out of the code path but do not drop the table: delete the model module and its export from `app/models/__init__.py`, and confirm no relationship on another model points at it (`grep -rn "Comment" backend/app/models`).
+- [x] If a notification type exists only for comments, remove its producer; leave stored notification rows alone.
+- [x] Frontend: delete `components/comments/`, remove `CommentThread` from `WorktreesPanel.tsx`, `SpecPanel/index.tsx` (near line 865) and `AgentTab/TurnView.tsx`; remove `listComments`, `createComment`, `resolveComment` and types from `lib/api.ts`. Fix the tests of those three panels.
+- [x] `AGENTS.md`: router count.
 
 **Verify.** Invariants; `uv run alembic upgrade head` still succeeds on a fresh database (the table is still created by its old migration).
 
@@ -96,10 +96,12 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** Budget *enforcement* is governance and stays (`services/budgets.py`, `api/budgets.py`, `assert_within_budget` in `create_run`). The usage chart is shown in three places; the loop needs none of them in the workspace.
 
-- [ ] Remove the `usage` workspace view: the route in `src/App.tsx`, the `"usage"` branch and type member in `routes/DashboardRoute.tsx`, the sidebar entry in `components/AppSidebar.tsx`.
-- [ ] Remove `UsagePanel` from `routes/DashboardOverviewRoute.tsx`. Keep it in `routes/TeamRoute.tsx` (budgets are configured there).
-- [ ] Backend is unchanged. Do not remove `/dashboard/usage` or `/budgets`.
-- [ ] Update the affected route tests (`App.test.tsx` and any sidebar test).
+- [x] Remove the `usage` workspace view: the route in `src/App.tsx`, the `"usage"` branch and type member in `routes/DashboardRoute.tsx`, the sidebar entry in `components/AppSidebar.tsx`.
+- [x] Remove `UsagePanel` from `routes/DashboardOverviewRoute.tsx`. Keep it in `routes/TeamRoute.tsx` (budgets are configured there).
+- [x] Backend is unchanged. Do not remove `/dashboard/usage` or `/budgets`.
+- [x] Update the affected route tests (`App.test.tsx` and any sidebar test).
+
+- [x] The workspace view also held the only UI for **workspace-scoped budgets** (`BudgetConfig scope="workspace"`), the only budget a personal workspace has. Decided with the user (2026-11-29): the form moves to the workspace Overview (`WorkspaceBudget` in `routes/DashboardRoute.tsx`); only the usage chart goes.
 
 **Verify.** Invariants; `grep -rn "UsagePanel" frontend/src --include='*.tsx' | grep -v test` lists only `usage/UsagePanel.tsx` and `routes/TeamRoute.tsx`.
 
@@ -128,14 +130,14 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 `DevServerService.setup` is not a thin wrapper: it is the install pipeline (`dev_server.py` ~107–350: `kill_primary`, `build_mise_setup_script`, `dev_worktree_id` handling, the `no-config` outcome). That is why this step is two PRs.
 
 **PR A5a — move, change nothing.**
-- [ ] Inventory in the PR description: for each `/dev/*` endpoint, the `/workspaces/{id}/services/*` call that replaces it.
-- [ ] Move the setup pipeline into `WorkspaceServiceManager` (or a module beside it) behind a services endpoint (e.g. `POST /workspaces/{id}/services/setup`), with the same rate-limit dependency the `/dev/*` routes use. `/dev/*` keeps working by delegating.
-- [ ] Port every `tests/test_dev_server.py` case whose behaviour survives to `tests/test_workspace_services*.py`. A dropped test whose behaviour survives is a regression.
-- [ ] Move both frontend callers (`CreateWorkspaceWizard.tsx`, `DashboardRoute.tsx`) to the services API.
+- [x] Inventory in the PR description: for each `/dev/*` endpoint, the `/workspaces/{id}/services/*` call that replaces it.
+- [x] Move the setup pipeline into `WorkspaceServiceManager` (or a module beside it) behind a services endpoint (e.g. `POST /workspaces/{id}/services/setup`), with the same rate-limit dependency the `/dev/*` routes use. `/dev/*` keeps working by delegating.
+- [x] Port every `tests/test_dev_server.py` case whose behaviour survives to `tests/test_workspace_services*.py`. A dropped test whose behaviour survives is a regression.
+- [x] Move both frontend callers (`CreateWorkspaceWizard.tsx`, `DashboardRoute.tsx`) to the services API.
 
 **PR A5b — delete the facade.**
-- [ ] Delete `api/dev_server.py`, `services/dev_server.py`, the router, `tests/test_dev_server.py`, the five `*DevServer` functions and types in `lib/api.ts`, and the `dev/setup|run|ensure` entries in `tests/test_rate_limits.py` (~27–29), replacing them with the new services routes so the rate-limit coverage does not shrink.
-- [ ] `AGENTS.md`: domain list (`dev_server`), router count.
+- [x] Delete `api/dev_server.py`, `services/dev_server.py`, the router, `tests/test_dev_server.py`, the five `*DevServer` functions and types in `lib/api.ts`, and the `dev/setup|run|ensure` entries in `tests/test_rate_limits.py` (~27–29), replacing them with the new services routes so the rate-limit coverage does not shrink.
+- [x] `AGENTS.md`: domain list (`dev_server`), router count.
 
 **Verify.** Invariants; manual: create a workspace through the wizard, start the dev service, open its preview.
 

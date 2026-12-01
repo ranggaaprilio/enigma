@@ -6,11 +6,10 @@ wants it running*. A workspace's built-in mise `dev` task — Epic 10 dropped se
 entry for it, so a mise repository with an empty registry still needs somewhere to live — is
 represented by a `workspace_services` row with `custom_command_id = NULL`.
 
-The **primary** service is whichever row `DevServerService` (the pre-Epic-11 `/dev/*` facade)
-controls: the workspace's enabled `role='dev'` service command if one exists, else the built-in
-row. It alone uses the legacy `/tmp/enigma-dev.*` paths, so a workspace that had a dev server
-running before this migration keeps behaving identically. Every other service gets its own
-`/tmp/enigma-svc-<id>.*` files (`service_scripts.py`).
+The **primary** service is the workspace's enabled `role='dev'` service command if one exists,
+else the built-in row. It alone uses the legacy `/tmp/enigma-dev.*` paths, so a workspace that
+had a dev server running before this migration keeps behaving identically. Every other service
+gets its own `/tmp/enigma-svc-<id>.*` files (`service_scripts.py`).
 
 Supervision stays `nohup` + status/pid files, not Daytona sessions — a session dies with sandbox
 auto-stop and its SDK-side log follower dies with a backend restart, so `ensure_running`
@@ -332,7 +331,7 @@ class WorkspaceServiceManager:
         return result.scalars().first()
 
     # ------------------------------------------------------------------
-    # Compatibility facade (`services/dev_server.py`)
+    # The primary service (`role='dev'` command, else the built-in row)
     # ------------------------------------------------------------------
 
     async def primary_service(self, workspace: Workspace) -> WorkspaceService:
@@ -375,7 +374,7 @@ class WorkspaceServiceManager:
 
     async def kill_primary(self, workspace: Workspace) -> None:
         """Best-effort kill of whatever the primary row currently has running, without
-        touching `desired`/status — used by `DevServerService.setup()` when preparing a
+        touching `desired`/status — used by `WorkspaceSetupService.setup()` when preparing a
         different worktree than the one currently serving."""
         row = await self.primary_service(workspace)
         await self._kill(workspace, row, True)
@@ -756,9 +755,8 @@ class WorkspaceServiceManager:
         same probe result).
 
         The raw sandbox status token is kept on the row as `_raw_status` (not a mapped column)
-        so `DevServerService`'s facade can still distinguish `ready` from a bare `stopped` for
-        `setup()`'s benefit, without Epic 11 needing a DB status value pre-Epic-11 tooling never
-        used.
+        so `environment_from_primary` can still distinguish `ready` from a bare `stopped`,
+        without Epic 11 needing a DB status value pre-Epic-11 tooling never used.
         """
         if probe is None:
             return

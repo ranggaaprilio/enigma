@@ -90,18 +90,6 @@ def test_command_clients_get_connect_and_read_timeouts():
     assert options["socket_keepalive"] is True
 
 
-def test_subscriber_clients_have_no_read_timeout():
-    # A blocking ``pubsub.listen()`` raises TimeoutError after ``socket_timeout`` of silence,
-    # so a long-lived subscription relies on keepalive instead of a read timeout.
-    settings = Settings(redis_socket_timeout_seconds=2.5, redis_connect_timeout_seconds=1.5)
-
-    options = redis_client_options(settings, subscriber=True)
-
-    assert options["socket_timeout"] is None
-    assert options["socket_connect_timeout"] == 1.5
-    assert options["socket_keepalive"] is True
-
-
 def test_get_redis_client_applies_the_options(monkeypatch):
     from app.services import redis as redis_module
 
@@ -111,34 +99,6 @@ def test_get_redis_client_applies_the_options(monkeypatch):
     kwargs = redis_module.get_redis_client().connection_pool.connection_kwargs
     assert kwargs["socket_timeout"] == 2.5
     assert kwargs["socket_connect_timeout"] == 1.5
-
-    kwargs = redis_module.get_redis_client(subscriber=True).connection_pool.connection_kwargs
-    assert kwargs["socket_timeout"] is None
-
-
-async def test_presence_listens_on_the_subscriber_client_and_commands_keep_their_timeout():
-    """Join/heartbeat/leave must fail fast on a dead Redis; only ``listen()`` may block."""
-    from app.services.presence import PresenceService
-
-    class Asked(Exception):
-        pass
-
-    class FakeClient:
-        def __init__(self) -> None:
-            self.pubsubs = 0
-
-        def pubsub(self):
-            self.pubsubs += 1
-            raise Asked
-
-    commands, subscriber = FakeClient(), FakeClient()
-    presence = PresenceService(commands, subscriber=subscriber)
-
-    with pytest.raises(Asked):
-        await anext(presence.subscribe("workspace:x"))
-
-    assert (commands.pubsubs, subscriber.pubsubs) == (0, 1)
-    assert presence.redis is commands
 
 
 # --- websockets --------------------------------------------------------------------------
@@ -176,7 +136,6 @@ def test_websocket_handlers_are_found():
         "commands.py:stream_command_run",
         "notifications.py:stream_notifications",
         "terminal.py:connect_terminal_session",
-        "presence.py:stream_presence",
         "workspace_services.py:stream_workspace_service_logs",
     } <= names
 

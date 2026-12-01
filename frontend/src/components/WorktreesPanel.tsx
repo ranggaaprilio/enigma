@@ -25,7 +25,6 @@ import {
   useActiveWorktree,
 } from "../lib/activeWorktree";
 import { detectProvider, prNoun, providerHost, providerLabel } from "../lib/gitProviders";
-import { CommentThread } from "./comments/CommentThread";
 import { ConfirmModal } from "./ui/ConfirmModal";
 import { Spinner } from "./ui/Spinner";
 
@@ -49,7 +48,6 @@ export function WorktreesPanel({
   const prSupported = credential?.supports_pull_requests !== false;
   const [worktrees, setWorktrees] = useState<WorktreeResponse[]>([]);
   const [pullRequests, setPullRequests] = useState<PullRequestResponse[]>([]);
-  const [expandedPrIds, setExpandedPrIds] = useState<Set<string>>(new Set());
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -541,25 +539,6 @@ export function WorktreesPanel({
                   <p className="mt-1 font-mono text-xs text-ink/55">
                     {pr.head} → {pr.base}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedPrIds((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(pr.id)) next.delete(pr.id);
-                        else next.add(pr.id);
-                        return next;
-                      })
-                    }
-                    className="mt-2 text-xs font-medium text-primary hover:underline"
-                  >
-                    {expandedPrIds.has(pr.id) ? "Hide comments" : "Show comments"}
-                  </button>
-                  {expandedPrIds.has(pr.id) && (
-                    <div className="mt-2">
-                      <CommentThread targetType="pr" targetId={pr.id} />
-                    </div>
-                  )}
                 </li>
               ))}
             </ul>

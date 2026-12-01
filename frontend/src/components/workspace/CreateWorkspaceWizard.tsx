@@ -8,7 +8,7 @@ import {
   getHealth,
   getRepositoryCredential,
   listWorkspaceTemplates,
-  setupDevServer,
+  setupWorkspaceEnvironment,
   type GitProviderChoice,
   type HealthResponse,
   type RepositoryAuthType,
@@ -321,7 +321,7 @@ export function CreateWorkspaceWizard({
         if (form.authType === "personal_access_token" && form.cloneAfterCreate) {
           await cloneRepository(workspace.id);
           // Prepare the toolchain from mise.toml; the Preview tab reports progress.
-          void setupDevServer(workspace.id).catch(() => undefined);
+          void setupWorkspaceEnvironment(workspace.id).catch(() => undefined);
         }
       } catch (caughtError) {
         postCreateError = `${
@@ -346,7 +346,7 @@ export function CreateWorkspaceWizard({
     setError(null);
     try {
       await cloneRepository(created.id);
-      void setupDevServer(created.id).catch(() => undefined);
+      void setupWorkspaceEnvironment(created.id).catch(() => undefined);
       setSubmitting(false);
       onCreated(created);
     } catch (caughtError) {

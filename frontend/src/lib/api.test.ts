@@ -24,10 +24,7 @@ import {
   deleteWorkspaceFile,
   deleteWorkspaceEnvVar,
   detectPreviewSession,
-  getDevServerStatus,
-  setupDevServer,
-  runDevServer,
-  stopDevServer,
+  setupWorkspaceEnvironment,
   getAgentRun,
   getAgentStreamUrl,
   getCommandRunStreamUrl,
@@ -671,68 +668,34 @@ describe("getHealth", () => {
     );
   });
 
-  it("sends credentialed dev-server requests", async () => {
-    const workspaceId = "3e15be87-2551-4d70-b972-33fdf68c49eb";
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ ok: true, status: "installing", message: null, port: null }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await setupDevServer(workspaceId);
-    await runDevServer(workspaceId);
-    await getDevServerStatus(workspaceId);
-    await stopDevServer(workspaceId);
-
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/setup`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/run`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/status`,
-      expect.objectContaining({ credentials: "include" }),
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      4,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/stop`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-  });
-
-  it("scopes dev-server setup/run to a worktree when given", async () => {
+  it("prepares the environment through the services API, optionally in a worktree", async () => {
     const workspaceId = "3e15be87-2551-4d70-b972-33fdf68c49eb";
     const worktreeId = "7c9d15db-19e2-4c04-95ad-a4e4508ef80d";
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ ok: true, status: "installing", message: null }),
+      json: async () => ({ status: "installing", message: null }),
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await setupDevServer(workspaceId, worktreeId);
-    await runDevServer(workspaceId, worktreeId);
-    await runDevServer(workspaceId); // base clone → no worktree_id query param
+    await setupWorkspaceEnvironment(workspaceId);
+    await setupWorkspaceEnvironment(workspaceId, worktreeId);
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/setup?worktree_id=${worktreeId}`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
+      `http://localhost:8000/workspaces/${workspaceId}/services/setup`,
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify({ worktree_id: null }),
+      }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/run?worktree_id=${worktreeId}`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
-      `http://localhost:8000/workspaces/${workspaceId}/dev/run`,
-      expect.objectContaining({ credentials: "include", method: "POST" }),
+      `http://localhost:8000/workspaces/${workspaceId}/services/setup`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ worktree_id: worktreeId }),
+      }),
     );
   });
 

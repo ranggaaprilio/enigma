@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from uuid import UUID
 
 # The single dev server this app has ever supported used these fixed paths; the *primary*
-# service (the one `/dev/*` and `DevServerService` still expose) keeps using them so a workspace
-# that had a dev server running before this migration is upgraded in place with no behaviour
-# change, and existing log/status tooling keeps working unchanged.
+# service (the workspace's `role='dev'` command, else the built-in mise row) keeps using them
+# so a workspace that had a dev server running before this migration is upgraded in place with
+# no behaviour change, and existing log/status tooling keeps working unchanged.
 LEGACY_STATUS_PATH = "/tmp/enigma-dev.status"
 LEGACY_LOG_PATH = "/tmp/enigma-dev.log"
 LEGACY_MISE_INSTALL_LOG_PATH = "/tmp/enigma-mise-install.log"

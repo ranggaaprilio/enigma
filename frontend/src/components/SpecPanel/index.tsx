@@ -43,7 +43,6 @@ import {
 import { useAgentRunStream } from "../../lib/useAgentRunStream";
 import { useRetryCountdown } from "../../lib/useRetryCountdown";
 import { ToolCard, pairToolEvents } from "../AgentTab/ToolCard";
-import { CommentThread } from "../comments/CommentThread";
 import { VerificationRunView } from "../VerificationPanel";
 import { ConfirmModal } from "../ui/ConfirmModal";
 
@@ -859,10 +858,6 @@ function PhaseDetail({
             )}
           </>
         )}
-      </div>
-
-      <div className="mt-4">
-        <CommentThread targetType="spec_phase" targetId={phase.id} />
       </div>
 
       {confirmImplement && (
