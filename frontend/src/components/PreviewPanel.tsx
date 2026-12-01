@@ -88,11 +88,10 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
   // Bumped after a manual action to re-enter the poll loop immediately.
   const [pollNonce, setPollNonce] = useState(0);
 
-  // Epic 13: the composed preview descriptor -- entry point, health, alias URLs.
+  // Epic 13: the composed preview descriptor -- entry point, health, capability URL.
   // Follows `services` (below) rather than running its own timer: it re-fetches whenever any
   // service's status/health changes, via the `compositionKey` dependency.
   const [composition, setComposition] = useState<PreviewCompositionResponse | null>(null);
-  const primedAliasesRef = useRef<Set<string>>(new Set());
   const compositionRef = useRef<PreviewCompositionResponse | null>(null);
 
   const mergeService = useCallback((updated: WorkspaceServiceResponse) => {
@@ -145,24 +144,6 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `services.length` is folded into compositionKey
   }, [compositionKey, workspace.id, worktreeId]);
-
-  // Alias priming: a browser holding one service's capability primes every sibling alias's
-  // grant cookie before the user opens the app, since cookies are host-scoped and serving one
-  // alias can never set another's cookie (see docs/improvement-epics/13-*.md).
-  useEffect(() => {
-    if (!composition) {
-      return;
-    }
-    for (const service of composition.services) {
-      if (service.alias_prime_url && !primedAliasesRef.current.has(service.alias_prime_url)) {
-        primedAliasesRef.current.add(service.alias_prime_url);
-        fetch(service.alias_prime_url, { credentials: "include", mode: "no-cors" }).catch(() => {
-          // Best-effort: a failed prime just means the first cross-origin call from that
-          // alias will need its own capability, same as before this epic.
-        });
-      }
-    }
-  }, [composition]);
 
   useEffect(() => {
     let cancelled = false;

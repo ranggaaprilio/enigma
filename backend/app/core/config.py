@@ -239,16 +239,6 @@ class Settings(BaseSettings):
     # inside the existing dev_server_command_timeout_seconds exec budget; raising the cap would
     # need the probes threaded, not just this timeout raised.
     service_health_timeout_seconds: float = 1.5
-    # Epic 13: preview aliases (stable per-service hostnames, opt-in per workspace).
-    preview_alias_cookie_name: str = "enigma_preview_alias"
-    preview_alias_cookie_ttl_seconds: int = Field(default=900, gt=0)
-    preview_alias_grant_max_lifetime_seconds: int = Field(default=60 * 60 * 12, gt=0)
-    preview_alias_capability_query_param: str = "__enigma_cap"
-    # CSRF guard: for a non-safe method on an alias host, require Origin to be another host
-    # under the proxy suffix belonging to the *same* workspace. SameSite=None is mandatory for
-    # the alias grant cookie (it must ride along on a cross-site request), which otherwise
-    # leaves the previewed app CSRF-reachable from anywhere.
-    preview_alias_strict_origin: bool = True
     github_api_base_url: str = "https://api.github.com"
     github_api_timeout_seconds: int = 30
     max_worktrees_per_workspace: int = 5
@@ -428,11 +418,9 @@ class Settings(BaseSettings):
         # Harden cookie handling in non-local environments regardless of the configured value.
         self.auth_cookie_secure = True
 
-        # Epic 13: the preview-alias grant cookie must be `SameSite=None; Secure` (it has to
-        # ride along on a cross-site request between two sibling preview hostnames), and
-        # `SameSite=None` without `Secure` is rejected by every current browser. `Secure`
-        # requires HTTPS, except for the browser's own `localhost` exemption -- so a plain
-        # `http://` proxy base URL on any other host makes every alias grant unsettable.
+        # A preview URL's hostname *is* its credential (the signed capability), so outside
+        # local development it must never travel over plain HTTP. (This check was added for
+        # the preview-alias grant cookie, removed in Plan 10 A7; it stays for the capability.)
         proxy_host = (urlsplit(self.preview_proxy_base_url).hostname or "").lower()
         proxy_is_loopback = proxy_host in {"localhost", "127.0.0.1", "::1"} or proxy_host.endswith(
             ".localhost"
@@ -440,8 +428,8 @@ class Settings(BaseSettings):
         if self.preview_proxy_base_url.startswith("http://") and not proxy_is_loopback:
             raise ValueError(
                 "preview_proxy_base_url must be an https:// origin (or localhost) when "
-                f"environment={self.environment!r} -- preview-alias grant cookies require "
-                "SameSite=None; Secure, which cannot be set over plain HTTP on a non-loopback host."
+                f"environment={self.environment!r} -- a preview hostname carries its signed "
+                "capability, which must not travel over plain HTTP on a non-loopback host."
             )
         return self
 
@@ -519,6 +507,12 @@ REMOVED_SETTING_NAMES = (
     "SERVICE_DIAGNOSTIC_THROTTLE_SECONDS",
     "SERVICE_DIAGNOSTIC_RETENTION_DAYS",
     "SERVICE_DIAGNOSTIC_QUEUE_MAXSIZE",
+    # Plan 10 A7: preview aliases were removed; only the capability host form remains.
+    "PREVIEW_ALIAS_COOKIE_NAME",
+    "PREVIEW_ALIAS_COOKIE_TTL_SECONDS",
+    "PREVIEW_ALIAS_GRANT_MAX_LIFETIME_SECONDS",
+    "PREVIEW_ALIAS_CAPABILITY_QUERY_PARAM",
+    "PREVIEW_ALIAS_STRICT_ORIGIN",
 )
 
 QUEUE_MODE_REMOVED = (

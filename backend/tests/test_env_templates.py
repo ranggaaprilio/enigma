@@ -25,7 +25,6 @@ def _ref(
     running_port=8000,
     declared_port=8000,
     is_builtin=False,
-    alias_url=None,
 ) -> ServiceRef:
     return ServiceRef(
         service_id=service_id,
@@ -36,15 +35,13 @@ def _ref(
         running_port=running_port,
         declared_port=declared_port,
         is_builtin=is_builtin,
-        alias_url=alias_url,
     )
 
 
-def _context(services=(), *, aliases_enabled=True, self_service_id=None, branch="main"):
+def _context(services=(), *, self_service_id=None, branch="main"):
     return TemplateContext(
         workspace_id="workspace-1",
         branch=branch,
-        aliases_enabled=aliases_enabled,
         services=tuple(services),
         self_service_id=self_service_id,
     )
@@ -103,23 +100,6 @@ def test_a_collision_removes_the_alias_rather_than_picking_a_winner():
 # ---------------------------------------------------------------------------
 # substitute: happy paths
 # ---------------------------------------------------------------------------
-
-
-def test_preview_url_resolves_to_the_alias_url():
-    ref = _ref(alias_url="https://demo-api-a1b2c3.preview.example.com/")
-    context = _context([ref])
-    resolved, problems = substitute(
-        {"API_BASE_URL": "${ENIGMA_PREVIEW_URL:API}"}, context, strict=True
-    )
-    assert problems == []
-    assert resolved["API_BASE_URL"] == "https://demo-api-a1b2c3.preview.example.com/"
-
-
-def test_preview_host_resolves_to_just_the_netloc():
-    ref = _ref(alias_url="https://demo-api-a1b2c3.preview.example.com/")
-    context = _context([ref])
-    resolved, _ = substitute({"H": "${ENIGMA_PREVIEW_HOST:API}"}, context, strict=True)
-    assert resolved["H"] == "demo-api-a1b2c3.preview.example.com"
 
 
 def test_service_port_resolves_to_the_running_port_for_a_sibling():
@@ -202,7 +182,7 @@ def test_unknown_service_lists_known_names_and_never_the_value():
     ref = _ref(name="Web")
     context = _context([ref])
     with pytest.raises(EnvTemplateError) as exc_info:
-        substitute({"SECRET_X": "${ENIGMA_PREVIEW_URL:api}"}, context, strict=True)
+        substitute({"SECRET_X": "${ENIGMA_SERVICE_URL:api}"}, context, strict=True)
     error = exc_info.value
     assert error.reason == "unknown_service"
     assert "api" in error.message
@@ -238,17 +218,6 @@ def test_not_running_names_the_service_and_its_status():
     assert "stopped" in error.message
 
 
-def test_aliases_disabled_names_the_fix_and_suggests_service_url():
-    ref = _ref(alias_url=None)
-    context = _context([ref], aliases_enabled=False)
-    with pytest.raises(EnvTemplateError) as exc_info:
-        substitute({"X": "${ENIGMA_PREVIEW_URL:API}"}, context, strict=True)
-    error = exc_info.value
-    assert error.reason == "aliases_disabled"
-    assert "enable stable preview aliases" in error.message.lower()
-    assert "ENIGMA_SERVICE_URL" in error.message
-
-
 def test_unknown_function_is_a_hard_error_never_a_pass_through():
     context = _context([])
     with pytest.raises(EnvTemplateError) as exc_info:
@@ -263,7 +232,7 @@ def test_error_message_never_contains_the_original_value_text():
     context = _context([ref])
     with pytest.raises(EnvTemplateError) as exc_info:
         substitute(
-            {"X": "${ENIGMA_PREVIEW_URL:nonexistent}"}, context, strict=True
+            {"X": "${ENIGMA_SERVICE_URL:nonexistent}"}, context, strict=True
         )
     assert "nonexistent" in exc_info.value.message
     # The message is scoped to this one key/template -- no unrelated secret material leaks in.
@@ -277,7 +246,7 @@ def test_error_message_never_contains_the_original_value_text():
 def test_non_strict_mode_omits_the_offending_key_and_reports_the_problem():
     context = _context([])
     resolved, problems = substitute(
-        {"GOOD": "plain-value", "BAD": "${ENIGMA_PREVIEW_URL:nope}"}, context, strict=False
+        {"GOOD": "plain-value", "BAD": "${ENIGMA_SERVICE_URL:nope}"}, context, strict=False
     )
     assert "GOOD" in resolved
     assert "BAD" not in resolved  # omitted, never emptied to ""
@@ -340,22 +309,22 @@ def test_user_key_shadowing_an_export_wins_when_merged_by_the_caller():
 
 
 # ---------------------------------------------------------------------------
-# references() -- for the write-time warning and the composition advisory
+# references() -- for the write-time warning
 # ---------------------------------------------------------------------------
 
 
 def test_references_returns_key_template_selector_only():
-    refs = references({"API_BASE_URL": "prefix ${ENIGMA_PREVIEW_URL:api} suffix"})
+    refs = references({"API_BASE_URL": "prefix ${ENIGMA_SERVICE_URL:api} suffix"})
     assert len(refs) == 1
     assert refs[0].key == "API_BASE_URL"
-    assert refs[0].template == "${ENIGMA_PREVIEW_URL:api}"
+    assert refs[0].template == "${ENIGMA_SERVICE_URL:api}"
     assert refs[0].selector == "api"
 
 
 def test_references_ignores_escaped_and_non_service_templates():
     refs = references(
         {
-            "A": "$${ENIGMA_PREVIEW_URL:api}",  # escaped
+            "A": "$${ENIGMA_SERVICE_URL:api}",  # escaped
             "B": "${ENIGMA_WORKSPACE_ID}",  # not a service-addressing function
         }
     )
@@ -368,13 +337,13 @@ def test_references_ignores_escaped_and_non_service_templates():
 
 
 def test_strip_templates_removes_template_text():
-    assert strip_templates("${ENIGMA_PREVIEW_URL:api}") == ""
+    assert strip_templates("${ENIGMA_SERVICE_URL:api}") == ""
 
 
 def test_a_template_only_value_is_excluded_from_redaction_by_being_empty_after_stripping():
     from app.services.workspace_env import redactable_env_values
 
-    env = {"API_BASE_URL": "${ENIGMA_PREVIEW_URL:api}"}
+    env = {"API_BASE_URL": "${ENIGMA_SERVICE_URL:api}"}
     assert redactable_env_values(env) == ()
 
 

@@ -23,21 +23,16 @@ from app.core.config import Settings
 from app.core.lifecycle import AppLifecycle, lifecycle
 from app.models import PreviewSession, User, Workspace
 from app.preview_proxy import (
-    AliasResolution,
     PreviewProxyResolver,
-    PreviewProxyTarget,
     create_preview_proxy_app,
 )
-from app.services.preview_alias import encode_alias_grant
 from app.services.preview_capability import (
-    InvalidPreviewCapabilityError,
     create_preview_proxy_url,
 )
 from app.services.sandbox import RuntimePreviewLink, SandboxRuntimeError
 
 BASE_URL = "http://localhost:8001"
 PROBE_HOST = "localhost:8001"
-ALIAS_HOST = "demo-api-a1b2c3.localhost:8001"
 SECRET = "replica-shared-secret"
 UPSTREAM = "https://5173-sandbox.proxy.daytona.example"
 NAVIGATION_HEADERS = {"accept": "text/html,application/xhtml+xml", "sec-fetch-mode": "navigate"}
@@ -66,7 +61,6 @@ def make_workspace() -> Workspace:
         sandbox_id="sandbox-demo",
         workspace_path="/workspace",
         status="ready",
-        preview_alias_enabled=True,
     )
 
 
@@ -136,22 +130,6 @@ class FakeRuntime:
 
     async def close(self) -> None:
         return None
-
-
-class FakeAliasResolver:
-    def __init__(self, resolution: AliasResolution | None = None) -> None:
-        self.resolution = resolution
-
-    async def resolve(self, host: str) -> PreviewProxyTarget:
-        raise InvalidPreviewCapabilityError
-
-    async def resolve_alias(self, alias: str) -> AliasResolution:
-        if self.resolution is None:
-            raise InvalidPreviewCapabilityError
-        return self.resolution
-
-    async def verify_capability_for_workspace(self, capability_value, workspace_id) -> bool:
-        return False
 
 
 def _app(*, resolver, runtime=None, handler=None, settings=None):
@@ -269,31 +247,26 @@ def test_two_independent_replicas_reject_expired_and_tampered_capabilities(tampe
         asyncio.run(http_client.aclose())
 
 
-def test_an_alias_grant_minted_by_one_replica_is_honoured_by_another():
-    workspace = make_workspace()
-    resolution = AliasResolution(
-        workspace=workspace, custom_command_id=None, preview_session=make_preview(workspace)
+def test_a_capability_minted_from_one_replicas_settings_is_honoured_by_another():
+    """Nothing a replica keeps in memory takes part in validation: a capability minted from
+    one replica's own Settings object verifies on a replica built from a separate one, because
+    both read only the shared secret and Postgres. (This case used to run through a preview
+    alias's grant cookie; aliases were removed in Plan 10 A7.)"""
+    _workspace, preview, session = _fixture()
+    minting_settings = _settings()
+    url = create_preview_proxy_url(
+        preview.id,
+        preview.port,
+        base_url=minting_settings.preview_proxy_base_url,
+        secret_key=minting_settings.auth_secret_key,
+        ttl_seconds=3600,
     )
-    cookie_name = _settings().preview_alias_cookie_name
-    capability_param = _settings().preview_alias_capability_query_param
+    host = httpx.URL(url).netloc.decode()
 
-    class CapabilityAcceptingResolver(FakeAliasResolver):
-        async def verify_capability_for_workspace(self, capability_value, workspace_id):
-            return capability_value == "cap" and workspace_id == workspace.id
-
-    replica_a, http_a = _app(resolver=CapabilityAcceptingResolver(resolution))
-    replica_b, http_b = _app(resolver=FakeAliasResolver(resolution))
-
-    with TestClient(replica_a, base_url=f"http://{ALIAS_HOST}") as client:
-        primed = client.get(f"/?{capability_param}=cap", follow_redirects=False)
-    grant = primed.cookies.get(cookie_name)
-    assert grant
-
-    with TestClient(replica_b, base_url=f"http://{ALIAS_HOST}") as client:
-        client.cookies.set(cookie_name, grant)
+    replica_b, http_b = _capability_app(session, settings=_settings())
+    with TestClient(replica_b, base_url=f"http://{host}") as client:
         assert client.get("/").status_code == 200
 
-    asyncio.run(http_a.aclose())
     asyncio.run(http_b.aclose())
 
 
@@ -738,13 +711,12 @@ def test_upstream_redirects_to_internal_hosts_are_never_followed_or_rewritten():
 _WAKING_KINDS = [
     "capability-sandbox-asleep",
     "capability-upstream-unreachable",
-    "alias-not-running",
 ]
 
 
 def _waking_case(kind: str):
     """(app, http_client, host, cookies) for a request the proxy must answer with a 503."""
-    workspace, preview, session = _fixture()
+    _workspace, preview, session = _fixture()
     if kind == "capability-sandbox-asleep":
         app, http_client = _capability_app(
             session, runtime=FakeRuntime(error=SandboxRuntimeError("stopped"))
@@ -757,17 +729,7 @@ def _waking_case(kind: str):
 
         app, http_client = _capability_app(session, handler=refuse)
         return app, http_client, _capability_host(preview), {}
-    # An authorised alias whose service is not running.
-    resolution = AliasResolution(workspace=workspace, custom_command_id=None, preview_session=None)
-    app, http_client = _app(resolver=FakeAliasResolver(resolution))
-    settings = _settings()
-    grant = encode_alias_grant(
-        alias=ALIAS_HOST.split(".", 1)[0],
-        workspace_id=workspace.id,
-        secret_key=SECRET,
-        ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-    )
-    return app, http_client, ALIAS_HOST, {settings.preview_alias_cookie_name: grant}
+    raise AssertionError(f"unknown waking case {kind!r}")
 
 
 @pytest.mark.parametrize("kind", _WAKING_KINDS)
@@ -799,7 +761,9 @@ def test_a_non_navigation_request_that_would_503_keeps_the_json_body(kind):
 
 
 def test_an_unauthorised_navigation_still_gets_the_uniform_404_not_the_waking_page():
-    app, http_client, host, _cookies = _waking_case("alias-not-running")
+    _workspace, preview, session = _fixture()
+    app, http_client = _capability_app(session)
+    host = _capability_host(preview, now=datetime.now(UTC) - timedelta(hours=2))
 
     with TestClient(app, base_url=f"http://{host}") as client:
         response = client.get("/", headers=NAVIGATION_HEADERS)

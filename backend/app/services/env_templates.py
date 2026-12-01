@@ -17,7 +17,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 # A template is `${ENIGMA_NAME}` or `${ENIGMA_NAME:selector}`; `$${...}` is the escaped form,
 # producing a literal `${...}` with no lookup. The escaped alternative is tried first so `$$`
@@ -29,9 +28,10 @@ _TEMPLATE = re.compile(
 )
 
 # Functions that take a `:<selector>` argument and name a *sibling* service.
-_SERVICE_FUNCTIONS = frozenset(
-    {"ENIGMA_PREVIEW_URL", "ENIGMA_PREVIEW_HOST", "ENIGMA_SERVICE_PORT", "ENIGMA_SERVICE_URL"}
-)
+_SERVICE_FUNCTIONS = frozenset({"ENIGMA_SERVICE_PORT", "ENIGMA_SERVICE_URL"})
+# Plan 10 A7: these resolved to a stable preview-alias URL, and aliases are gone. They are
+# refused with a message naming the replacement instead of the generic "not recognised".
+_REMOVED_FUNCTIONS = frozenset({"ENIGMA_PREVIEW_URL", "ENIGMA_PREVIEW_HOST"})
 # Functions that take no argument.
 _BARE_FUNCTIONS = frozenset({"ENIGMA_WORKSPACE_ID", "ENIGMA_BRANCH"})
 _KNOWN_FUNCTIONS = _SERVICE_FUNCTIONS | _BARE_FUNCTIONS
@@ -84,16 +84,12 @@ class ServiceRef:
     # row launching its own env is, by definition, not running yet.
     declared_port: int | None
     is_builtin: bool
-    # The stable alias URL, if aliases are enabled for the workspace and one has been minted
-    # for this row; otherwise None.
-    alias_url: str | None = None
 
 
 @dataclass(frozen=True)
 class TemplateContext:
     workspace_id: str
     branch: str
-    aliases_enabled: bool
     services: tuple[ServiceRef, ...] = ()
     # Which `services` entry (by `service_id`) is launching right now, or None for a caller
     # with no single "self" row (e.g. a terminal, which serves the whole workspace).
@@ -105,7 +101,7 @@ class TemplateProblem:
     key: str
     template: str
     selector: str | None
-    # "unknown_service" | "ambiguous_service" | "not_running" | "aliases_disabled" |
+    # "unknown_service" | "ambiguous_service" | "not_running" | "removed_function" |
     # "unknown_function"
     reason: str
     message: str
@@ -205,6 +201,19 @@ def _resolve_function(
     if name == "ENIGMA_BRANCH":
         return context.branch, None
 
+    if name in _REMOVED_FUNCTIONS:
+        replacement = f"${{ENIGMA_SERVICE_URL:{arg}}}" if arg else "${ENIGMA_SERVICE_URL:<service>}"
+        return template, TemplateProblem(
+            key=key,
+            template=template,
+            selector=arg,
+            reason="removed_function",
+            message=(
+                f"{key}: {template} is no longer supported -- stable preview aliases were "
+                f"removed. Use {replacement} for server-side calls."
+            ),
+        )
+
     if name not in _KNOWN_FUNCTIONS:
         return template, TemplateProblem(
             key=key,
@@ -239,23 +248,6 @@ def _resolve_function(
             ),
         )
     assert ref is not None
-
-    if name in ("ENIGMA_PREVIEW_URL", "ENIGMA_PREVIEW_HOST"):
-        if not context.aliases_enabled or ref.alias_url is None:
-            return template, TemplateProblem(
-                key=key,
-                template=template,
-                selector=selector,
-                reason="aliases_disabled",
-                message=(
-                    f"{key}: {template} needs a stable URL. Enable stable preview aliases for "
-                    f"this workspace, or use ${{ENIGMA_SERVICE_URL:{selector}}} for "
-                    "server-side calls."
-                ),
-            )
-        if name == "ENIGMA_PREVIEW_HOST":
-            return urlsplit(ref.alias_url).netloc, None
-        return ref.alias_url, None
 
     # ENIGMA_SERVICE_PORT / ENIGMA_SERVICE_URL
     port = _port_for(ref, context)

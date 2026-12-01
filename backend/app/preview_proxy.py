@@ -4,13 +4,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
-from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, status
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from sqlalchemy import select, text
+from sqlalchemy import text
 from starlette.background import BackgroundTask
 from websockets.asyncio.client import connect as ws_connect
 
@@ -28,16 +27,6 @@ from app.models import (
     PreviewSession,
     User,
     Workspace,
-    WorkspacePreviewAlias,
-    WorkspaceService,
-)
-from app.services.preview_alias import (
-    InvalidPreviewAliasGrantError,
-    classify_proxy_host,
-    decode_alias_grant,
-    encode_alias_grant,
-    is_alias_label,
-    should_refresh_grant,
 )
 from app.services.preview_capability import (
     InvalidPreviewCapabilityError,
@@ -89,39 +78,11 @@ WEBSOCKET_HEADERS_TO_STRIP = REQUEST_HEADERS_TO_STRIP | {
 class PreviewProxyTarget:
     preview_session: PreviewSession
     workspace: Workspace
-    # Epic 13: which host form resolved this target, and (for an alias) which alias label --
-    # defaulted so every pre-Epic-13 construction site (including every existing test) keeps
-    # working unmodified.
-    kind: str = "capability"
-    alias: str | None = None
 
 
 class PreviewUpstreamUnavailableError(Exception):
     """The sandbox's preview endpoint could not be reached (connect/read failure) -- typically
     a sandbox still waking from auto-stop."""
-
-
-class PreviewTargetNotRunningError(Exception):
-    """The alias is valid (workspace has aliases enabled, the row exists and is enabled) but
-    the service it names has no active preview session right now -- distinct from "unknown",
-    and only ever raised *after* the caller has already passed the alias gate, so it is never
-    an existence oracle for an unauthenticated caller."""
-
-
-@dataclass(frozen=True)
-class AliasResolution:
-    workspace: Workspace
-    custom_command_id: UUID | None
-    preview_session: PreviewSession | None
-
-    def require_target(self) -> PreviewProxyTarget:
-        if self.preview_session is None:
-            raise PreviewTargetNotRunningError("Preview service is not running")
-        return PreviewProxyTarget(
-            preview_session=self.preview_session,
-            workspace=self.workspace,
-            kind="alias",
-        )
 
 
 class PreviewProxyResolver:
@@ -163,84 +124,6 @@ class PreviewProxyResolver:
             session.expunge(preview)
             session.expunge(workspace)
         return PreviewProxyTarget(preview_session=preview, workspace=workspace)
-
-    async def resolve_alias(self, alias: str) -> AliasResolution:
-        """Alias -> workspace + (if currently running) active preview session, in one query.
-
-        `workspace_services` is joined with `IS NOT DISTINCT FROM` (not `=`) because the
-        built-in row's `custom_command_id` is `NULL`, and plain `=` never matches `NULL`.
-        Both the service and preview-session joins are outer joins: a workspace that enabled
-        aliases before ever starting the service (no `workspace_services` row exists yet, or
-        one exists but nothing is running) still resolves to a known workspace -- just with
-        `preview_session=None`, which the caller maps to a 503 *after* the gate, not a 404.
-        """
-        async with self.session_factory() as session:
-            result = await session.execute(
-                select(WorkspacePreviewAlias, Workspace, PreviewSession)
-                .join(Workspace, Workspace.id == WorkspacePreviewAlias.workspace_id)
-                .outerjoin(
-                    WorkspaceService,
-                    (WorkspaceService.workspace_id == WorkspacePreviewAlias.workspace_id)
-                    & (
-                        WorkspaceService.custom_command_id.is_not_distinct_from(
-                            WorkspacePreviewAlias.custom_command_id
-                        )
-                    ),
-                )
-                .outerjoin(
-                    PreviewSession,
-                    (PreviewSession.service_id == WorkspaceService.id)
-                    & (PreviewSession.status == "active"),
-                )
-                .where(
-                    WorkspacePreviewAlias.alias == alias,
-                    WorkspacePreviewAlias.enabled.is_(True),
-                    Workspace.preview_alias_enabled.is_(True),
-                )
-                .order_by(PreviewSession.last_seen_at.desc())
-                .limit(1)
-            )
-            row = result.first()
-            if row is None:
-                raise InvalidPreviewCapabilityError("Invalid preview alias")
-            alias_row, workspace, preview = row
-            if (
-                workspace is None
-                or workspace.owner_id is None
-                or not workspace.sandbox_id
-            ):
-                raise InvalidPreviewCapabilityError("Preview workspace is unavailable")
-            owner = await session.get(User, workspace.owner_id)
-            if owner is None or not owner.is_active:
-                raise InvalidPreviewCapabilityError("Preview owner is unavailable")
-            session.expunge(workspace)
-            if preview is not None:
-                session.expunge(preview)
-            return AliasResolution(
-                workspace=workspace,
-                custom_command_id=alias_row.custom_command_id,
-                preview_session=preview,
-            )
-
-    async def verify_capability_for_workspace(
-        self, capability_value: str, workspace_id: UUID
-    ) -> bool:
-        """Used by the alias gate's capability fallback: a capability is valid on its own
-        crypto terms (signature, not expired) *and* names an active preview session that
-        belongs to the alias's own workspace. Deliberately permissive at this granularity --
-        any active session of the workspace authorises any alias of that workspace, which is
-        what lets the browser holding the frontend's capability prime the API alias too."""
-        try:
-            capability = decode_preview_capability(
-                capability_value, secret_key=self.settings.auth_secret_key
-            )
-        except InvalidPreviewCapabilityError:
-            return False
-        async with self.session_factory() as session:
-            preview = await session.get(PreviewSession, capability.preview_session_id)
-            if preview is None or preview.status != "active" or preview.port != capability.port:
-                return False
-            return preview.workspace_id == workspace_id
 
 
 def create_preview_proxy_app(
@@ -383,9 +266,9 @@ def create_preview_proxy_app(
             raise HTTPException(status_code=400, detail="Invalid preview path") from None
         original_host = request.headers.get("host", "")
         try:
-            label = proxy_host_label(
-                original_host, base_url=proxy_settings.preview_proxy_base_url
-            )
+            # A host that is not a single label under the proxy suffix is the bare proxy
+            # host (or the pod IP): it answers the probes, never a preview.
+            proxy_host_label(original_host, base_url=proxy_settings.preview_proxy_base_url)
         except InvalidPreviewCapabilityError:
             probe = probes.get(path) if request.method in ("GET", "HEAD") else None
             if probe is None:
@@ -393,70 +276,14 @@ def create_preview_proxy_app(
             return await probe(request)
         preview_proxy_requests_total.labels(protocol="http").inc()
 
-        grant_to_set: str | None = None
         query = request.url.query
 
-        # Dispatch on shape: an alias always contains a hyphen (by construction -- see
-        # `preview_alias.is_alias_label`), which no base32 capability label can. Anything that
-        # is *not* alias-shaped goes through the exact same capability path as before this
-        # epic -- unconditionally, with no separate pre-validation -- so a label's own
-        # `resolve()` call (crypto signature + expiry) remains the only thing that decides
-        # whether a non-alias-shaped host is a valid capability.
-        if is_alias_label(label):
-            alias = label
-            try:
-                resolution = await proxy_resolver.resolve_alias(alias)
-            except InvalidPreviewCapabilityError:
-                raise HTTPException(status_code=404, detail="Preview not found") from None
-
-            query = _strip_query_param(query, proxy_settings.preview_alias_capability_query_param)
-            is_preflight = _is_preflight(request)
-
-            if not is_preflight:
-                cookie_value = request.cookies.get(proxy_settings.preview_alias_cookie_name)
-                capability_value = request.query_params.get(
-                    proxy_settings.preview_alias_capability_query_param
-                )
-                gate = await _alias_gate(
-                    proxy_resolver,
-                    proxy_settings,
-                    alias=alias,
-                    workspace_id=resolution.workspace.id,
-                    cookie_value=cookie_value,
-                    capability_value=capability_value,
-                )
-                if not gate.authorized:
-                    raise HTTPException(status_code=404, detail="Preview not found")
-                grant_to_set = gate.grant_to_set
-
-                if (
-                    proxy_settings.preview_alias_strict_origin
-                    and request.method not in ("GET", "HEAD", "OPTIONS", "TRACE")
-                ):
-                    origin = request.headers.get("origin", "")
-                    if not await _origin_belongs_to_workspace(
-                        proxy_resolver, proxy_settings, origin, resolution.workspace.id
-                    ):
-                        raise HTTPException(status_code=404, detail="Preview not found")
-
-                if grant_to_set is not None and gate.via_capability and _is_navigation(request):
-                    location = request.url.path
-                    if query:
-                        location = f"{location}?{query}"
-                    redirect = Response(status_code=303, headers={"location": location})
-                    _set_alias_cookie(redirect, proxy_settings, grant_to_set)
-                    return redirect
-
-            try:
-                target = resolution.require_target()
-            except PreviewTargetNotRunningError:
-                return _preview_unavailable(request)
-            upstream_workspace = target.workspace
-            upstream_port = target.preview_session.port
-        else:
-            target = await _resolve_target(proxy_resolver, original_host)
-            upstream_workspace = target.workspace
-            upstream_port = target.preview_session.port
+        # Every preview host is a capability (Plan 10 A7 removed preview aliases): `resolve()`
+        # -- crypto signature + expiry, then Postgres -- is the only thing that decides whether
+        # a host reaches a sandbox. Any other label shape fails it as an unknown capability.
+        target = await _resolve_target(proxy_resolver, original_host)
+        upstream_workspace = target.workspace
+        upstream_port = target.preview_session.port
 
         request_body = await request.body()
         try:
@@ -485,8 +312,6 @@ def create_preview_proxy_app(
             preview_link=preview_link,
             proxy_origin=_proxy_origin(proxy_settings, original_host),
         )
-        if grant_to_set is not None:
-            _set_alias_cookie(response, proxy_settings, grant_to_set)
         return response
 
     app.add_api_route("/", proxy_http, methods=HTTP_METHODS)
@@ -500,57 +325,19 @@ def create_preview_proxy_app(
             return
         original_host = websocket.headers.get("host", "")
         try:
-            label = proxy_host_label(
-                original_host, base_url=proxy_settings.preview_proxy_base_url
-            )
+            proxy_host_label(original_host, base_url=proxy_settings.preview_proxy_base_url)
         except InvalidPreviewCapabilityError:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
         preview_proxy_requests_total.labels(protocol="websocket").inc()
 
-        if is_alias_label(label):
-            # Alias WebSockets are cookie-only: Starlette cannot attach a Set-Cookie to a
-            # pre-accept() close, and browsers do not reliably honour one from a handshake
-            # response either. A capability-only handshake (no prior HTTP visit to this alias
-            # to have set the cookie) closes 1008 -- documented as the one broken case
-            # `alias_prime_url` exists to avoid.
-            try:
-                resolution = await proxy_resolver.resolve_alias(label)
-            except InvalidPreviewCapabilityError:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-                return
-            cookie_value = websocket.cookies.get(proxy_settings.preview_alias_cookie_name)
-            authorized = False
-            if cookie_value:
-                try:
-                    decode_alias_grant(
-                        cookie_value,
-                        alias=label,
-                        workspace_id=resolution.workspace.id,
-                        secret_key=proxy_settings.auth_secret_key,
-                        max_lifetime_seconds=proxy_settings.preview_alias_grant_max_lifetime_seconds,
-                    )
-                    authorized = True
-                except InvalidPreviewAliasGrantError:
-                    authorized = False
-            if not authorized:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-                return
-            try:
-                target = resolution.require_target()
-            except PreviewTargetNotRunningError:
-                await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER)
-                return
-            upstream_workspace = target.workspace
-            upstream_port = target.preview_session.port
-        else:
-            try:
-                target = await proxy_resolver.resolve(original_host)
-            except InvalidPreviewCapabilityError:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-                return
-            upstream_workspace = target.workspace
-            upstream_port = target.preview_session.port
+        try:
+            target = await proxy_resolver.resolve(original_host)
+        except InvalidPreviewCapabilityError:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        upstream_workspace = target.workspace
+        upstream_port = target.preview_session.port
 
         try:
             upstream = await _connect_websocket(
@@ -609,116 +396,12 @@ async def _resolve_target(
         raise HTTPException(status_code=404, detail="Preview not found") from None
 
 
-# ---------------------------------------------------------------------------
-# Epic 13: the alias gate. Runs only for an alias-classified host; the capability path above
-# is completely untouched.
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _AliasGateResult:
-    authorized: bool
-    # A fresh grant to Set-Cookie with, or None when the existing cookie is still fresh enough
-    # that no Set-Cookie is needed on this response.
-    grant_to_set: str | None = None
-    # True only when authorization came from a *freshly presented* capability (not a still-valid
-    # cookie) -- that is the one case a navigation should 303-redirect to strip the capability
-    # from the address bar, rather than just forwarding with a Set-Cookie attached.
-    via_capability: bool = False
-
-
-async def _alias_gate(
-    resolver: PreviewProxyResolver,
-    settings: Settings,
-    *,
-    alias: str,
-    workspace_id: UUID,
-    cookie_value: str | None,
-    capability_value: str | None,
-) -> _AliasGateResult:
-    """Cookie first (a malformed/expired/mismatched cookie never invalidates an otherwise-valid
-    capability -- it just falls through), then the capability fallback. Neither present or
-    valid -> not authorized, and the caller must respond with the exact same 404 an unknown
-    alias would get, never a 401 (no browser auth prompt, no existence oracle)."""
-    if cookie_value:
-        try:
-            grant = decode_alias_grant(
-                cookie_value,
-                alias=alias,
-                workspace_id=workspace_id,
-                secret_key=settings.auth_secret_key,
-                max_lifetime_seconds=settings.preview_alias_grant_max_lifetime_seconds,
-            )
-        except InvalidPreviewAliasGrantError:
-            grant = None
-        if grant is not None:
-            if should_refresh_grant(grant, ttl_seconds=settings.preview_alias_cookie_ttl_seconds):
-                fresh = encode_alias_grant(
-                    alias=alias,
-                    workspace_id=workspace_id,
-                    secret_key=settings.auth_secret_key,
-                    ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-                )
-                return _AliasGateResult(authorized=True, grant_to_set=fresh)
-            return _AliasGateResult(authorized=True)
-
-    if capability_value:
-        if await resolver.verify_capability_for_workspace(capability_value, workspace_id):
-            fresh = encode_alias_grant(
-                alias=alias,
-                workspace_id=workspace_id,
-                secret_key=settings.auth_secret_key,
-                ttl_seconds=settings.preview_alias_cookie_ttl_seconds,
-            )
-            return _AliasGateResult(authorized=True, grant_to_set=fresh, via_capability=True)
-
-    return _AliasGateResult(authorized=False)
-
-
-def _is_preflight(request: Request) -> bool:
-    return (
-        request.method == "OPTIONS"
-        and request.headers.get("access-control-request-method") is not None
-    )
-
-
 def _is_navigation(request: Request) -> bool:
     if request.method not in ("GET", "HEAD"):
         return False
     if request.headers.get("sec-fetch-mode", "").lower() == "navigate":
         return True
     return "text/html" in request.headers.get("accept", "").lower()
-
-
-def _strip_query_param(query: str, param_name: str) -> str:
-    """Removes every ``param_name`` (or ``param_name=value``) segment from a raw query string
-    by splitting on ``&`` alone -- deliberately not `urllib.parse.parse_qsl`/`urlencode`, which
-    would renormalise percent-encoding and break an app with a non-standard query string."""
-    if not query:
-        return query
-    kept = [
-        segment
-        for segment in query.split("&")
-        if segment != param_name and not segment.startswith(f"{param_name}=")
-    ]
-    return "&".join(kept)
-
-
-def _set_alias_cookie(response: Response, settings: Settings, value: str) -> None:
-    response.set_cookie(
-        key=settings.preview_alias_cookie_name,
-        value=value,
-        max_age=settings.preview_alias_cookie_ttl_seconds,
-        httponly=True,
-        # Always Secure: SameSite=None requires it, and every non-local deployment is required
-        # (by `enforce_secure_defaults`) to be https or localhost, which modern browsers treat
-        # as a secure context for the Secure cookie flag too.
-        secure=True,
-        samesite="none",
-        path="/",
-        # No `domain=` -- a host-only cookie, so the browser itself never sends one alias's
-        # grant to a sibling alias, on top of the grant's own signature binding.
-    )
 
 
 def _preview_unavailable(request: Request) -> Response:
@@ -770,35 +453,6 @@ def _unavailable(request: Request, detail: str) -> Response:
         content={"detail": detail},
         headers=headers,
     )
-
-
-async def _origin_belongs_to_workspace(
-    resolver: PreviewProxyResolver,
-    settings: Settings,
-    origin: str,
-    workspace_id: UUID,
-) -> bool:
-    """The strict-origin CSRF guard for non-safe methods on an alias host: the ``Origin`` must
-    be another host under the proxy suffix that resolves to the *same* workspace (an alias or a
-    capability of that workspace) -- never an arbitrary site, even though the grant cookie is
-    `SameSite=None`."""
-    if not origin or origin == "null":
-        return False
-    netloc = urlsplit(origin).netloc
-    if not netloc:
-        return False
-    try:
-        proxy_host = classify_proxy_host(netloc, base_url=settings.preview_proxy_base_url)
-    except InvalidPreviewCapabilityError:
-        return False
-    try:
-        if proxy_host.kind == "alias":
-            resolution = await resolver.resolve_alias(proxy_host.label)
-            return resolution.workspace.id == workspace_id
-        target = await resolver.resolve(netloc)
-        return target.workspace.id == workspace_id
-    except InvalidPreviewCapabilityError:
-        return False
 
 
 async def _send_http_request(

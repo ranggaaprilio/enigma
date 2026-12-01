@@ -18,7 +18,6 @@ from app.models.verification import (
     VerificationRun,
 )
 from app.models.workspace import Workspace, WorkspaceEnvVar
-from app.models.workspace_preview_alias import WorkspacePreviewAlias
 from app.models.workspace_service import WorkspaceService
 from app.models.worktree import PullRequest, WorkspaceWorktree
 
@@ -51,7 +50,6 @@ __all__ = [
     "VerificationRun",
     "Workspace",
     "WorkspaceEnvVar",
-    "WorkspacePreviewAlias",
     "WorkspaceService",
     "WorkspaceTemplate",
     "WorkspaceWorktree",

@@ -85,9 +85,10 @@ compose; ≥2 replicas without stickiness is proven at test level (multi-replica
   `AUTH_SECRET_KEY` plus Postgres, and the WS bridge tasks and upstream socket end with the
   connection. `tests/test_preview_proxy_scaling.py` keeps it that way: an AST guard fails any
   function in `preview_proxy.py` that writes a module-level binding (or uses `global`), and two
-  independently built apps must accept the same capability / alias grant and reject the same
-  expired or tampered one. (The proxy's CORS-diagnosis recorder, which held the one per-key
-  throttle map, was removed in Plan 10 A6.)
+  independently built apps must accept the same capability and reject the same expired or
+  tampered one. (The proxy's CORS-diagnosis recorder, which held the one per-key
+  throttle map, was removed in Plan 10 A6; preview aliases and their grant cookie went in A7,
+  so the capability host is the only form.)
 - **Probes** (`create_preview_proxy_app`): `/live` (dependency-free), `/ready` (Postgres only;
   503 `draining` after SIGTERM), `/health` (Postgres + Daytona) and `/metrics` (Prometheus).
   The last two need the `METRICS_TOKEN` bearer, because `/health` makes a live Daytona call and the bare
@@ -107,8 +108,7 @@ compose; ≥2 replicas without stickiness is proven at test level (multi-replica
   error rate = errors / requests), `preview_proxy_active_websockets`. The bearer check is now
   shared with the API as `metrics_token_authorized`.
 - **Waking page**: when a page load (`Sec-Fetch-Mode: navigate` or `Accept: text/html`) would be
-  a 503 — sandbox waking (Daytona error), upstream unreachable, alias service not running — the
-  proxy serves a small HTML page that reloads itself with backoff (2s doubling
+  a 503 — sandbox waking (Daytona error), upstream unreachable — the proxy serves a small HTML page that reloads itself with backoff (2s doubling
   to 30s) and sends `Retry-After` and `Cache-Control: no-store`. XHR/fetch keep the JSON 503.
   Unauthorised requests still get the uniform 404. (The embedded editor and its host family
   were removed in Plan 10 A4.)

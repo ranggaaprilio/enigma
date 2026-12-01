@@ -57,11 +57,6 @@ class PreviewCompositionServiceResponse(BaseModel):
     # Rotates hourly by default -- the frontend labels it "temporary link".
     capability_url: str | None = None
     capability_url_rotates: bool = True
-    # Stable -- safe to paste into an environment variable. Both None when aliases are
-    # disabled for the workspace, or none has been minted yet for this row.
-    alias: str | None = None
-    alias_url: str | None = None
-    alias_prime_url: str | None = None
     localhost_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -69,22 +64,8 @@ class PreviewCompositionServiceResponse(BaseModel):
 
 class PreviewCompositionResponse(BaseModel):
     workspace_id: UUID
-    preview_alias_enabled: bool
     proxy_base_url: str
     entry_point_service_id: UUID | None = None
     services: list[PreviewCompositionServiceResponse]
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class PreviewAliasToggleResponse(BaseModel):
-    preview_alias_enabled: bool
-
-
-class PreviewAliasRegenerateRequest(BaseModel):
-    custom_command_id: UUID | None = None
-
-
-class PreviewAliasRegenerateResponse(BaseModel):
-    alias: str
-    alias_url: str

@@ -3,13 +3,14 @@ role, port, health and both preview URL forms, so the frontend renders one coher
 of stitching together `/services`, `/preview/sessions`, and guesswork.
 
 Composes existing services rather than duplicating them: `WorkspaceServiceManager.list` (rows +
-probe reconciliation), `to_response_list` (the per-service response dict) and
-`PreviewAliasService` (stable URLs). The one additive change elsewhere is
+probe reconciliation) and `to_response_list` (the per-service response dict). The one additive
+change elsewhere is
 `WorkspaceServiceManager.list(..., probe=False)`, used here because this endpoint is polled every
 few seconds by the frontend and must cost zero sandbox round-trips.
 
 Plan 10 A6 removed the advisory layer (dev-proxy wiring hints, recorded CORS findings, and the
-other workspace advisories): the descriptor lists services, health and URLs only.
+other workspace advisories), and A7 removed preview aliases: the descriptor lists services,
+health and the capability URL only.
 """
 
 from __future__ import annotations
@@ -20,9 +21,6 @@ from typing import Literal
 from uuid import UUID
 
 from app.core.config import Settings
-from app.models import Workspace
-from app.services.preview_alias import PreviewAliasService, alias_prime_url, alias_url
-from app.services.preview_capability import capability_from_host
 from app.services.run_detection import framework_signature
 from app.services.workspace_services import WorkspaceServiceManager
 
@@ -109,16 +107,12 @@ class ComposedService:
     preview_session_id: UUID | None
     capability_url: str | None
     capability_url_rotates: bool
-    alias: str | None
-    alias_url: str | None
-    alias_prime_url: str | None
     localhost_url: str | None
 
 
 @dataclass(frozen=True)
 class PreviewComposition:
     workspace_id: UUID
-    preview_alias_enabled: bool
     proxy_base_url: str
     entry_point_service_id: UUID | None
     services: list[ComposedService]
@@ -130,74 +124,36 @@ class PreviewCompositionService:
         session,
         settings: Settings,
         service_manager: WorkspaceServiceManager | None = None,
-        alias_service: PreviewAliasService | None = None,
     ) -> None:
         self.session = session
         self.settings = settings
         self.service_manager = service_manager or WorkspaceServiceManager(session, settings)
-        self.alias_service = alias_service or PreviewAliasService(session, settings)
 
     async def compose(self, workspace_id: UUID, user_id: UUID) -> PreviewComposition:
         rows, _primary = await self.service_manager.list(workspace_id, user_id, probe=False)
         workspace = await self.service_manager.get_workspace_for(workspace_id, user_id)
 
-        if workspace.preview_alias_enabled:
-            # Defensive: a service command created/enabled after aliases were turned on gets
-            # its alias here rather than waiting for another `enable()` call.
-            await self.alias_service.ensure_for_workspace(workspace)
-
         services_data = await self.service_manager.to_response_list(workspace, rows)
         entry_point_id, entry_point_source = entry_point_service(services_data)
 
         composed = [
-            await self._compose_one(workspace, data, entry_point_id, entry_point_source)
+            self._compose_one(data, entry_point_id, entry_point_source)
             for data in services_data
         ]
 
         return PreviewComposition(
             workspace_id=workspace.id,
-            preview_alias_enabled=bool(workspace.preview_alias_enabled),
             proxy_base_url=self.settings.preview_proxy_base_url,
             entry_point_service_id=entry_point_id,
             services=composed,
         )
 
-    async def _compose_one(
+    def _compose_one(
         self,
-        workspace: Workspace,
         data: dict,
         entry_point_id: UUID | None,
         entry_point_source: Literal["explicit", "inferred"],
     ) -> ComposedService:
-        capability_value: str | None = None
-        if data.get("public_url"):
-            try:
-                netloc = data["public_url"].split("//", 1)[-1].split("/", 1)[0]
-                capability_value = capability_from_host(
-                    netloc, base_url=self.settings.preview_proxy_base_url
-                )
-            except Exception:  # noqa: BLE001 - a malformed public_url just means no prime url
-                capability_value = None
-
-        alias_row = None
-        alias_url_value: str | None = None
-        alias_prime_url_value: str | None = None
-        if workspace.preview_alias_enabled:
-            alias_row = await self.alias_service.alias_for_row(
-                workspace.id, data.get("custom_command_id")
-            )
-            if alias_row is not None and alias_row.enabled:
-                alias_url_value = alias_url(
-                    alias_row.alias, base_url=self.settings.preview_proxy_base_url
-                )
-                if capability_value:
-                    alias_prime_url_value = alias_prime_url(
-                        alias_row.alias,
-                        base_url=self.settings.preview_proxy_base_url,
-                        capability=capability_value,
-                        capability_query_param=self.settings.preview_alias_capability_query_param,
-                    )
-
         localhost_url = f"http://127.0.0.1:{data['port']}" if data.get("port") else None
 
         return ComposedService(
@@ -217,8 +173,5 @@ class PreviewCompositionService:
             preview_session_id=data.get("preview_session_id"),
             capability_url=data.get("public_url"),
             capability_url_rotates=True,
-            alias=alias_row.alias if alias_row is not None else None,
-            alias_url=alias_url_value,
-            alias_prime_url=alias_prime_url_value,
             localhost_url=localhost_url,
         )

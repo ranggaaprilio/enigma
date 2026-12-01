@@ -262,7 +262,7 @@ async def test_terminal_environment_omits_an_unresolvable_template_and_reports_i
             custom_command_id=None,
             scope="workspace",
             key="BAD",
-            encrypted_value=cipher.encrypt("${ENIGMA_PREVIEW_URL:nonexistent}"),
+            encrypted_value=cipher.encrypt("${ENIGMA_SERVICE_URL:nonexistent}"),
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )

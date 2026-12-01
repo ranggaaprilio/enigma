@@ -332,7 +332,6 @@ function fallbackResponse(url: string) {
     return Promise.resolve(
       jsonResponse({
         workspace_id: workspace.id,
-        preview_alias_enabled: false,
         proxy_base_url: "http://localhost:8001",
         entry_point_service_id: null,
         services: [],
@@ -1389,7 +1388,6 @@ describe("App auth routing", () => {
         return Promise.resolve(
           jsonResponse({
             workspace_id: workspace.id,
-            preview_alias_enabled: false,
             proxy_base_url: "http://localhost:8001",
             entry_point_service_id: currentService.is_entry_point ? currentService.id : null,
             services: [
@@ -1410,9 +1408,6 @@ describe("App auth routing", () => {
                 preview_session_id: currentService.preview_session_id,
                 capability_url: currentService.public_url,
                 capability_url_rotates: true,
-                alias: null,
-                alias_url: null,
-                alias_prime_url: null,
                 localhost_url: currentService.port
                   ? `http://127.0.0.1:${currentService.port}`
                   : null,

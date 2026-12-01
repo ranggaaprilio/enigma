@@ -1892,7 +1892,6 @@ export function getWorkspaceServiceLogs(
 
 // ── Preview composition (Epic 13: service wiring) ─────────────────────────────
 
-export type PreviewUrlKind = "capability" | "alias";
 export type EntryPointSource = "explicit" | "inferred";
 
 export type ComposedServiceResponse = {
@@ -1913,17 +1912,11 @@ export type ComposedServiceResponse = {
   /** Rotates hourly by default -- label it "temporary link" in the UI. */
   capability_url: string | null;
   capability_url_rotates: boolean;
-  /** Stable -- safe to paste into an environment variable. Both null when aliases are
-   * disabled for the workspace, or none has been minted yet for this row. */
-  alias: string | null;
-  alias_url: string | null;
-  alias_prime_url: string | null;
   localhost_url: string | null;
 };
 
 export type PreviewCompositionResponse = {
   workspace_id: string;
-  preview_alias_enabled: boolean;
   proxy_base_url: string;
   entry_point_service_id: string | null;
   services: ComposedServiceResponse[];
@@ -1937,42 +1930,6 @@ export function getPreviewComposition(
   return requestJson<PreviewCompositionResponse>(
     `/workspaces/${workspaceId}/preview/composition`,
     { signal },
-  );
-}
-
-export type PreviewAliasToggleResponse = {
-  preview_alias_enabled: boolean;
-};
-
-export function enablePreviewAliases(workspaceId: string): Promise<PreviewAliasToggleResponse> {
-  return requestJson<PreviewAliasToggleResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/enable`,
-    { method: "POST" },
-  );
-}
-
-export function disablePreviewAliases(workspaceId: string): Promise<PreviewAliasToggleResponse> {
-  return requestJson<PreviewAliasToggleResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/disable`,
-    { method: "POST" },
-  );
-}
-
-export type PreviewAliasRegenerateResponse = {
-  alias: string;
-  alias_url: string;
-};
-
-export function regeneratePreviewAlias(
-  workspaceId: string,
-  customCommandId: string | null,
-): Promise<PreviewAliasRegenerateResponse> {
-  return requestJson<PreviewAliasRegenerateResponse>(
-    `/workspaces/${workspaceId}/preview/aliases/regenerate`,
-    {
-      method: "POST",
-      body: JSON.stringify({ custom_command_id: customCommandId }),
-    },
   );
 }
 
