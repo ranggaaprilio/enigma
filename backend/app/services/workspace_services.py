@@ -655,6 +655,10 @@ class WorkspaceServiceManager:
         include_workspace_env: bool = True,
     ) -> WorkspaceService:
         command = await self._command_for(row)
+        # Plan 11 B5: a command nobody enabled (a setup proposal) never gets the workspace's
+        # secrets, whichever caller relaunches it (a proof row is desired, so ensure_running
+        # may). The built-in mise row (command None) keeps them.
+        include_workspace_env = include_workspace_env and (command is None or command.enabled)
         checkout, branch, resolved_worktree_id = await resolve_worktree(
             self.session, workspace, worktree_id
         )

@@ -757,6 +757,39 @@ async def test_a_proposal_service_launches_without_workspace_secrets(world, monk
     assert f"enigma-svc-{row.id.hex}" in launch[0]["command"]
 
 
+async def test_a_disabled_command_never_launches_with_workspace_secrets(world, monkeypatch):
+    """Security review: a proof row is desired=True, so ensure_running (or any caller using the
+    default flag) may relaunch it later; a command nobody enabled must still get no secrets."""
+    from app.services import workspace_services as services_module
+    from app.services.workspace_services import WorkspaceServiceManager
+
+    w = world
+    proposal = await _propose(w, "postgres", "pg_ctl start", "custom", "service", 5432)
+    flags: list = []
+
+    async def fake_prepare(*_args, include_workspace_env=True, **_kwargs):
+        flags.append(include_workspace_env)
+        return {"ENIGMA_WORKSPACE_ID": "x"}
+
+    monkeypatch.setattr(services_module, "prepare_launch_env", fake_prepare)
+    from tests.sandbox.fakes import FakeFileSystem
+
+    runtime = FakeSandboxRuntime(
+        filesystem=FakeFileSystem(folders={"workspace/.git"}),
+        exec_handler=lambda command: RuntimeCommandResult(exit_code=0, stdout="", stderr=""),
+    )
+    async with w.maker() as session:
+        workspace = await session.get(Workspace, w.workspace.id)
+        command = await session.get(CustomCommand, proposal.id)
+        manager = WorkspaceServiceManager(session, SETTINGS, runtime)
+        row = await manager.start_for_proposal(workspace, command, w.user.id)
+        flags.clear()
+        # The default-flag path every other caller (ensure_running, start_for_command) uses.
+        await manager._launch(workspace, row, w.user.id, worktree_id=None, is_primary=False)
+
+    assert flags == [False]
+
+
 async def test_launch_env_without_secrets_skips_the_env_file(world, monkeypatch):
     from app.services import workspace_env as workspace_env_module
 
