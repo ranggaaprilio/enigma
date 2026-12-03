@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,7 +14,8 @@ from app.core.metrics import observe_run_finished
 from app.core.middleware import current_request_id
 from app.core.tracing import current_traceparent
 from app.models import CommandRun, CustomCommand, Workspace
-from app.services.agent_tools import DangerousCommandError
+from app.schemas.commands import CustomCommandCreateRequest
+from app.services.agent_tools import CommandProposal, DangerousCommandError
 from app.services.audit import AuditLogService
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
@@ -53,6 +55,15 @@ class CommandConfirmationRequiredError(Exception):
 
 class CommandWorkspacePathError(Exception):
     pass
+
+
+class CommandProposalError(Exception):
+    """A setup run's ``register_command`` call was refused; the message is for the agent."""
+
+
+# Plan 11 B4: what a setup run may propose (no ``lint``), and how many per run.
+PROPOSABLE_ROLES = ("install", "migrate", "seed", "dev", "test", "custom")
+MAX_PROPOSALS_PER_RUN = 20
 
 
 class CustomCommandInvalidError(Exception):
@@ -616,6 +627,108 @@ class CommandService:
         default = self.settings.command_run_timeout_seconds
         return min(configured or default, self.settings.command_run_max_timeout_seconds)
 
+    async def propose_command_for(
+        self,
+        workspace: Workspace,
+        actor_id: UUID,
+        agent_run_id: UUID,
+        proposal: CommandProposal,
+    ) -> tuple[CustomCommand, bool]:
+        """Record a setup run's proposal as a **disabled** command (Plan 11 B4).
+
+        A system entry point: no owner check (``create_command`` is owner-only); the run's
+        creator is the audit actor. The same ``(role, name)`` again in the same run updates the
+        proposal; a run may propose at most ``MAX_PROPOSALS_PER_RUN`` commands and one ``dev``
+        command (the app). Returns ``(row, created)``.
+        """
+        if proposal.role not in PROPOSABLE_ROLES:
+            raise CommandProposalError(
+                f"role must be one of {', '.join(PROPOSABLE_ROLES)} (got '{proposal.role}')"
+            )
+        if proposal.role in ("dev", "custom") and proposal.kind != "service":
+            raise CommandProposalError(
+                "the app (role 'dev') and support services (role 'custom') must be "
+                "kind 'service', with their port"
+            )
+        if proposal.health_path is not None and proposal.kind != "service":
+            raise CommandProposalError("health_path is only for a kind 'service' command")
+        try:
+            # The registry's own limits: lengths, cwd inside the checkout, a root-relative
+            # health path.
+            valid = CustomCommandCreateRequest(
+                name=proposal.name,
+                command=proposal.command,
+                role=proposal.role,
+                kind=proposal.kind,
+                cwd=proposal.cwd,
+                port=proposal.port,
+                health_path=proposal.health_path,
+            )
+        except ValidationError as error:
+            raise CommandProposalError(_proposal_errors(error)) from None
+
+        mine = select(CustomCommand).where(
+            CustomCommand.workspace_id == workspace.id,
+            CustomCommand.proposed_by_agent_run_id == agent_run_id,
+        )
+        existing = await self.session.scalar(
+            mine.where(CustomCommand.role == valid.role, CustomCommand.name == valid.name)
+        )
+        if existing is None:
+            proposed = list(await self.session.scalars(mine))
+            if len(proposed) >= MAX_PROPOSALS_PER_RUN:
+                raise CommandProposalError(
+                    f"a setup run may propose at most {MAX_PROPOSALS_PER_RUN} commands"
+                )
+            if valid.role == "dev" and any(row.role == "dev" for row in proposed):
+                raise CommandProposalError(
+                    "only one dev command (the app) per setup run; register support services "
+                    "as role 'custom', kind 'service'"
+                )
+            existing = CustomCommand(
+                workspace_id=workspace.id,
+                # A person who enables a proposal still confirms each run of agent-written text.
+                requires_confirmation=True,
+                enabled=False,
+                proposed_by_agent_run_id=agent_run_id,
+                sort_order=await self._next_sort_order(workspace.id),
+            )
+            self.session.add(existing)
+            created = True
+        else:
+            if existing.enabled:
+                # Once a person enabled it, the text they approved is never rewritten by the run.
+                raise CommandProposalError(
+                    f"'{valid.name}' was already enabled by a person; it cannot be changed from "
+                    "this run (register it under another name)"
+                )
+            created = False
+        existing.name = valid.name
+        existing.command = valid.command
+        existing.role = valid.role
+        existing.kind = valid.kind
+        existing.cwd = valid.cwd
+        existing.port = valid.port
+        existing.health_path = valid.health_path
+        await self.session.flush()
+        await self.session.commit()
+        await self.session.refresh(existing)
+        await AuditLogService(self.session).record(
+            user_id=actor_id,
+            workspace_id=workspace.id,
+            action="command_proposed_by_agent",
+            target_type="custom_command",
+            target_id=existing.id,
+            # Never the command text or any output: the proposal is what the row holds.
+            metadata={
+                "agent_run_id": str(agent_run_id),
+                "name": existing.name,
+                "role": existing.role,
+                "updated": not created,
+            },
+        )
+        return existing, created
+
     async def _next_sort_order(self, workspace_id: UUID) -> int:
         result = await self.session.execute(
             select(func.max(CustomCommand.sort_order)).where(
@@ -765,3 +878,12 @@ def validate_user_command(command: str) -> list[str]:
     if not candidate:
         raise DangerousCommandError("Command cannot be empty")
     return ["sh", "-lc", candidate]
+
+
+def _proposal_errors(error: ValidationError) -> str:
+    """``name: ...; cwd: ...`` -- the field names the agent sent, for a clear retry."""
+    parts = []
+    for item in error.errors():
+        field = ".".join(str(part) for part in item.get("loc", ())) or "proposal"
+        parts.append(f"{field}: {item.get('msg', 'invalid')}")
+    return "; ".join(parts)

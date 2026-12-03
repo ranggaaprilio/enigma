@@ -35,6 +35,8 @@ from app.services.openhands_tools import (
 
 class FakeWorkspaceTools:
     def __init__(self) -> None:
+        # Plan 11 B4: a developer run's tools carry no register_command callback.
+        self.command_registrar = None
         self.list_calls: list[tuple[str | None, int]] = []
         self.command_calls: list[str] = []
 

@@ -43,6 +43,11 @@ SETUP_PREAMBLE = """You are preparing this repository's development environment 
 - Shell pipelines and `&&` work here. Commands may take up to several minutes.
 - Report anything that needs a system package as "needs the image", with the package name,
   instead of working around it.
+- Record how to run the project with the register_command tool: install, migrate, seed and
+  test steps (command_kind "task"); the app itself as the one "dev" command (command_kind
+  "service", with its port); each support service such as PostgreSQL or Redis as role
+  "custom", command_kind "service", with its port. Proposals stay disabled until a person
+  enables them.
 - Finish with a short summary: what you installed, how to start each service, and anything
   that needs the image.
 
@@ -57,6 +62,8 @@ class AgentRole:
     # Prepended to the prompt when the run executes; never stored on the row.
     preamble: str | None
     command_timeout: Callable[[Settings], int]
+    # Plan 11 B4: offered the register_command tool (proposals are disabled until B5/a person).
+    registers_commands: bool = False
 
 
 _ROLES: dict[str, AgentRole] = {
@@ -71,6 +78,7 @@ _ROLES: dict[str, AgentRole] = {
         raw_shell=True,
         preamble=SETUP_PREAMBLE,
         command_timeout=lambda settings: settings.agent_setup_command_timeout_seconds,
+        registers_commands=True,
     ),
 }
 

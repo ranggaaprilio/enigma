@@ -24,7 +24,7 @@ from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, Work
 from app.services.access import require_workspace_access
 from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenAIResponsesProvider
 from app.services.agent_roles import agent_role
-from app.services.agent_tools import WorkspaceTools
+from app.services.agent_tools import WorkspaceToolError, WorkspaceTools
 from app.services.audit import AuditLogService
 from app.services.budgets import BudgetService
 from app.services.capacity import ACTIVE_RUN_STATUSES, enforce_run_caps
@@ -285,6 +285,14 @@ class AgentService:
             await enforce_run_caps(self.session, self.settings, workspace)
 
             provider = await provider_for_run(self.session, self.settings)
+            # Plan 11 B4: only the OpenHands provider has the tools (register_command) a setup
+            # run needs; mock and openai would run it without them.
+            if run_role.registers_commands and provider.provider_name != "openhands":
+                raise SetupRunRefusedError(
+                    "Setup runs need the OpenHands provider (an OpenAI-compatible LLM "
+                    "configured under Settings); this installation resolves "
+                    f"'{provider.provider_name}'."
+                )
             run = AgentRun(
                 workspace_id=workspace.id,
                 user_id=user_id,
@@ -888,6 +896,11 @@ class AgentService:
                     allowed_commands=frozenset(self.settings.agent_command_allowlist),
                     deny_dangerous=self.settings.agent_command_deny_dangerous,
                     setup_mode=run_role.raw_shell,
+                    command_registrar=(
+                        self._command_registrar(workspace.id, run.user_id, run.id)
+                        if run_role.registers_commands
+                        else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -1023,6 +1036,41 @@ class AgentService:
             await self._persist_event(session, run_id, "error", message, {"status": "error"})
             run = await session.get(AgentRun, run_id)
             await self._record_run_finished(session, run)
+
+    def _command_registrar(self, workspace_id: UUID, actor_id: UUID, run_id: UUID):
+        """Plan 11 B4: the ``register_command`` callback a setup run's tools carry.
+
+        Opens a fresh session per call -- never one held for the run's lifetime -- and goes
+        through ``CommandService.propose_command_for`` (validation, audit). The run's creator
+        is the audit actor. Returns the text the agent sees.
+        """
+        from app.services.commands import CommandProposalError, CommandService
+
+        async def register(proposal) -> str:
+            async with self.session_maker() as session:
+                workspace = await session.get(Workspace, workspace_id)
+                if workspace is None:
+                    raise WorkspaceToolError("The workspace no longer exists")
+                try:
+                    row, created = await CommandService(
+                        session, self.session_maker, self.settings
+                    ).propose_command_for(workspace, actor_id, run_id, proposal)
+                except CommandProposalError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("command_proposal_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The proposal could not be recorded; try again or report it in your "
+                        "summary."
+                    ) from None
+            verb = "Proposed" if created else "Updated"
+            return (
+                f"{verb} {row.role} command '{row.name}'. It stays disabled until a person "
+                "enables it."
+            )
+
+        return register
 
     async def _record_run_finished(
         self,

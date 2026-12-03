@@ -129,8 +129,18 @@ def _service(session, session_maker, **settings):
     )
 
 
+class _OpenHandsNamed(MockAgentProvider):
+    # Plan 11 B4: a setup run needs the OpenHands provider; the mock stands in under its name.
+    provider_name = "openhands"
+
+
 async def test_the_role_is_stamped_on_the_row(db_session, monkeypatch):  # noqa: F811
     hold_runs(monkeypatch)
+
+    async def _provider(_session, _settings):
+        return _OpenHandsNamed()
+
+    monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
     session, session_maker = db_session
     user, workspace = await seed(session)
     service = _service(session, session_maker)

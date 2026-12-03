@@ -2,6 +2,7 @@ import asyncio
 import difflib
 import shlex
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -109,6 +110,24 @@ class GitStatusResult:
     files: list[GitFileStatus]
 
 
+@dataclass(frozen=True)
+class CommandProposal:
+    """Plan 11 B4: one ``register_command`` call -- how to run part of this project."""
+
+    name: str
+    command: str
+    role: str
+    kind: str
+    cwd: str | None = None
+    port: int | None = None
+    health_path: str | None = None
+
+
+# A narrow callback a setup run's tools carry instead of a database session: it records one
+# proposal (opening its own session per call) and returns the text the agent sees.
+CommandRegistrar = Callable[[CommandProposal], Awaitable[str]]
+
+
 class WorkspaceTools:
     def __init__(
         self,
@@ -121,6 +140,7 @@ class WorkspaceTools:
         allowed_commands: frozenset[str] | None = None,
         deny_dangerous: bool = True,
         setup_mode: bool = False,
+        command_registrar: CommandRegistrar | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -141,6 +161,8 @@ class WorkspaceTools:
         # shell, like the unrestricted mode. The sandbox floor and the egress policy are then
         # the only boundary; the first-word refusal in run_command is advisory.
         self.setup_mode = setup_mode
+        # Plan 11 B4: set only for a role that registers commands (services/agent_roles.py).
+        self.command_registrar = command_registrar
 
     def resolve_path(self, path: str | None = None) -> str:
         candidate = (path or "").strip().strip("/")
@@ -478,6 +500,11 @@ class WorkspaceTools:
             stderr=stderr,
             truncated=stdout_truncated or stderr_truncated,
         )
+
+    async def register_command(self, proposal: CommandProposal) -> str:
+        if self.command_registrar is None:
+            raise WorkspaceToolError("register_command is only available in a setup run")
+        return await self.command_registrar(proposal)
 
     def _setup_command(self, command: str) -> str:
         """A setup run's command, executed as the raw string (Plan 11 B3).
