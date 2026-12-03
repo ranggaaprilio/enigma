@@ -330,6 +330,8 @@ async def test_only_a_setup_run_gets_a_registrar(db_session, monkeypatch, role):
         return provider
 
     monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
+    # Plan 11 B5: a completed devops run starts its setup proof; not what this test checks.
+    monkeypatch.setattr(AgentService, "_start_setup_proof", _no_proof)
     service = AgentService(
         session, session_maker, inline_settings(), runtime=AgentRuntime(bus=InMemoryEventBus())
     )
@@ -361,3 +363,7 @@ async def test_a_setup_run_needs_the_openhands_provider(db_session, monkeypatch)
         select(func.count()).select_from(AgentRun).where(AgentRun.workspace_id == workspace.id)
     )
     assert count == 0
+
+
+async def _no_proof(self, run_id) -> None:
+    return None

@@ -68,6 +68,19 @@ describe("ReviewQueue", () => {
     expect(screen.getByText("2 waiting")).toBeInTheDocument();
   });
 
+  it("labels a setup proof", async () => {
+    stubQueue({ items: [{ ...items[0], source: "setup", title: "Setup: Prepare" }] });
+    render(
+      <MemoryRouter>
+        <ReviewQueue />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: /Setup: Prepare/ })).toHaveTextContent(
+      "Verification of a setup run",
+    );
+  });
+
   it("says so when nothing is waiting", async () => {
     stubQueue({ items: [] });
     render(

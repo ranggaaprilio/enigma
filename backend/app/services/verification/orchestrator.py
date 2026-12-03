@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
+from typing import Protocol
 from uuid import UUID
 
 import structlog
@@ -51,6 +52,12 @@ logger = structlog.get_logger(__name__)
 ACTIVE_STATUSES = ("planning", "testing", "fixing", "observing")
 # Agent run statuses that mean the fix attempt is still in progress.
 AGENT_ACTIVE_STATUSES = ("thinking", "executing")
+
+
+class SetupStepper(Protocol):
+    """Plan 11 B5: executes one step of a setup proof; ``True`` when the proof is over."""
+
+    async def step(self, workspace: Workspace, run: VerificationRun) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,9 @@ class VerificationOrchestrator:
         self.artifact_store: ArtifactStore | None = None
         # Plan 11 B1: starts the dev service before Observe; ``None`` observes as found.
         self.app_runner: AppRunner | None = None
+        # Plan 11 B5: executes a setup proof's proposals; ``None`` fails a setup proof with a
+        # reason (a ``kind="setup"`` run is only created by ``start_setup_verification``).
+        self.setup_prover: SetupStepper | None = None
 
     @staticmethod
     def _lock_key(workspace_id: UUID) -> str:
@@ -199,6 +209,10 @@ class VerificationOrchestrator:
             # A fresh session for the step: it only takes a connection when the step writes,
             # so none is held (idle in transaction) while tests or the observation run.
             async with self.session_maker() as session:
+                if status == "testing" and run.kind == "setup":
+                    # Plan 11 B5: a setup proof reuses ``testing`` (no new status), one proposal
+                    # per step, then goes straight to the gate: no fixing, no observing.
+                    return await self._step_setup(session, workspace, run)
                 if status == "testing":
                     await self._step_test(session, workspace, run, criteria)
                     return Step.CONTINUE
@@ -274,6 +288,29 @@ class VerificationOrchestrator:
                 .execution_options(synchronize_session=False)
             )
         await session.commit()
+
+    async def _step_setup(
+        self, session: AsyncSession, workspace: Workspace, run: VerificationRun
+    ) -> Step:
+        """One step of a setup proof; at its end the run parks at the gate (Plan 11 B5)."""
+        if self.setup_prover is None:
+            session.add(
+                VerificationEvidence(
+                    run_id=run.id,
+                    kind="setup",
+                    status="error",
+                    detail={"step": "setup", "error": "setup proofs are not available here"},
+                )
+            )
+            done = True
+        else:
+            done = await self.setup_prover.step(workspace, run)
+        if not done:
+            return Step.CONTINUE
+        await self._transition(session, run.id, "review", ("testing",))
+        await session.commit()
+        logger.info("verification_run_review", run_id=str(run.id), kind="setup")
+        return Step.DONE
 
     async def _step_fix(
         self, session: AsyncSession, workspace: Workspace, run: VerificationRun
@@ -437,6 +474,8 @@ class VerificationOrchestrator:
         created_by: UUID | None = None,
         spec_workflow_id: UUID | None = None,
         source_agent_run_id: UUID | None = None,
+        kind: str = "change",
+        setup_agent_run_id: UUID | None = None,
     ) -> VerificationRun:
         """Create a run parked at ``planning`` (not yet driven), with its criteria persisted.
 
@@ -465,6 +504,8 @@ class VerificationOrchestrator:
                     created_by=created_by,
                     spec_workflow_id=spec_workflow_id,
                     source_agent_run_id=source_agent_run_id,
+                    kind=kind,
+                    setup_agent_run_id=setup_agent_run_id,
                 )
                 session.add(run)
                 await session.commit()

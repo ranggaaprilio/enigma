@@ -403,6 +403,73 @@ class WorkspaceServiceManager:
         row, _warning = await self._start_row(workspace, row, actor_id, worktree_id, True)
         return row
 
+    async def start_for_proposal(
+        self, workspace: Workspace, command: CustomCommand, actor_id: UUID
+    ) -> WorkspaceService:
+        """Start a **disabled** command proposal's service for a setup proof (Plan 11 B5).
+
+        The one explicit path that may start a disabled command: the normal sync and the
+        primary-service logic only see enabled ones. The row is created like
+        ``_sync_definitions`` would, and the start is ``_start_row`` as a non-primary service,
+        so ``_check_limit`` and ``_check_port_conflict`` still apply (they raise; the proof
+        records that as evidence). No owner check: ``actor_id`` is the setup run's creator.
+        """
+        if not workspace.sandbox_id:
+            raise WorkspaceServiceWorkspacePathError
+        row = await self._get_row_for_command(workspace, command.id)
+        if row is None:
+            row = WorkspaceService(
+                id=uuid4(),
+                workspace_id=workspace.id,
+                custom_command_id=command.id,
+                status="stopped",
+                desired=False,
+            )
+            self._add(row)
+            await self.session.flush()
+        # Without the workspace's secrets: the proof proves the environment, not the credentials.
+        row, _warning = await self._start_row(
+            workspace, row, actor_id, None, False, include_workspace_env=False
+        )
+        return row
+
+    async def stop_proposal_service(
+        self, workspace: Workspace, command_id: UUID, actor_id: UUID
+    ) -> bool:
+        """Stop a setup proof's service on the paths it was started with -- its own, never the
+        primary's (Plan 11 B5): once its ``dev`` proposal is enabled, ``primary_service`` would
+        resolve the primary's paths and miss the process. ``True`` if it was running."""
+        row = await self._get_row_for_command(workspace, command_id)
+        if row is None or row.status not in ACTIVE_STATUSES:
+            return False
+        await self._stop_row(workspace, row, actor_id, False)
+        return True
+
+    async def stop_on_ports(
+        self, workspace: Workspace, ports: set[int], actor_id: UUID
+    ) -> list[str]:
+        """Stop this workspace's active services bound to ``ports`` (a setup proof's clean
+        slate, Plan 11 B5); the names stopped. Best-effort per service."""
+        if not ports:
+            return []
+        primary = await self.primary_service(workspace)
+        result = await self.session.execute(
+            select(WorkspaceService).where(
+                WorkspaceService.workspace_id == workspace.id,
+                WorkspaceService.status.in_(ACTIVE_STATUSES),
+                WorkspaceService.port.in_(sorted(ports)),
+            )
+        )
+        stopped: list[str] = []
+        for row in list(result.scalars().all()):
+            name = await self._display_name(row)
+            try:
+                await self._stop_row(workspace, row, actor_id, row.id == primary.id)
+            except WorkspaceServiceRuntimeError:
+                continue
+            stopped.append(name)
+        return stopped
+
     async def stop_primary(self, workspace_id: UUID, user_id: UUID) -> WorkspaceService:
         workspace = await self._get_workspace(workspace_id, user_id)
         row = await self.primary_service(workspace)
@@ -500,6 +567,8 @@ class WorkspaceServiceManager:
         user_id: UUID,
         worktree_id: UUID | None,
         is_primary: bool,
+        *,
+        include_workspace_env: bool = True,
     ) -> tuple[WorkspaceService, str | None]:
         command = await self._command_for(row)
         _, _, resolved_worktree_id = await resolve_worktree(self.session, workspace, worktree_id)
@@ -528,7 +597,12 @@ class WorkspaceServiceManager:
         warning = await self._check_port_conflict(workspace, row, target_port)
 
         row = await self._launch(
-            workspace, row, user_id, worktree_id=resolved_worktree_id, is_primary=is_primary
+            workspace,
+            row,
+            user_id,
+            worktree_id=resolved_worktree_id,
+            is_primary=is_primary,
+            include_workspace_env=include_workspace_env,
         )
         return row, warning
 
@@ -578,8 +652,13 @@ class WorkspaceServiceManager:
         *,
         worktree_id: UUID | None,
         is_primary: bool,
+        include_workspace_env: bool = True,
     ) -> WorkspaceService:
         command = await self._command_for(row)
+        # Plan 11 B5: a command nobody enabled (a setup proposal) never gets the workspace's
+        # secrets, whichever caller relaunches it (a proof row is desired, so ensure_running
+        # may). The built-in mise row (command None) keeps them.
+        include_workspace_env = include_workspace_env and (command is None or command.enabled)
         checkout, branch, resolved_worktree_id = await resolve_worktree(
             self.session, workspace, worktree_id
         )
@@ -607,6 +686,7 @@ class WorkspaceServiceManager:
                 timeout=self.settings.dev_server_command_timeout_seconds,
                 service_id=row.id,
                 branch=branch,
+                include_workspace_env=include_workspace_env,
             )
         except EnvPrepareError as error:
             row.status = "error"

@@ -2214,7 +2214,8 @@ export type ReviewQueueItem = {
   workspace_name: string;
   /** The run's plan (shortened) or the Spec Kit feature's name. */
   title: string;
-  source: "agent_run" | "spec_workflow" | "manual" | null;
+  /** "setup" = the proof of a setup run's command proposals (Plan 11 B5). */
+  source: "agent_run" | "spec_workflow" | "manual" | "setup" | null;
   source_agent_run_id: string | null;
   spec_workflow_id: string | null;
   phase: string | null;
@@ -2603,7 +2604,13 @@ export type VerificationRunStatus =
   | "rejected"
   | "error";
 
-export type VerificationEvidenceKind = "test" | "observation" | "screenshot" | "fix";
+export type VerificationEvidenceKind =
+  | "test"
+  | "observation"
+  | "screenshot"
+  | "fix"
+  /** Plan 11 B5: one step of a setup proof (`{step, name, command_id, ...}`). */
+  | "setup";
 export type VerificationEvidenceStatus = "passed" | "failed" | "observation_failed" | "error";
 
 export type VerificationEvidenceResponse = {
@@ -2627,6 +2634,10 @@ export type VerificationRunResponse = {
   spec_workflow_id?: string | null;
   /** The ordinary agent run this run verifies, if any. */
   source_agent_run_id: string | null;
+  /** Plan 11 B5: "setup" = the proof of a setup run's command proposals. */
+  kind?: "change" | "setup";
+  /** The setup (devops) agent run whose proposals a setup proof executes. */
+  setup_agent_run_id?: string | null;
   created_at: string;
   updated_at: string;
 };

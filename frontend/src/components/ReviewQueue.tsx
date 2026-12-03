@@ -8,6 +8,7 @@ const SOURCE_LABEL: Record<NonNullable<ReviewQueueItem["source"]>, string> = {
   agent_run: "from an agent run",
   spec_workflow: "from Spec Kit",
   manual: "started by hand",
+  setup: "of a setup run",
 };
 
 /** Where the gate is decided: the run on the Verify tab, the workflow on the Spec tab. */

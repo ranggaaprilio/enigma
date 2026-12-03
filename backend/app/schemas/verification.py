@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 VerificationRunStatus = Literal[
     "planning", "testing", "fixing", "observing", "review", "approved", "rejected", "error"
 ]
-VerificationEvidenceKind = Literal["test", "observation", "screenshot", "fix"]
+VerificationEvidenceKind = Literal["test", "observation", "screenshot", "fix", "setup"]
 VerificationEvidenceStatus = Literal["passed", "failed", "observation_failed", "error"]
 
 
@@ -61,7 +61,16 @@ class VerificationRunResponse(BaseModel):
     status: VerificationRunStatus
     spec_workflow_id: UUID | None = None
     source_agent_run_id: UUID | None = None
+    # Plan 11 B5: "setup" = the proof of a setup run's command proposals.
+    kind: Literal["change", "setup"] = "change"
+    setup_agent_run_id: UUID | None = None
     created_at: datetime
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _default_kind(cls, value: str | None) -> str:
+        # An unsaved row (tests, fakes) has no column default yet.
+        return value or "change"
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

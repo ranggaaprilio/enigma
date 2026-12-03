@@ -181,7 +181,9 @@ class SqlAlchemyDashboardService:
                 workspace_name=workspace_name,
                 title=_title(run.plan_ref),
                 source=(
-                    "spec_workflow"
+                    "setup"
+                    if run.kind == "setup"
+                    else "spec_workflow"
                     if run.spec_workflow_id is not None
                     else "agent_run"
                     if run.source_agent_run_id is not None

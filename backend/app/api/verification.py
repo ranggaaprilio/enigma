@@ -55,6 +55,11 @@ from app.services.verification.orchestrator import (
     VerificationRunNotInWorkspaceError,
 )
 from app.services.verification.screenshot import PNG_SIGNATURE
+from app.services.verification.setup_proof import (
+    reject_setup_verification,
+    setup_approval_blocker,
+    stop_setup_services,
+)
 from app.services.verification.spec_link import approve_verification_run as approve_run
 from app.services.workspaces import WorkspaceNotFoundError
 
@@ -250,12 +255,16 @@ async def _finalize_gate(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the workspace owner can review a Spec Kit verification",
         )
+    if approve and run.kind == "setup":
+        await _check_setup_approval(orch, run, workspace, user)
     # Approval also completes a linked Spec Kit workflow's implement phase (same transaction).
-    changed = await (
-        approve_run(orch.session_maker, run_id, user.id)
-        if approve
-        else orch.reject(run_id)
-    )
+    if approve:
+        changed = await approve_run(orch.session_maker, run_id, user.id)
+    elif run.kind == "setup":
+        # Plan 11 B5: proposals stay disabled and the proof's services are stopped.
+        changed = await reject_setup_verification(orch.session_maker, get_settings(), run_id)
+    else:
+        changed = await orch.reject(run_id)
     if not changed:
         # Either the run does not exist, or it is no longer in review.
         try:
@@ -269,6 +278,23 @@ async def _finalize_gate(
             detail=f"Verification run is not awaiting review (status={run.status})",
         )
     return _run_response(await orch.get_run(workspace_id, run_id))
+
+
+async def _check_setup_approval(
+    orch: VerificationOrchestrator, run: VerificationRun, workspace, user: User
+) -> None:
+    """Plan 11 B5: approving a setup proof enables commands that will run with the workspace's
+    secrets, so only the workspace owner may approve it (403), and only a complete, passing
+    proof can be approved (409). Rejecting and stopping stay open to every driver."""
+    if workspace.owner_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the workspace owner can approve a setup proof (it enables commands)",
+        )
+    async with orch.session_maker() as session:
+        blocker = await setup_approval_blocker(session, run)
+    if blocker is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocker)
 
 
 # A stored screenshot is a tenant-rendered image: serve it so a browser can only ever show it
@@ -345,6 +371,8 @@ async def stop_verification(
             detail="Only the workspace owner can stop a Spec Kit verification",
         )
     previous = await stop_verification_run(orch, run_id)
+    if previous is not None and run.kind == "setup":
+        await stop_setup_services(orch.session_maker, get_settings(), run_id)
     if previous is None:
         run = await orch.get_run(workspace_id, run_id)
         raise HTTPException(

@@ -1134,7 +1134,25 @@ class AgentService:
         )
 
         if run.status == "completed":
-            await self._auto_verify(run.id)
+            await self._after_completed(run)
+
+    async def _after_completed(self, run: AgentRun) -> None:
+        """What a completed run hands over to (Plan 11 B5). Keep the order: role (a setup run
+        is proven, never auto-verified) -> [Track C: a run that ended with a pending request]
+        -> auto-verify."""
+        if run.role == "devops":
+            await self._start_setup_proof(run.id)
+            return
+        await self._auto_verify(run.id)
+
+    async def _start_setup_proof(self, run_id: UUID) -> None:
+        """Plan 11 B5: prove a completed setup run's proposals. Never fails the run."""
+        from app.services.verification import setup_proof
+
+        try:
+            await setup_proof.start_setup_verification(self.session_maker, self.settings, run_id)
+        except Exception:
+            logger.exception("setup_proof_failed_to_start", agent_run_id=str(run_id))
 
     async def _auto_verify(self, run_id: UUID) -> None:
         """Plan 9: hand a completed run to opt-in auto-verify. Never fails the run."""
