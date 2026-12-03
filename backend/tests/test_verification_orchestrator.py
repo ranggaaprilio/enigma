@@ -475,3 +475,21 @@ async def test_a_displaced_service_is_named_in_the_evidence(maker) -> None:
         assert "left running" in obs.detail["app_note"]
     finally:
         await _cleanup(maker, workspace, user_id)
+
+
+async def test_a_restarted_service_is_named_in_the_evidence(maker) -> None:
+    """Plan 11 B6: the app was running old code; Enigma restarted it before observing."""
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    runner = FakeAppRunner(AppStart("ready", started=True, restarted=True), order)
+    orch = _observing_orchestrator(maker, runner, order)
+    try:
+        await orch.run(workspace, run.id)
+
+        obs = next(ev for ev in await _evidence(maker, run.id) if ev.kind == "observation")
+        assert obs.detail["app_restarted"] is True
+        assert "restarted the dev service" in obs.detail["app_note"]
+    finally:
+        await _cleanup(maker, workspace, user_id)

@@ -28,6 +28,7 @@ from app.services.verification.orchestrator import (
     PlanCriteria,
     VerificationOrchestrator,
 )
+from app.services.verification.probes import dev_command_port, probes_from_rows
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,7 @@ async def criteria_for_workflow(
             observe_port=own.get("observe_port"),
             cwd=_cwd(workspace, workflow, None),
             max_iterations=own.get("max_iterations") or DEFAULT_MAX_ITERATIONS,
+            probes=probes_from_rows(own.get("probes")),
         )
 
     return await test_command_criteria(
@@ -84,6 +86,8 @@ async def test_command_criteria(
         return None
     return PlanCriteria(
         test_command=command.command,
+        # Plan 11 B6: derived criteria observe the app on its own port (B1 starts it).
+        observe_port=await dev_command_port(session, workspace),
         cwd=join_subpath(checkout, workspace.app_root, command.cwd),
         max_iterations=DEFAULT_MAX_ITERATIONS,
     )

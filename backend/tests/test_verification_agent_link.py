@@ -134,6 +134,21 @@ async def test_given_criteria_win_over_the_derived_ones(db_session, monkeypatch)
     assert run.criteria["cwd"] == workspace.workspace_path
 
 
+async def test_probes_ride_on_the_derived_criteria(db_session, monkeypatch):
+    """Plan 11 B6: probes alone are enough of a body; the test command is still derived."""
+    session, user, workspace, _ = await _setup(db_session, monkeypatch)
+    await _test_command(session, workspace)
+    agent_run = await _agent_run(session, workspace, user)
+    probe = {"method": "GET", "path": "/health", "expect_status": 200}
+
+    resp = await _verify(workspace.id, agent_run.id, {"probes": [probe]})
+
+    assert resp.status_code == 202, resp.text
+    run = await session.get(VerificationRun, resp.json()["id"])
+    assert run.criteria["test_command"]
+    assert [(p["method"], p["path"]) for p in run.criteria["probes"]] == [("GET", "/health")]
+
+
 @pytest.mark.parametrize("status", ["thinking", "executing", "error", "stopped"])
 async def test_an_unfinished_run_is_refused(db_session, monkeypatch, status):
     session, user, workspace, started = await _setup(db_session, monkeypatch)

@@ -4,6 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.verification import ProbeSpec
+from app.services.verification.probes import MAX_PROBES
+
 SpecPhaseName = Literal[
     "constitution",
     "specify",
@@ -31,6 +34,7 @@ class SpecVerificationCriteria(BaseModel):
     test_command: str = Field(min_length=1, max_length=20_000)
     observe_port: int | None = Field(default=None, ge=1, le=65_535)
     max_iterations: int = Field(default=2, ge=1, le=20)
+    probes: list[ProbeSpec] = Field(default_factory=list, max_length=MAX_PROBES)
 
     @field_validator("test_command")
     @classmethod
@@ -103,6 +107,22 @@ class SpecWorkflowResponse(BaseModel):
     spec_dir: str
     worktree_path: str | None
     verification: dict | None = None
+
+    @field_validator("verification")
+    @classmethod
+    def _hide_probe_headers(cls, value: dict | None) -> dict | None:
+        # Plan 11 B6: probe headers can hold credentials; they are kept to run the probes
+        # and never returned (only their names are).
+        if not value or not value.get("probes"):
+            return value
+        probes = [
+            {**probe, "headers": dict.fromkeys(probe["headers"], "***")}
+            if isinstance(probe, dict) and isinstance(probe.get("headers"), dict)
+            else probe
+            for probe in value["probes"]
+        ]
+        return {**value, "probes": probes}
+
     pull_request: SpecPullRequestSummary | None = None
     status: SpecWorkflowStatus
     current_phase: SpecPhaseName

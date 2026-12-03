@@ -73,6 +73,31 @@ def test_body_summarises_the_approved_evidence_without_its_output() -> None:
     assert "10.0.0.2" not in body
 
 
+def test_body_counts_api_probes_and_never_carries_their_output() -> None:
+    probes = {
+        "port": 8000,
+        "passed": 1,
+        "total": 2,
+        "probes": [
+            {"method": "GET", "path": "/secret-path", "status": 500, "passed": False,
+             "expect_status": 200, "response_excerpt": SECRET_OUTPUT},
+        ],
+    }
+    run = _run(
+        ("test", "passed", {"exit_code": 0}, T0),
+        ("observation", "failed", probes, T0),
+        ("observation", "passed", {"summary": "page"}, T1),
+    )
+    body = build_pr_body(
+        _workflow(), repo_url="https://github.com/acme/shop", spec_excerpt=None, run=run,
+        approved_at=None,
+    )
+    assert "| Observation | passed |" in body
+    assert "| API probes | failed (1/2) |" in body
+    assert SECRET_OUTPUT not in body
+    assert "/secret-path" not in body
+
+
 def test_body_says_when_a_workflow_was_not_verified() -> None:
     body = build_pr_body(
         _workflow(),

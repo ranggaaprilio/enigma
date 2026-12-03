@@ -93,7 +93,14 @@ def _verification(run, approved_at: datetime | None) -> list[str]:
         return ["Not verified: this workflow had no verification criteria."]
     evidence = sorted(run.evidence, key=lambda item: item.created_at)
     test = _last(evidence, "test")
-    observation = _last(evidence, "observation")
+    # Plan 11 B6: an observation row with ``probes`` is the API probes, not the page.
+    observations = [item for item in evidence if item.kind == "observation"]
+    probes = next(
+        (item for item in reversed(observations) if "probes" in (item.detail or {})), None
+    )
+    observation = next(
+        (item for item in reversed(observations) if "probes" not in (item.detail or {})), None
+    )
     rows = [
         "| | |",
         "|---|---|",
@@ -102,6 +109,11 @@ def _verification(run, approved_at: datetime | None) -> list[str]:
         f"| Fix attempts | {run.iteration} |",
         f"| Observation | {observation.status if observation else 'not run'} |",
     ]
+    if probes is not None:
+        # Counts only: a probe's path or response never goes into a PR body.
+        detail = probes.detail or {}
+        counts = f" ({int(detail.get('passed', 0))}/{int(detail.get('total', 0))})"
+        rows.append(f"| API probes | {probes.status}{counts if detail.get('total') else ''} |")
     if approved_at is not None:
         rows.append(f"| Evidence approved | {approved_at.date().isoformat()} |")
     return rows

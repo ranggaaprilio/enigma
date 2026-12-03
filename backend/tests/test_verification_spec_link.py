@@ -109,6 +109,36 @@ async def test_falls_back_to_the_first_enabled_test_command(session) -> None:
     assert criteria.observe_port is None
 
 
+async def test_derived_criteria_observe_the_dev_commands_port(session) -> None:
+    """Plan 11 B6: criteria derived from the registry observe the app on its own port."""
+    workspace, workflow = await _seed(session)
+    app = _command(workspace, role="dev", command="uvicorn app:app", order=5)
+    app.kind, app.port = "service", 8000
+    off = _command(workspace, role="dev", command="old", enabled=False, order=1)
+    off.kind, off.port = "service", 9999
+    session.add_all([_command(workspace, command="pytest -q"), app, off])
+    await session.flush()
+
+    criteria = await criteria_for_workflow(session, workspace, workflow)
+
+    assert criteria.observe_port == 8000
+
+
+async def test_a_workflows_own_probes_are_loaded(session) -> None:
+    own = {
+        "test_command": "make test",
+        "probes": [{"method": "GET", "path": "/health", "expect_status": 200}],
+    }
+    workspace, workflow = await _seed(session, verification=own)
+
+    criteria = await criteria_for_workflow(session, workspace, workflow)
+
+    assert [(p.method, p.path, p.expect_status) for p in criteria.probes] == [
+        ("GET", "/health", 200)
+    ]
+    assert criteria.observe_port is None  # explicit criteria are taken as written
+
+
 async def test_no_criteria_and_no_test_command_means_no_verification(session) -> None:
     workspace, workflow = await _seed(session)
     session.add(_command(workspace, command="disabled", enabled=False))

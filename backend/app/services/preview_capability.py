@@ -5,7 +5,7 @@ import re
 import struct
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import SplitResult, urlsplit, urlunsplit
+from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 from uuid import UUID
 
 CAPABILITY_VERSION = 1
@@ -16,6 +16,31 @@ PAYLOAD_BYTES = struct.calcsize(PAYLOAD_FORMAT)
 
 class InvalidPreviewCapabilityError(Exception):
     pass
+
+
+class UnsafePreviewPathError(ValueError):
+    """A request path that would climb out of the preview's own prefix."""
+
+
+def check_preview_path(path: str) -> None:
+    """Refuse dot segments, however encoded, and backslashes.
+
+    OpenSandbox serves a preview at ``http://<host>:<execd>/proxy/<port>``: the sandbox's execd
+    control API shares that origin, and the proxy sends execd's access token with every
+    request. A path climbing out of ``/proxy/<port>`` would reach that API, so a preview
+    visitor could run commands in the sandbox. Browsers resolve dot segments before sending,
+    so a real page never needs them.
+    """
+    decoded = path
+    for _ in range(3):  # catch double encoding (%252e -> %2e -> .)
+        unquoted = unquote(decoded)
+        if unquoted == decoded:
+            break
+        decoded = unquoted
+    if "\\" in decoded or any(
+        segment in (".", "..") for segment in decoded.split("/")
+    ):
+        raise UnsafePreviewPathError("dot segments are not allowed in a preview path")
 
 
 @dataclass(frozen=True)

@@ -263,6 +263,7 @@ Untuk project tanpa UI, yang diamati bukan tampilan melainkan perilaku service y
 - **Kegagalan probe** diperlakukan seperti test gagal: masuk loop fix selama iterasi tersisa. Kegagalan *menjangkau* service tetap `observation_failed` dan tidak menghentikan run (§6).
 - **Gate Plan** ikut meninjau daftar probe sebelum kode ditulis, karena agent yang menulis ujiannya sendiri cenderung menulis ujian yang mudah (lihat peran QA, §13).
 - Isi response probe **tidak pernah** masuk ke body PR, sama seperti output test.
+- **Batas di Daytona:** Observe hanya mengirim header milik link preview, tidak pernah token preview Daytona. Preview privat yang butuh token itu tidak di-probe; hasilnya satu evidence `observation_failed` dengan alasannya, dan run tetap sampai ke gate.
 
 Project fullstack memakai dua bentuk Observe sekaligus.
 

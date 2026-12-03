@@ -62,6 +62,7 @@ from app.services.sandbox import (
     get_sandbox_runtime,
 )
 from app.services.sandbox_probe import probe_ports
+from app.services.service_scripts import free_ports_command
 from app.services.verification.execution import build_orchestrator, start_verification_run
 from app.services.verification.orchestrator import (
     ACTIVE_STATUSES,
@@ -77,50 +78,6 @@ logger = structlog.get_logger(__name__)
 NO_PROPOSALS = "the setup run proposed no commands"
 PLAN_REF_MAX_CHARS = 4_000
 _POLL_SECONDS = 1.0
-CLEAN_SLATE_MARKER = "ENIGMA_CLEAN_SLATE"
-
-# Run as `/usr/bin/python3 -I -S -c <script> <ports...>` (exec hygiene: an absolute path, no
-# tenant site-packages). Reads the listen table, maps each listening socket's inode to the
-# processes holding it, and stops them (TERM, then KILL). Unprivileged: the sandbox user can
-# only signal its own processes, which is everything a setup run can have started.
-_CLEAN_SLATE_SCRIPT = f"""# {CLEAN_SLATE_MARKER}
-import json, os, signal, sys, time
-ports = {{int(p) for p in sys.argv[1:]}}
-inodes = set()
-for name in ("/proc/net/tcp", "/proc/net/tcp6"):
-    try:
-        with open(name) as table:
-            next(table)
-            for line in table:
-                parts = line.split()
-                if parts[3] == "0A" and int(parts[1].rsplit(":", 1)[1], 16) in ports:
-                    inodes.add(parts[9])
-    except OSError:
-        pass
-me = os.getpid()
-pids = set()
-for pid in os.listdir("/proc"):
-    if not pid.isdigit() or int(pid) == me:
-        continue
-    try:
-        for fd in os.listdir("/proc/%s/fd" % pid):
-            target = os.readlink("/proc/%s/fd/%s" % (pid, fd))
-            if target.startswith("socket:[") and target[8:-1] in inodes:
-                pids.add(int(pid))
-                break
-    except OSError:
-        continue
-for sig in (signal.SIGTERM, signal.SIGKILL):
-    for pid in pids:
-        try:
-            os.kill(pid, sig)
-        except OSError:
-            pass
-    if pids and sig == signal.SIGTERM:
-        time.sleep(1)
-print(json.dumps({{"killed": sorted(pids)}}))
-"""
-
 _TASK_ROLES = ("install", "migrate", "seed")
 
 
@@ -244,10 +201,7 @@ class SetupProver:
                     ).stop_on_ports(owned, set(ports), actor_id)
             except Exception as error:  # best-effort: the listen-table pass still runs
                 logger.warning("setup_clean_slate_services_failed", error_type=type(error).__name__)
-            command = (
-                f"/usr/bin/python3 -I -S -c {shlex.quote(_CLEAN_SLATE_SCRIPT)} "
-                + " ".join(str(port) for port in ports)
-            )
+            command = free_ports_command(ports)
             try:
                 result = await self.runtime.exec(
                     workspace, command, cwd=workspace.workspace_path, timeout=30
