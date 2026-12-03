@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 
 from app.models import Workspace
+from app.services.agent_roles import SETUP_ADVISORY_REFUSED
 from app.services.repositories import (
     GitFileStatus,
     RepositoryPathError,
@@ -119,6 +120,7 @@ class WorkspaceTools:
         allowlist_enabled: bool = False,
         allowed_commands: frozenset[str] | None = None,
         deny_dangerous: bool = True,
+        setup_mode: bool = False,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -135,6 +137,10 @@ class WorkspaceTools:
         self.allowlist_enabled = allowlist_enabled
         self.allowed_commands = frozenset(allowed_commands or ())
         self.deny_dangerous = deny_dangerous
+        # Plan 11 B3: a setup (role="devops") run passes the raw command string to the sandbox
+        # shell, like the unrestricted mode. The sandbox floor and the egress policy are then
+        # the only boundary; the first-word refusal in run_command is advisory.
+        self.setup_mode = setup_mode
 
     def resolve_path(self, path: str | None = None) -> str:
         candidate = (path or "").strip().strip("/")
@@ -446,7 +452,9 @@ class WorkspaceTools:
         return capped
 
     async def run_command(self, command: str) -> CommandResult:
-        if not self.allowlist_enabled and not self.deny_dangerous:
+        if self.setup_mode:
+            executable = self._setup_command(command)
+        elif not self.allowlist_enabled and not self.deny_dangerous:
             if not command.strip():
                 raise DangerousCommandError("Command cannot be empty")
             executable = command
@@ -470,6 +478,27 @@ class WorkspaceTools:
             stderr=stderr,
             truncated=stdout_truncated or stderr_truncated,
         )
+
+    def _setup_command(self, command: str) -> str:
+        """A setup run's command, executed as the raw string (Plan 11 B3).
+
+        ADVISORY ONLY. Refusing a command whose first word is ``sudo``, ``docker``, ``git`` ...
+        gives the agent a fast, clear error; it is not a control: ``true && sudo x`` passes. On
+        OpenSandbox ``sudo``/``apt``/Docker fail because the sandbox has no privileges and no
+        daemon. On Daytona the image's user can ``sudo``, so there the rule is a convention.
+        """
+        words = command.split(maxsplit=1)
+        if not words:
+            raise DangerousCommandError("Command cannot be empty")
+        program = PurePosixPath(words[0]).name
+        if program in SETUP_ADVISORY_REFUSED:
+            self._log_rejected("setup_advisory", program)
+            raise DangerousCommandError(
+                f"{program} is not available in a setup run: install into user space "
+                "(mise, language package managers, prebuilt binaries) and report anything that "
+                "needs a system package as 'needs the image'. Git is handled by Enigma."
+            )
+        return command
 
     def _validate_command(self, command: str) -> list[str]:
         if any(token in command for token in DANGEROUS_TOKENS):

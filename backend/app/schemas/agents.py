@@ -25,6 +25,21 @@ class AgentRunCreateRequest(BaseModel):
         return stripped
 
 
+DEFAULT_SETUP_PROMPT = "Prepare this repository's development environment."
+
+
+class SetupRunCreateRequest(BaseModel):
+    """Plan 11 B3: start a setup (``role="devops"``) run. The prompt is optional."""
+
+    prompt: str | None = Field(default=None, max_length=40_000, validate_default=True)
+    worktree_id: UUID | None = None
+
+    @field_validator("prompt")
+    @classmethod
+    def normalize_prompt(cls, value: str | None) -> str:
+        return (value or "").strip() or DEFAULT_SETUP_PROMPT
+
+
 class AgentEventResponse(BaseModel):
     id: UUID
     agent_run_id: UUID
@@ -41,6 +56,14 @@ class AgentRunResponse(BaseModel):
     user_id: UUID
     session_id: UUID | None = None
     prompt: str
+    # Plan 11 B3: "devops" = a setup run. Track C's floor view reads it.
+    role: Literal["developer", "devops"] = "developer"
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _default_role(cls, value: str | None) -> str:
+        # An unsaved row (tests, fakes) has no column default yet.
+        return value or "developer"
     status: AgentRunStatus
     provider: str
     model: str

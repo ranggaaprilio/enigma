@@ -73,13 +73,19 @@ async def test_nothing_happens_when_auto_verify_is_off(db_session, started):
     assert await _linked(session, agent_run) == [] and started == []
 
 
-@pytest.mark.parametrize("case", ["no-criteria", "error", "stopped", "fix", "spec", "verified"])
+@pytest.mark.parametrize(
+    "case", ["no-criteria", "error", "stopped", "fix", "spec", "verified", "setup"]
+)
 async def test_runs_that_must_not_be_auto_verified_are_skipped(db_session, started, case):
     session, maker = db_session
     user, workspace = await _workspace(session, criteria=case != "no-criteria")
     status = case if case in ("error", "stopped") else "completed"
     agent_run = await _agent_run(session, workspace, user, status=status)
-    if case == "fix":
+    if case == "setup":
+        # Plan 11 B3: a setup run's proof is B5's setup proof, not the workspace's test command.
+        agent_run.role = "devops"
+        session.add(agent_run)
+    elif case == "fix":
         session.add(
             VerificationRun(
                 workspace_id=workspace.id,

@@ -74,6 +74,8 @@ class AgentRun(Base):
             "status in ('thinking', 'executing', 'completed', 'error', 'stopped')",
             name="ck_agent_runs_status",
         ),
+        # Plan 11 B3; Track C widens it by this name.
+        CheckConstraint("role in ('developer', 'devops')", name="ck_agent_runs_role"),
         Index("ix_agent_runs_workspace_id", "workspace_id"),
         Index("ix_agent_runs_user_id", "user_id"),
         Index("ix_agent_runs_status", "status"),
@@ -136,6 +138,11 @@ class AgentRun(Base):
     error_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Where the agent's tools run (a worktree or spec-worktree path).
     working_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Plan 11 B3: what the run is for (services/agent_roles.py). "devops" = a setup run, whose
+    # commands run raw in the sandbox shell. The run task reads it from the row.
+    role: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="developer", server_default="developer"
+    )
     # The six queue/ownership columns of Epics 02 and 04 are unmapped since Plan 13 step D2;
     # Track A's contract migration drops them.
     # Set when retention deleted this run's events; the run row and its totals are kept.
