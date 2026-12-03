@@ -58,6 +58,7 @@ class PreviewCompositionServiceResponse(BaseModel):
     capability_url: str | None = None
     capability_url_rotates: bool = True
     localhost_url: str | None = None
+    service_class: Literal["web", "api", "other"] = "other"
 
     model_config = ConfigDict(from_attributes=True)
 

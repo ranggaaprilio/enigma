@@ -222,6 +222,34 @@ describe("RunHistory", () => {
     expect(await screen.findByText(/No agent runs yet/)).toBeInTheDocument();
   });
 
+  it("lists only the role it is given, with its own labels", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <RunHistory
+        workspaceId="ws-1"
+        onSelectRun={vi.fn()}
+        role="devops"
+        emptyText="No setup runs yet."
+      />,
+    );
+
+    expect(await screen.findByText("No setup runs yet.")).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("role=devops");
+  });
+
+  it("names a run that has no prompt", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse([makeRun({ prompt: "", role: "devops" })])),
+    );
+
+    render(<RunHistory workspaceId="ws-1" onSelectRun={vi.fn()} role="devops" />);
+
+    expect(await screen.findByText("Setup run")).toBeInTheDocument();
+  });
+
   it("shows error state when fetch fails", async () => {
     vi.stubGlobal(
       "fetch",

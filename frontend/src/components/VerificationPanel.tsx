@@ -19,6 +19,9 @@ import {
 import { Link, useInRouterContext } from "react-router";
 
 import { usePermissions } from "../auth/permissions";
+import { AgentRunLink } from "./AgentRunLink";
+import { ProbeEditor, probesFromDrafts, type ProbeDraft } from "./verification/ProbeEditor";
+import { ProbeEvidence, parseProbeResults } from "./verification/ProbeEvidence";
 
 /** Runs in these statuses are still moving; the panel polls the selected one. */
 const ACTIVE_STATUSES: ReadonlySet<VerificationRunStatus> = new Set([
@@ -55,6 +58,8 @@ export function VerificationPanel({
   const [detail, setDetail] = useState<VerificationRunDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gateBusy, setGateBusy] = useState(false);
+  // `null` follows the default: open only while there is no run to look at.
+  const [formOpen, setFormOpen] = useState<boolean | null>(null);
 
   const loadRuns = useCallback(async () => {
     const items = await listVerificationRuns(workspace.id);
@@ -122,6 +127,8 @@ export function VerificationPanel({
     setRuns((current) => [created, ...(current ?? []).filter((r) => r.id !== created.id)]);
     setDetail(created);
     setSelectedId(created.id);
+    // The new run's evidence is what matters now.
+    setFormOpen(false);
   }
 
   async function handleCreateFailed(message: string) {
@@ -177,12 +184,22 @@ export function VerificationPanel({
 
       <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
         <div className="space-y-4">
-          <TriggerForm
-            workspaceId={workspace.id}
-            onCreated={handleCreated}
-            onError={(message) => (message ? void handleCreateFailed(message) : setError(null))}
-          />
           <RunList runs={runs} selectedId={selectedId} onSelect={setSelectedId} />
+          <details
+            open={formOpen ?? runs?.length === 0}
+            onToggle={(event) => setFormOpen(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer text-sm font-semibold text-ink/70">
+              New verification run
+            </summary>
+            <div className="mt-2">
+              <TriggerForm
+                workspaceId={workspace.id}
+                onCreated={handleCreated}
+                onError={(message) => (message ? void handleCreateFailed(message) : setError(null))}
+              />
+            </div>
+          </details>
         </div>
 
         <div className="min-w-0 rounded-md border border-line bg-white">
@@ -214,6 +231,7 @@ function TriggerForm({
   const [cwd, setCwd] = useState("");
   const [timeout, setTimeoutValue] = useState("");
   const [maxIterations, setMaxIterations] = useState("1");
+  const [probes, setProbes] = useState<ProbeDraft[]>([]);
   const [busy, setBusy] = useState(false);
 
   async function handleSubmit(event: FormEvent) {
@@ -226,6 +244,7 @@ function TriggerForm({
     if (observePort.trim()) payload.observe_port = Number(observePort);
     if (cwd.trim()) payload.cwd = cwd.trim();
     if (timeout.trim()) payload.timeout = Number(timeout);
+    if (probes.length > 0) payload.probes = probesFromDrafts(probes);
 
     setBusy(true);
     onError(null);
@@ -275,6 +294,7 @@ function TriggerForm({
           onChange={(e) => setObservePort(e.target.value)}
         />
       </label>
+      <ProbeEditor probes={probes} onChange={setProbes} />
       <details className="text-xs text-ink/70">
         <summary className="cursor-pointer font-semibold">Advanced</summary>
         <div className="mt-2 space-y-3">
@@ -359,7 +379,10 @@ function RunList({
               </span>
               <RunStatusPill status={run.status} />
             </div>
-            <p className="mt-1 text-xs text-ink/55">{formatTime(run.created_at)}</p>
+            <p className="mt-1 flex items-center gap-2 text-xs text-ink/55">
+              {run.kind === "setup" && <SetupPill />}
+              {formatTime(run.created_at)}
+            </p>
           </button>
         </li>
       ))}
@@ -376,12 +399,24 @@ function RunDetail({
   gateBusy: boolean;
   onGate: (action: GateAction) => void;
 }) {
+  const isSetup = run.kind === "setup";
   return (
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4">
         <div className="min-w-0">
           <p className="truncate font-semibold">{run.plan_ref}</p>
-          <p className="mt-1 text-xs text-ink/55">Updated {formatTime(run.updated_at)}</p>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink/55">
+            {isSetup && <SetupPill />}
+            Updated {formatTime(run.updated_at)}
+          </p>
+          {isSetup && (
+            <p className="mt-1 text-xs text-ink/70">
+              Enigma ran the commands a setup run proposed. Approving enables them.{" "}
+              {run.setup_agent_run_id && (
+                <AgentRunLink runId={run.setup_agent_run_id}>Open setup run</AgentRunLink>
+              )}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <RunStatusPill status={run.status} />
@@ -405,7 +440,7 @@ function RunDetail({
                 className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-primary-active disabled:opacity-60"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
-                Approve
+                {isSetup ? "Approve environment" : "Approve"}
               </button>
               <button
                 type="button"
@@ -447,17 +482,33 @@ function EvidenceCard({
   const errorText = stringField(d, "error");
   const output = stringField(d, "output");
   const agentStatus = stringField(d, "agent_status");
+  // A row with a `probes` key is the API probes; one without is the page.
+  const probes = evidence.kind === "observation" ? parseProbeResults(d.probes) : null;
+  const title = probes
+    ? "API probes"
+    : evidence.kind === "setup"
+      ? (stringField(d, "step") ?? "setup").replace(/_/g, " ")
+      : evidence.kind;
+  const name = evidence.kind === "setup" ? stringField(d, "name") : null;
 
   return (
     <article className="rounded-md border border-line p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-semibold capitalize">
-          <Icon className="h-4 w-4 text-ink/55" aria-hidden="true" />
-          {evidence.kind}
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <Icon className="h-4 w-4 shrink-0 text-ink/55" aria-hidden="true" />
+          <span className={probes ? undefined : "capitalize"}>{title}</span>
+          {name && <span className="truncate font-normal text-ink/70">{name}</span>}
         </div>
         <EvidenceStatusPill status={evidence.status} />
       </div>
       <div className="mt-2 space-y-1 text-xs text-ink/75">
+        {probes && typeof d.passed === "number" && typeof d.total === "number" && (
+          <p>
+            {d.passed} of {d.total} passed
+          </p>
+        )}
+        {probes && probes.length > 0 && <ProbeEvidence probes={probes} />}
+        {stringField(d, "app_note") && <p className="text-ink/55">{stringField(d, "app_note")}</p>}
         {stringField(d, "command") && (
           <code
             className="block truncate rounded-md bg-panel px-2 py-1"
@@ -576,6 +627,14 @@ function RunStatusPill({ status }: { status: VerificationRunStatus }) {
   return (
     <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${RUN_TONE[status]}`}>
       {status}
+    </span>
+  );
+}
+
+function SetupPill() {
+  return (
+    <span className="shrink-0 rounded-full bg-line px-2 py-0.5 text-xs font-semibold text-ink/70">
+      Setup
     </span>
   );
 }

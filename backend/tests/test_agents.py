@@ -100,6 +100,8 @@ class FakeAgentService:
         user_id: UUID,
         limit: int = 20,
         offset: int = 0,
+        *,
+        role: str | None = None,
     ) -> list[AgentRun]:
         self._ensure_workspace(workspace_id, user_id)
         runs = sorted(self.runs.values(), key=lambda run: run.started_at, reverse=True)
@@ -1270,6 +1272,69 @@ class TestFileChangesAPI:
         assert run_ids_0.union(run_ids_2).union(run_ids_4) == run_ids_0.union(run_ids_2).union(
             run_ids_4
         )
+
+    async def test_runs_endpoint_filters_by_role(self, db_session):
+        """Plan 11 B7: `?role=devops` lists setup runs only, so they never hide behind the
+        pagination of ordinary runs."""
+        session, session_maker = db_session
+        uid = uuid4()
+        user = User(
+            id=uuid4(),
+            email=f"fc-rolefilter-{uid}@example.com",
+            password_hash=hash_password("password"),
+            role="owner",
+            is_active=True,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+        workspace = Workspace(
+            id=uuid4(),
+            owner_id=user.id,
+            name=f"FCRoleFilter-{uid}",
+            slug=f"fc-rolefilter-{uid}",
+            repo_url="https://github.com/example/fcrolefilter",
+            default_branch="main",
+            runtime="daytona",
+            sandbox_id=f"sandbox-fcrolefilter-{uid}",
+            workspace_path="/workspace",
+            status="ready",
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+        session.add(user)
+        session.add(workspace)
+        await session.flush()
+        for role in ("developer", "devops", "developer"):
+            session.add(
+                AgentRun(
+                    workspace_id=workspace.id,
+                    user_id=user.id,
+                    prompt=f"{role} run",
+                    status="completed",
+                    provider="mock",
+                    model="mock-model",
+                    role=role,
+                )
+            )
+        await session.commit()
+
+        app.dependency_overrides[auth_module.get_current_user] = await override_get_current_user(
+            user
+        )
+        app.dependency_overrides[get_db_session] = override_get_db_session(session)
+        app.dependency_overrides[agents_module.get_agent_service] = override_get_agent_service(
+            session, session_maker
+        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            setup = await client.get(f"/workspaces/{workspace.id}/agent/runs?role=devops")
+            everything = await client.get(f"/workspaces/{workspace.id}/agent/runs")
+            unknown = await client.get(f"/workspaces/{workspace.id}/agent/runs?role=root")
+        app.dependency_overrides.clear()
+
+        assert setup.status_code == 200
+        assert [run["role"] for run in setup.json()] == ["devops"]
+        assert len(everything.json()) == 3
+        assert unknown.status_code == 422
 
 
 async def test_mock_agent_provider_emits_tool_call_id_in_metadata(tmp_path):
@@ -2779,3 +2844,21 @@ class TestAgentRunCostFields:
             assert resp.json()["estimated_cost"] == pytest.approx(1.60)
         finally:
             app.dependency_overrides.clear()
+
+
+def test_run_detail_response_carries_the_role():
+    """Plan 11 B7: the Agent tab titles a run from its detail; a setup run must say so."""
+    run = AgentRun(
+        id=uuid4(),
+        workspace_id=uuid4(),
+        user_id=uuid4(),
+        prompt="",
+        status="completed",
+        provider="mock",
+        model="mock-model",
+        role="devops",
+        started_at=datetime.now(UTC),
+    )
+    run.events = []
+
+    assert agents_module.agent_run_detail_response(run).role == "devops"

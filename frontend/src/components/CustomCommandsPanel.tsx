@@ -36,7 +36,9 @@ import { useReconnectingWebSocket } from "../lib/useReconnectingWebSocket";
 import { useRetryCountdown } from "../lib/useRetryCountdown";
 import { usePermissions } from "../auth/permissions";
 import { useActiveWorktree } from "../lib/activeWorktree";
+import { AgentRunLink } from "./AgentRunLink";
 import { RunConfigurationTab } from "./RunConfigurationTab";
+import { SetupEnvironmentAction } from "./SetupEnvironmentAction";
 import { hotkeyMatches, normalizeHotkey } from "../lib/hotkeys";
 import { StatusPill } from "./ui/StatusPill";
 
@@ -550,7 +552,11 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
           {commands.length === 0 && (
             <div className="rounded-md border border-dashed border-line bg-white p-4 text-sm text-ink/60">
               No commands yet. Use <span className="font-semibold">Run configuration</span> to
-              detect them from your repository.
+              detect them from your repository, or let the agent install what the repository
+              needs and propose them.
+              <div className="mt-3">
+                <SetupEnvironmentAction workspaceId={workspace.id} />
+              </div>
             </div>
           )}
           {groupedCommands.map((group) => (
@@ -591,6 +597,11 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                           title="Runs as a service in the Preview tab"
                         >
                           service
+                        </span>
+                      )}
+                      {command.proposed_by_agent_run_id && (
+                        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-primary ring-1 ring-primary/40">
+                          Proposed by agent
                         </span>
                       )}
                     </div>
@@ -664,6 +675,16 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                   <code className="mt-2 block break-words rounded-md bg-panel px-2 py-1 text-xs text-ink/75">
                     {selectedCommand.command}
                   </code>
+                  {selectedCommand.proposed_by_agent_run_id && (
+                    <p className="mt-2 text-xs text-ink/70">
+                      {selectedCommand.enabled
+                        ? "A setup run proposed this command."
+                        : "A setup run proposed this command. It is enabled when the owner approves its setup proof in Verify."}{" "}
+                      <AgentRunLink runId={selectedCommand.proposed_by_agent_run_id}>
+                        Open setup run
+                      </AgentRunLink>
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button

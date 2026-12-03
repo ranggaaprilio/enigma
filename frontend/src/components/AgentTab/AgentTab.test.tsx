@@ -55,6 +55,7 @@ describe("AgentTab (session-centric)", () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes(`/agent/sessions/sess-1`)) return Promise.resolve(jsonResponse(emptyDetail(session)));
       if (url.includes(`/agent/sessions`)) return Promise.resolve(jsonResponse([session]));
+      if (url.includes(`/agent/runs`)) return Promise.resolve(jsonResponse([]));
       return Promise.resolve(jsonResponse({}));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -75,6 +76,7 @@ describe("AgentTab (session-centric)", () => {
         return Promise.resolve(jsonResponse(created, true, 201));
       if (url.includes(`/agent/sessions/sess-new`)) return Promise.resolve(jsonResponse(emptyDetail(created)));
       if (url.includes(`/agent/sessions`)) return Promise.resolve(jsonResponse([]));
+      if (url.includes(`/agent/runs`)) return Promise.resolve(jsonResponse([]));
       return Promise.resolve(jsonResponse({}));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -96,6 +98,92 @@ describe("AgentTab (session-centric)", () => {
     expect(screen.getAllByText("Untitled session").length).toBeGreaterThanOrEqual(1);
   });
 
+  describe("setup runs (Plan 11 B7)", () => {
+    const RUN_ID = "33333333-3333-4333-8333-333333333333";
+    const setupRun = {
+      id: RUN_ID,
+      workspace_id: WS,
+      user_id: "user-1",
+      session_id: null,
+      role: "devops",
+      prompt: "",
+      status: "completed",
+      provider: "openhands",
+      model: "gpt-test",
+      tokens_used: 10,
+      input_tokens: 6,
+      output_tokens: 4,
+      estimated_cost: null,
+      started_at: "2026-12-04T10:00:00Z",
+      completed_at: "2026-12-04T10:05:00Z",
+      error_message: null,
+    };
+    const setupRunDetail = {
+      ...setupRun,
+      events: [
+        {
+          id: "ev-1",
+          agent_run_id: RUN_ID,
+          event_type: "output_text",
+          content: "Installed dependencies and proposed 3 commands.",
+          metadata: {},
+          tool_call_id: null,
+          created_at: "2026-12-04T10:04:00Z",
+        },
+      ],
+    };
+
+    function stubSetupFetch() {
+      const session = makeSession({ id: "sess-1", title: "Fix parser" });
+      const fetchMock = vi.fn((url: string) => {
+        if (url.includes(`/agent/runs/${RUN_ID}`)) return Promise.resolve(jsonResponse(setupRunDetail));
+        if (url.includes(`/agent/runs`) && url.includes("role=devops"))
+          return Promise.resolve(jsonResponse([setupRun]));
+        if (url.includes(`/agent/sessions/sess-1`))
+          return Promise.resolve(jsonResponse(emptyDetail(session)));
+        if (url.includes(`/agent/sessions`)) return Promise.resolve(jsonResponse([session]));
+        return Promise.resolve(jsonResponse([]));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    it("lists setup runs, which have no session, and shows the selected one's progress", async () => {
+      stubWebSocket();
+      stubSetupFetch();
+
+      render(<AgentTab workspaceId={WS} />);
+
+      expect(await screen.findByText("Setup runs")).toBeInTheDocument();
+      await userEvent.click(await screen.findByRole("button", { name: /Setup run/ }));
+
+      expect(
+        await screen.findByText("Installed dependencies and proposed 3 commands."),
+      ).toBeInTheDocument();
+      // The session thread gave way to the run.
+      expect(screen.queryByText(/What should the agent work on/i)).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getAllByText("Fix parser")[0]);
+      expect(await screen.findByText(/What should the agent work on/i)).toBeInTheDocument();
+    });
+
+    it("opens on the run a link names", async () => {
+      stubWebSocket();
+      const fetchMock = stubSetupFetch();
+
+      render(<AgentTab workspaceId={WS} initialRunId={RUN_ID} />);
+
+      expect(
+        await screen.findByText("Installed dependencies and proposed 3 commands."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Setup run" })).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/agent/runs/${RUN_ID}`),
+        expect.anything(),
+      );
+    });
+  });
+
   it("renders the no-workspace empty state", () => {
     render(<AgentTab workspaceId={null} />);
     expect(screen.getByText("No workspace selected")).toBeInTheDocument();
@@ -109,6 +197,7 @@ describe("AgentTab (session-centric)", () => {
         return Promise.resolve(jsonResponse({ ok: true }));
       if (url.includes(`/agent/sessions/sess-1`)) return Promise.resolve(jsonResponse(emptyDetail(session)));
       if (url.includes(`/agent/sessions`)) return Promise.resolve(jsonResponse([session]));
+      if (url.includes(`/agent/runs`)) return Promise.resolve(jsonResponse([]));
       return Promise.resolve(jsonResponse({}));
     });
     vi.stubGlobal("fetch", fetchMock);

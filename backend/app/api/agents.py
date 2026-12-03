@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import suppress
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
@@ -90,6 +90,8 @@ class AgentServiceProtocol(Protocol):
         user_id: UUID,
         limit: int = 20,
         offset: int = 0,
+        *,
+        role: str | None = None,
     ) -> list[AgentRun]: ...
 
     async def get_run(self, workspace_id: UUID, run_id: UUID, user_id: UUID) -> AgentRun: ...
@@ -158,6 +160,7 @@ def agent_run_detail_response(run: AgentRun) -> AgentRunDetailResponse:
         workspace_id=run.workspace_id,
         user_id=run.user_id,
         session_id=run.session_id,
+        role=run.role,
         prompt=run.prompt,
         status=run.status,
         provider=run.provider,
@@ -302,11 +305,14 @@ async def list_agent_runs(
     workspace_id: UUID,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    role: Literal["developer", "devops"] | None = Query(None),
     current_user: User = CURRENT_USER_DEP,
     service: AgentServiceProtocol = AGENT_SERVICE_DEP,
 ) -> list[AgentRun]:
     try:
-        return await service.list_runs(workspace_id, current_user.id, limit=limit, offset=offset)
+        return await service.list_runs(
+            workspace_id, current_user.id, limit=limit, offset=offset, role=role
+        )
     except WorkspaceNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

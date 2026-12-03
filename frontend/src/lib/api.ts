@@ -380,11 +380,15 @@ export type AgentEventResponse = {
   created_at: string;
 };
 
+/** `devops` is a setup run (Plan 11 B3): it prepares the environment and proposes commands. */
+export type AgentRunRole = "developer" | "devops";
+
 export type AgentRunResponse = {
   id: string;
   workspace_id: string;
   user_id: string;
   session_id: string | null;
+  role?: AgentRunRole;
   prompt: string;
   status: AgentRunStatus;
   provider: string;
@@ -520,6 +524,9 @@ export type CustomCommandResponse = {
   health_path: string | null;
   /** The workspace's primary "Open app" service. Only a `kind="service"` command can be one. */
   is_entry_point: boolean;
+  /** The setup run that proposed this command (Plan 11 B4). A proposal stays disabled until its
+   * setup proof is approved. */
+  proposed_by_agent_run_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -1504,15 +1511,29 @@ export function createAgentRun(
   });
 }
 
+/** Starts a setup run: the agent installs what the repository needs and proposes commands,
+ * which Enigma then proves in a setup verification run. A refusal is a 409 with the reason. */
+export function startSetupRun(
+  workspaceId: string,
+  payload: { prompt?: string; worktree_id?: string | null } = {},
+): Promise<AgentRunResponse> {
+  return requestJson<AgentRunResponse>(`/workspaces/${workspaceId}/agent/setup-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function listAgentRuns(
   workspaceId: string,
   signal?: AbortSignal,
   limit?: number,
   offset?: number,
+  role?: AgentRunRole,
 ): Promise<AgentRunResponse[]> {
   const params = new URLSearchParams();
   if (limit !== undefined) params.set("limit", String(limit));
   if (offset !== undefined) params.set("offset", String(offset));
+  if (role !== undefined) params.set("role", role);
   const query = params.toString() ? `?${params.toString()}` : "";
   return requestJson<AgentRunResponse[]>(`/workspaces/${workspaceId}/agent/runs${query}`, { signal });
 }
@@ -1913,6 +1934,8 @@ export type ComposedServiceResponse = {
   capability_url: string | null;
   capability_url_rotates: boolean;
   localhost_url: string | null;
+  /** What the service looks like to the backend; `other` is not known to speak HTTP. */
+  service_class?: "web" | "api" | "other";
 };
 
 export type PreviewCompositionResponse = {
@@ -2472,6 +2495,7 @@ export type SpecVerificationCriteria = {
   test_command: string;
   observe_port?: number | null;
   max_iterations?: number;
+  probes?: VerificationProbe[];
 };
 
 export type SpecWorkflowCreatePayload = {
@@ -2613,13 +2637,49 @@ export type VerificationEvidenceKind =
   | "setup";
 export type VerificationEvidenceStatus = "passed" | "failed" | "observation_failed" | "error";
 
+export type VerificationProbeMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export const VERIFICATION_PROBE_METHODS: VerificationProbeMethod[] = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+];
+/** The server accepts at most this many probes per run. */
+export const MAX_VERIFICATION_PROBES = 20;
+
+/** One API probe (Plan 11 B6): a request Enigma sends to the running app, and what it expects.
+ * `path` is relative to the app's root. */
+export type VerificationProbe = {
+  method: VerificationProbeMethod;
+  path: string;
+  expect_status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  expect_json_contains?: unknown;
+};
+
+/** One row of an observation evidence's `detail.probes`. `status` is `null` when nothing
+ * answered; `response_excerpt` is what the tenant's app sent back (untrusted text). */
+export type VerificationProbeResult = {
+  method: string;
+  path: string;
+  expect_status: number;
+  status: number | null;
+  passed: boolean;
+  response_excerpt?: string;
+  error?: string;
+};
+
 export type VerificationEvidenceResponse = {
   id: string;
   kind: VerificationEvidenceKind;
   status: VerificationEvidenceStatus;
   /** Free-form per kind: test → `{command, exit_code, output, truncated}` or
    * `{command, error, timeout?}`; observation → `{port, url, description, snapshot,
-   * screenshot}` or `{port, error}`; fix → `{agent_run_id, agent_status}` or `{error}`. */
+   * screenshot}` or `{port, error}`, or for API probes `{port, probes: VerificationProbeResult[],
+   * passed, total}`; either may carry `app_started`, `app_restarted`, `app_note`;
+   * fix → `{agent_run_id, agent_status}` or `{error}`; setup → `{step, name?, command?, …}`. */
   detail: Record<string, unknown>;
   path: string | null;
   created_at: string;
@@ -2653,6 +2713,7 @@ export type VerificationRunCreatePayload = {
   cwd?: string;
   timeout?: number;
   max_iterations: number;
+  probes?: VerificationProbe[];
 };
 
 function verificationRunsPath(workspaceId: string) {
