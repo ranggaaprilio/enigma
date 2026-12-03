@@ -180,9 +180,9 @@ Rollback: revert the PR. Every migration here is additive (new nullable columns 
 
 **Context.** `routes/DashboardOverviewRoute.tsx` (the `/` dashboard) shows database/Redis/runtime health and usage: an operator's view. Under the spec the first question is "what is waiting for me?". Gates that wait: spec phases at `awaiting_review` and verification runs at `review`.
 
-- [ ] `GET /dashboard/review-queue`: for the workspaces the caller can access (`services/access.py` rules, same scoping as `/dashboard/summary`), verification runs in `review` (with `kind`, workspace, source — agent run, Spec Kit workflow or setup) and spec phases in `awaiting_review`, newest first, capped (50). One query per kind, no N+1.
-- [ ] Home page: the queue first, each item linking straight to its gate; empty state says nothing is waiting. Track A step A3 removes `UsagePanel` from this same file — whichever lands second rebases; if A3 has not landed, remove the panel here and tell A3. Subsystem health moves to `/settings` (owner view); the workspace status counts may stay below the queue.
-- [ ] Tests: access scoping (a user never sees another team's item), ordering, cap; route test for the page.
+- [x] `GET /dashboard/review-queue`: for the workspaces the caller can access (`services/access.py` rules, same scoping as `/dashboard/summary`), verification runs in `review` (with `kind`, workspace, source — agent run, Spec Kit workflow or setup) and spec phases in `awaiting_review`, newest first, capped (50). One query per kind, no N+1.
+- [x] Home page: the queue first, each item linking straight to its gate; empty state says nothing is waiting. Track A step A3 removes `UsagePanel` from this same file — whichever lands second rebases; if A3 has not landed, remove the panel here and tell A3. Subsystem health moves to `/settings` (owner view); the workspace status counts may stay below the queue.
+- [x] Tests: access scoping (a user never sees another team's item), ordering, cap; route test for the page.
 
 **Verify.** Invariants.
 

@@ -108,6 +108,16 @@ describe("SpecPanel", () => {
     vi.clearAllMocks();
   });
 
+  it("opens the workflow a review-queue link names", async () => {
+    const first = makeWorkflow("plan", { plan: "awaiting_review" });
+    const second = { ...makeWorkflow("tasks", {}), id: "wf-2", feature_name: "Export CSV" };
+    vi.mocked(listSpecWorkflows).mockResolvedValue([first, second]);
+
+    render(<SpecPanel workspace={workspace} initialWorkflowId="wf-2" />);
+
+    expect(await screen.findByRole("heading", { name: "Export CSV", level: 2 })).toBeInTheDocument();
+  });
+
   it("renders the full phase stepper", async () => {
     vi.mocked(listSpecWorkflows).mockResolvedValue([
       makeWorkflow("specify", { specify: "awaiting_review" }),

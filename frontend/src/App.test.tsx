@@ -260,6 +260,9 @@ function fallbackResponse(url: string) {
   if (url.includes("/dashboard/summary")) {
     return Promise.resolve(jsonResponse(dashboardSummary));
   }
+  if (url.includes("/dashboard/review-queue")) {
+    return Promise.resolve(jsonResponse({ items: [] }));
+  }
   if (url.includes("/dashboard/usage")) {
     return Promise.resolve(jsonResponse(usageSummary));
   }
@@ -465,7 +468,10 @@ describe("App auth routing", () => {
     expect(
       await screen.findByRole("heading", { name: "Dashboard", level: 1 }),
     ).toBeInTheDocument();
-    expect(screen.getByText("System health")).toBeInTheDocument();
+    // Plan 11 B8: the queue comes first; subsystem health moved to /settings.
+    expect(screen.getByRole("heading", { name: "Waiting for you", level: 2 })).toBeInTheDocument();
+    expect(await screen.findByText("Nothing is waiting for your decision.")).toBeInTheDocument();
+    expect(screen.queryByText("System health")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /View all projects/ })).toHaveAttribute(
       "href",
       "/projects",
@@ -511,6 +517,8 @@ describe("App auth routing", () => {
 
     expect(await screen.findByRole("heading", { name: "My team", level: 1 })).toBeInTheDocument();
     expect(window.location.pathname).toBe(`/projects/${projectId}/teams/${teamId}`);
+    // Plan 11 B8: a single team never sees `/`, so its team page carries the review queue.
+    expect(screen.getByRole("heading", { name: "Waiting for you", level: 2 })).toBeInTheDocument();
     expect(screen.queryByText("Project", { selector: "p,span,div" })).not.toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Scratch" })).toHaveAttribute(
       "href",
@@ -1638,5 +1646,26 @@ describe("App auth routing", () => {
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(await screen.findByLabelText("Base URL")).toHaveValue("http://llm.example/v1");
+    // Plan 11 B8: subsystem health is an operator's view, shown to the platform owner here.
+    expect(screen.getByRole("heading", { name: "System health" })).toBeInTheDocument();
+    expect(await screen.findByText("Operational")).toBeInTheDocument();
+  });
+
+  it("keeps system health off the settings page for a non-owner", async () => {
+    window.history.pushState({}, "", "/settings");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse({ ...authUser, role: "developer" }));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByText("System health")).not.toBeInTheDocument();
   });
 });

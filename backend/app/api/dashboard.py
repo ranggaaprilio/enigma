@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import CURRENT_USER_DEP
 from app.db.session import get_db_session
 from app.models import User
-from app.schemas.dashboard import DashboardSummaryResponse
+from app.schemas.dashboard import DashboardSummaryResponse, ReviewQueueResponse
 from app.schemas.usage import UsageScope, UsageSummaryResponse
 from app.services.dashboard import SqlAlchemyDashboardService
 from app.services.usage import SqlAlchemyUsageService, UsageAccessError, UsageScopeError
@@ -46,6 +46,15 @@ async def get_dashboard_summary(
     svc: SqlAlchemyDashboardService = DASHBOARD_SERVICE_DEP,
 ) -> DashboardSummaryResponse:
     return await svc.summary(current_user.id)
+
+
+@router.get("/review-queue", response_model=ReviewQueueResponse)
+async def get_review_queue(
+    current_user: User = CURRENT_USER_DEP,
+    svc: SqlAlchemyDashboardService = DASHBOARD_SERVICE_DEP,
+) -> ReviewQueueResponse:
+    """The gates waiting for the caller's decision, newest first (Plan 11 B8)."""
+    return ReviewQueueResponse(items=await svc.review_queue(current_user.id))
 
 
 @router.get("/usage", response_model=UsageSummaryResponse)
