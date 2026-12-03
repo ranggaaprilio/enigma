@@ -233,6 +233,8 @@ async def test_the_run_task_reads_its_role_from_the_row(db_session, monkeypatch,
         return provider
 
     monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
+    # Plan 11 B5: a completed devops run starts its setup proof; not what this test checks.
+    monkeypatch.setattr(AgentService, "_start_setup_proof", _no_proof)
     service = _service(session, session_maker)
 
     await service._execute_run(run.id, asyncio.Event())
@@ -301,3 +303,7 @@ async def test_the_setup_route_is_rate_limited_like_agent_runs():
     )
     calls = {d.call for d in route.dependant.dependencies}
     assert agents_module.enforce_agent_run_rate_limit in calls
+
+
+async def _no_proof(self, run_id) -> None:
+    return None

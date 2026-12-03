@@ -55,8 +55,9 @@ class ReviewQueueItem(BaseModel):
     workspace_name: str
     # The run's plan (shortened) or the Spec Kit feature's name.
     title: str
-    # verification_run only: what produced it. "manual" = started from the Verify tab.
-    source: Literal["agent_run", "spec_workflow", "manual"] | None = None
+    # verification_run only: what produced it. "manual" = started from the Verify tab;
+    # "setup" = the proof of a setup run's command proposals (Plan 11 B5).
+    source: Literal["agent_run", "spec_workflow", "manual", "setup"] | None = None
     source_agent_run_id: UUID | None = None
     spec_workflow_id: UUID | None = None
     # spec_phase only: the phase waiting for approval.

@@ -31,7 +31,9 @@ VERIFICATION_RUN_STATUSES = (
 )
 # What a piece of evidence is: an automated test result, a human/agent observation, a
 # screenshot captured during the run, or an agent fix attempt between test iterations.
-VERIFICATION_EVIDENCE_KINDS = ("test", "observation", "screenshot", "fix")
+VERIFICATION_EVIDENCE_KINDS = ("test", "observation", "screenshot", "fix", "setup")
+# Plan 11 B5: what a run verifies -- a code change, or a setup run's command proposals.
+VERIFICATION_RUN_KINDS = ("change", "setup")
 VERIFICATION_EVIDENCE_STATUSES = ("passed", "failed", "observation_failed", "error")
 
 
@@ -45,6 +47,9 @@ class VerificationRun(Base):
         CheckConstraint(
             f"status in ({_sql_in_list(VERIFICATION_RUN_STATUSES)})",
             name="ck_verification_runs_status",
+        ),
+        CheckConstraint(
+            f"kind in ({_sql_in_list(VERIFICATION_RUN_KINDS)})", name="ck_verification_runs_kind"
         ),
         Index("ix_verification_runs_workspace_id", "workspace_id"),
         Index("ix_verification_runs_status", "status"),
@@ -83,6 +88,21 @@ class VerificationRun(Base):
     # The Spec Kit workflow whose ``implement`` phase this run verifies, if any.
     spec_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("spec_workflows.id", ondelete="SET NULL"), nullable=True
+    )
+    # Plan 11 B5: "change" (every run before B5) or "setup" (the proof of a setup run).
+    kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="change", server_default="change"
+    )
+    # The devops agent run whose command proposals a setup proof executes.
+    setup_agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "agent_runs.id",
+            name="fk_verification_runs_setup_agent_run_id_agent_runs",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -285,6 +285,7 @@ async def prepare_launch_env(
     timeout: int,
     service_id: UUID | None = None,
     branch: str | None = None,
+    include_workspace_env: bool = True,
 ) -> dict[str, str]:
     """`resolve()` the stored env, substitute `${ENIGMA_*}` templates (strict -- a resolution
     failure raises `EnvTemplateError`, never a silently empty value), then
@@ -293,8 +294,16 @@ async def prepare_launch_env(
     `service_id`/`branch` are optional so every pre-Epic-13 caller (and `test_workspace_env.py`)
     keeps working unmodified; a caller that omits them gets no self-reference and the
     workspace's default branch.
+
+    ``include_workspace_env=False`` (Plan 11 B5, a setup proof) launches with the non-secret
+    ``ENIGMA_*`` exports only: no stored value is decrypted into the launch and no `.env` file
+    is written (it would replace the user's with one that lacks their values).
     """
-    env = await resolve(session, settings, workspace.id, custom_command_id=custom_command_id)
+    env = (
+        await resolve(session, settings, workspace.id, custom_command_id=custom_command_id)
+        if include_workspace_env
+        else {}
+    )
     context = await build_template_context(
         session,
         settings,
@@ -306,7 +315,10 @@ async def prepare_launch_env(
     # values, so a user key of the same name always wins.
     merged = {**enigma_exports(context), **env}
     resolved, _problems = substitute(merged, context, strict=True)
-    await materialize_env_file(runtime, workspace, checkout=checkout, env=resolved, timeout=timeout)
+    if include_workspace_env:
+        await materialize_env_file(
+            runtime, workspace, checkout=checkout, env=resolved, timeout=timeout
+        )
     return resolved
 
 

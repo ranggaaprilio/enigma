@@ -179,7 +179,24 @@ async def approve_verification_run(
                 phase.reviewed_at = datetime.now(UTC)
                 workflow.status = "completed"
                 session.add_all([phase, workflow])
+        if run.kind == "setup":
+            # Plan 11 B5: the environment gate -- the proof's proposals are enabled in the
+            # approval's own transaction.
+            from app.services.verification.setup_proof import enable_setup_proposals
+
+            await enable_setup_proposals(session, run)
         await session.commit()
+
+        if run.kind == "setup":
+            # The proof's app ran on its own paths; relaunch it as the primary service. Never
+            # fails the approval, which is already committed.
+            from app.core.config import get_settings
+            from app.services.verification import setup_proof
+
+            try:
+                await setup_proof.promote_setup_app(session_maker, get_settings(), run_id, user_id)
+            except Exception:
+                logger.exception("setup_proof_promote_failed", run_id=str(run_id))
 
         if phase is not None and workflow is not None:
             await _record_implement_approval(session, workflow, phase, run_id, user_id)

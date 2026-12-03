@@ -47,6 +47,14 @@ def build_orchestrator(
         session_maker=orchestrator.session_maker,
         runtime=orchestrator.runtime,
     )
+    # Imported here: setup_proof starts runs through this module.
+    from app.services.verification.setup_proof import SetupProver
+
+    orchestrator.setup_prover = SetupProver(
+        settings=settings,
+        session_maker=orchestrator.session_maker,
+        runtime=orchestrator.runtime,
+    )
     return orchestrator
 
 
