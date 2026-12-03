@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CustomCommandsPanel } from "./CustomCommandsPanel";
@@ -450,5 +451,77 @@ describe("CustomCommandsPanel registry", () => {
       health_path: null,
       is_entry_point: false,
     });
+  });
+});
+
+describe("CustomCommandsPanel setup runs (Plan 11 B7)", () => {
+  const SETUP_RUN_ID = "33333333-3333-4333-8333-333333333333";
+  const PROPOSAL = command({
+    id: "c9",
+    name: "Start API",
+    command: "uvicorn app:app",
+    role: "dev",
+    kind: "service",
+    enabled: false,
+    requires_confirmation: true,
+    proposed_by_agent_run_id: SETUP_RUN_ID,
+  });
+
+  function renderInWorkspace() {
+    return render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/commands`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/commands"
+            element={<CustomCommandsPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("marks a proposal, says how it gets enabled and links to the setup run", async () => {
+    stubFetch((url) => (url.match(/\/commands$/) ? jsonResponse([PROPOSAL, INSTALL]) : undefined));
+    renderInWorkspace();
+
+    await screen.findAllByText("Start API");
+    expect(screen.getAllByText("Proposed by agent")).toHaveLength(1);
+    expect(screen.getByText(/enabled when the owner approves its setup proof/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open setup run" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${SETUP_RUN_ID}`,
+    );
+  });
+
+  it("keeps the badge but drops the pending note once a proposal is enabled", async () => {
+    stubFetch((url) =>
+      url.match(/\/commands$/) ? jsonResponse([{ ...PROPOSAL, enabled: true }]) : undefined,
+    );
+    renderInWorkspace();
+
+    await screen.findAllByText("Start API");
+    expect(screen.getByText("Proposed by agent")).toBeInTheDocument();
+    expect(screen.queryByText(/enabled when the owner approves/)).not.toBeInTheDocument();
+  });
+
+  it("offers to set up the environment when there are no commands", async () => {
+    const fetchMock = stubFetch((url, init) => {
+      if (url.match(/\/commands$/)) return jsonResponse([]);
+      if (url.endsWith("/agent/setup-runs") && init?.method === "POST")
+        return jsonResponse({ id: SETUP_RUN_ID, role: "devops", status: "thinking" }, 201);
+      return undefined;
+    });
+    renderInWorkspace();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Set up environment" }));
+
+    expect(await screen.findByRole("link", { name: "View progress" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${SETUP_RUN_ID}`,
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/agent/setup-runs"),
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 });

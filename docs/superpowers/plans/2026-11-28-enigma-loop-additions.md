@@ -191,13 +191,13 @@ Findings:
 
 **Context.** `components/VerificationPanel.tsx` (~680 lines) leads with a manual form (plan ref, test command, port, cwd, timeout, iterations) and shows evidence below. `CustomCommandsPanel.tsx` lists commands. Neither knows probes, setup runs or proposals. All HTTP goes through `src/lib/api.ts`; no component library; Tailwind utilities; icons from `lucide-react`.
 
-- [ ] `lib/api.ts`: types for `probes` in criteria and evidence detail, `kind` on verification runs, `role` on agent runs, `proposed_by_agent_run_id` on commands; `startSetupRun(workspaceId)`.
-- [ ] Verify panel: evidence first (the run list and the selected run's evidence), the manual form second and collapsed. A probes table in an observation evidence card: method, path, expected, got, pass/fail, expandable response excerpt. A probe editor (rows of method/path/expected status) in the form.
-- [ ] Setup: a "Set up environment" action (Commands panel empty state and workspace overview) that starts a setup run and links to it; setup verification runs are labelled and their gate copy says "Approve environment".
-- [ ] Commands panel: a "proposed by agent" badge and disabled state for proposals, with a link to the setup run that proposed them.
-- [ ] Setup run visibility (B5 live E2E finding 2): a setup run, which has no session, is listed and its progress (tool calls, status) is visible — e.g. mount `AgentTab/RunHistory.tsx` or show session-less runs in the Agent tab — and the setup proof links back to it.
-- [ ] Preview auto-select (B5 live E2E finding 3): never auto-select a non-HTTP service (a `custom` support service such as Postgres, or a port classified non-web); prefer the entry point and switch to it once it is running if the current selection was only a fallback.
-- [ ] Tests (Vitest + Testing Library) for each new piece; existing `VerificationPanel.test.tsx` stays green.
+- [x] `lib/api.ts`: types for `probes` in criteria and evidence detail, `kind` on verification runs, `role` on agent runs, `proposed_by_agent_run_id` on commands; `startSetupRun(workspaceId)`.
+- [x] Verify panel: evidence first (the run list and the selected run's evidence), the manual form second and collapsed. A probes table in an observation evidence card: method, path, expected, got, pass/fail, expandable response excerpt. A probe editor (rows of method/path/expected status) in the form.
+- [x] Setup: a "Set up environment" action (Commands panel empty state and workspace overview) that starts a setup run and links to it; setup verification runs are labelled and their gate copy says "Approve environment".
+- [x] Commands panel: a "proposed by agent" badge and disabled state for proposals, with a link to the setup run that proposed them.
+- [x] Setup run visibility (B5 live E2E finding 2): a setup run, which has no session, is listed and its progress (tool calls, status) is visible — e.g. mount `AgentTab/RunHistory.tsx` or show session-less runs in the Agent tab — and the setup proof links back to it.
+- [x] Preview auto-select (B5 live E2E finding 3): never auto-select a non-HTTP service (a `custom` support service such as Postgres, or a port classified non-web); prefer the entry point and switch to it once it is running if the current selection was only a fallback.
+- [x] Tests (Vitest + Testing Library) for each new piece; existing `VerificationPanel.test.tsx` stays green.
 
 **Verify.** Invariants; walk the B5 and B6 live flows in the browser.
 

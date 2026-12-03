@@ -9,6 +9,7 @@ import { CustomCommandsPanel } from "../components/CustomCommandsPanel";
 import { EnvVarEditor } from "../components/EnvVarEditor";
 import { FileManagementPanel } from "../components/FileManagementPanel";
 import { PreviewPanel } from "../components/PreviewPanel";
+import { SetupEnvironmentAction } from "../components/SetupEnvironmentAction";
 import { SpecPanel } from "../components/SpecPanel";
 import { TerminalPanel } from "../components/TerminalPanel";
 import { VerificationPanel } from "../components/VerificationPanel";
@@ -282,6 +283,20 @@ function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
   );
 }
 
+/** The Agent tab, opened on `?run=<id>` when a link names a run (a setup run has no session). */
+function AgentView({ workspace }: { workspace: WorkspaceResponse }) {
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get("run");
+  const runId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
+  return (
+    <AgentTab
+      key={`${workspace.id}:${runId ?? ""}`}
+      workspaceId={workspace.id}
+      initialRunId={runId}
+    />
+  );
+}
+
 /** The Spec Kit panel, opened on `?workflow=<id>` when a link (the review queue) names one. */
 function SpecView({ workspace }: { workspace: WorkspaceResponse }) {
   const [searchParams] = useSearchParams();
@@ -356,7 +371,7 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
   }
 
   if (view === "agent") {
-    return <AgentTab workspaceId={workspace.id} />;
+    return <AgentView workspace={workspace} />;
   }
 
   if (view === "verify") {
@@ -649,6 +664,15 @@ function WorkspaceOverview({ workspace }: { workspace: WorkspaceResponse }) {
         <p className="mt-2 break-all font-mono text-sm">
           {workspace.sandbox_id ?? "Provisioning"} at {workspace.workspace_path}
         </p>
+      </div>
+
+      <div className="rounded-md border border-line bg-white p-4">
+        <p className="text-sm font-semibold">Environment</p>
+        <p className="mb-3 mt-1 text-sm text-ink/60">
+          Let the agent install what the repository needs and propose its install, dev and test
+          commands. Enigma then runs them, and the owner approves the result in Verify.
+        </p>
+        <SetupEnvironmentAction workspaceId={workspace.id} agentsPath="agents" />
       </div>
     </div>
   );

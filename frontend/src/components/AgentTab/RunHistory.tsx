@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Clock, Coins, Cpu, Loader2 } from "lucide-react";
-import type { AgentRunResponse, AgentRunStatus } from "../../lib/api";
+import type { AgentRunResponse, AgentRunRole, AgentRunStatus } from "../../lib/api";
 import { listAgentRuns } from "../../lib/api";
 import { formatCost } from "../usage/format";
 
@@ -8,6 +8,9 @@ interface RunHistoryProps {
   workspaceId: string;
   onSelectRun: (run: AgentRunResponse) => void;
   selectedRunId?: string | null;
+  /** List only runs of this role (`devops` = setup runs). */
+  role?: AgentRunRole;
+  emptyText?: string;
 }
 
 const PAGE_SIZE = 20;
@@ -53,7 +56,13 @@ function StatusBadge({ status }: { status: AgentRunStatus }) {
   );
 }
 
-export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHistoryProps) {
+export function RunHistory({
+  workspaceId,
+  onSelectRun,
+  selectedRunId,
+  role,
+  emptyText = "No agent runs yet. Start a run to see it here.",
+}: RunHistoryProps) {
   const [runs, setRuns] = useState<AgentRunResponse[]>([]);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -65,7 +74,7 @@ export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHisto
     setLoading(true);
     setError(null);
 
-    listAgentRuns(workspaceId, undefined, PAGE_SIZE, 0)
+    listAgentRuns(workspaceId, undefined, PAGE_SIZE, 0, role)
       .then((data) => {
         if (cancelled) return;
         setRuns(data);
@@ -83,14 +92,14 @@ export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHisto
     return () => {
       cancelled = true;
     };
-  }, [workspaceId]);
+  }, [workspaceId, role]);
 
   const loadMore = useCallback(() => {
     if (loading || !hasMore) return;
     setLoading(true);
     setError(null);
 
-    listAgentRuns(workspaceId, undefined, PAGE_SIZE, offset)
+    listAgentRuns(workspaceId, undefined, PAGE_SIZE, offset, role)
       .then((data) => {
         setRuns((prev) => [...prev, ...data]);
         setOffset((prev) => prev + data.length);
@@ -102,7 +111,7 @@ export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHisto
       .finally(() => {
         setLoading(false);
       });
-  }, [workspaceId, offset, loading, hasMore]);
+  }, [workspaceId, role, offset, loading, hasMore]);
 
   if (error && runs.length === 0) {
     return (
@@ -115,7 +124,7 @@ export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHisto
   if (!loading && runs.length === 0) {
     return (
       <div className="m-3 rounded-md border border-dashed border-line bg-white px-4 py-8 text-center text-sm text-ink/55">
-        No agent runs yet. Start a run to see it here.
+        {emptyText}
       </div>
     );
   }
@@ -139,7 +148,7 @@ export function RunHistory({ workspaceId, onSelectRun, selectedRunId }: RunHisto
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-ink">
-                    {run.prompt || "(no prompt)"}
+                    {run.prompt || (run.role === "devops" ? "Setup run" : "(no prompt)")}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <StatusBadge status={run.status} />

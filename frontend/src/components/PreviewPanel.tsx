@@ -15,6 +15,7 @@ import {
   type WorkspaceResponse,
 } from "../lib/api";
 import { useActiveWorktree } from "../lib/activeWorktree";
+import { chooseAutoSelection, type SelectionSource } from "./preview/autoSelect";
 import { EntryPointCard } from "./preview/EntryPointCard";
 import { ServiceRow } from "./preview/ServiceRow";
 
@@ -92,7 +93,8 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
   // Follows `services` (below) rather than running its own timer: it re-fetches whenever any
   // service's status/health changes, via the `compositionKey` dependency.
   const [composition, setComposition] = useState<PreviewCompositionResponse | null>(null);
-  const compositionRef = useRef<PreviewCompositionResponse | null>(null);
+  // Who chose the service in the frame: an automatic choice never replaces a person's.
+  const selectionSourceRef = useRef<SelectionSource>("none");
 
   const mergeService = useCallback((updated: WorkspaceServiceResponse) => {
     setServices((current) => current.map((row) => (row.id === updated.id ? updated : row)));
@@ -112,9 +114,22 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
     onStatusChange({ running, total: services.length });
   }, [services, onStatusChange]);
 
+  // Another checkout (or workspace) starts over: what was chosen for the last one says nothing
+  // about this one.
   useEffect(() => {
-    compositionRef.current = composition;
-  }, [composition]);
+    selectionSourceRef.current = "none";
+    setSelectedServiceId(null);
+  }, [workspace.id, worktreeId]);
+
+  // Opens the entry point by itself once it runs (or, until then, another HTTP service), and
+  // never a support service such as a database.
+  useEffect(() => {
+    const choice = chooseAutoSelection(services, composition, selectionSourceRef.current);
+    if (!choice) return;
+    selectionSourceRef.current = choice.source;
+    setSelectedServiceId(choice.serviceId);
+    setFrameVersion((current) => current + 1);
+  }, [services, composition]);
 
   // Derived key: changes whenever any service's status or health changes, so composition
   // follows the service poll loop with no timer of its own.
@@ -149,7 +164,6 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
     let cancelled = false;
     let timer: number | undefined;
     let backoffIndex = 0;
-    let autoSelected = false;
     const controller = new AbortController();
 
     async function poll() {
@@ -175,23 +189,6 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
       backoffIndex = 0;
       setErrorMessage(null);
       applyResponse(response);
-
-      if (!autoSelected) {
-        const entryPointId = compositionRef.current?.entry_point_service_id;
-        const preferred = entryPointId
-          ? response.services.find(
-              (row) => row.id === entryPointId && row.status === "running" && row.public_url,
-            )
-          : undefined;
-        const openable =
-          preferred ??
-          response.services.find((row) => row.status === "running" && row.public_url);
-        if (openable) {
-          autoSelected = true;
-          setSelectedServiceId(openable.id);
-          setFrameVersion((current) => current + 1);
-        }
-      }
 
       const stillSettling = response.services.some(
         (row) =>
@@ -232,6 +229,8 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
   async function runService(service: WorkspaceServiceResponse) {
     setBusy({ serviceId: service.id, action: "start" });
     setErrorMessage(null);
+    // With nothing in the frame, a service that is started may be opened by itself again.
+    if (selectedServiceId === null) selectionSourceRef.current = "none";
     try {
       const result = await startWorkspaceService(workspace.id, service.id, worktreeId);
       mergeService(result.service);
@@ -256,6 +255,8 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
       mergeService(result.service);
       if (selectedServiceId === service.id) {
         setSelectedServiceId(null);
+        // Stopping what is shown must not jump the frame to some other service.
+        selectionSourceRef.current = "manual";
       }
     } catch (caughtError) {
       setErrorMessage(
@@ -287,6 +288,7 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
   }
 
   function openService(service: WorkspaceServiceResponse) {
+    selectionSourceRef.current = "manual";
     setSelectedServiceId(service.id);
     setFrameVersion((current) => current + 1);
   }

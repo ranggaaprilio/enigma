@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VerificationPanel } from "./VerificationPanel";
@@ -578,5 +579,175 @@ describe("VerificationPanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("VerificationPanel evidence-first layout, probes and setup proofs", () => {
+  const PROBES = {
+    id: "e3",
+    kind: "observation" as const,
+    status: "failed" as const,
+    detail: {
+      port: 8000,
+      passed: 1,
+      total: 2,
+      app_restarted: true,
+      app_note: "Enigma restarted the dev service to observe the current code.",
+      probes: [
+        {
+          method: "POST",
+          path: "/notes",
+          expect_status: 201,
+          status: 500,
+          passed: false,
+          response_excerpt: '{"detail": "<img src=x onerror=alert(1)>"}',
+        },
+        { method: "GET", path: "/notes/999", expect_status: 404, status: 404, passed: true },
+        { method: "GET", path: 42 },
+        "not a row",
+      ],
+    },
+    path: null,
+    created_at: "2026-12-04T00:00:30Z",
+  };
+
+  it("shows the runs before the manual form, which stays collapsed", async () => {
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
+      return undefined;
+    });
+
+    render(<VerificationPanel workspace={workspace} />);
+    await screen.findByRole("region", { name: "Evidence" });
+
+    const runButton = screen.getByRole("button", { name: /specs\/001-login\/plan\.md/ });
+    const planInput = screen.getByLabelText("Plan reference");
+    expect(
+      runButton.compareDocumentPosition(planInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("New verification run").closest("details")).not.toHaveAttribute("open");
+  });
+
+  it("opens the form when there is no run to show yet", async () => {
+    stubFetch((url) => (url.endsWith(`${BASE}?limit=20`) ? jsonResponse([]) : undefined));
+
+    render(<VerificationPanel workspace={workspace} />);
+    await screen.findByText(/No verification runs yet/);
+
+    expect(screen.getByText("New verification run").closest("details")).toHaveAttribute("open");
+  });
+
+  it("renders API probes as a table with what the app answered", async () => {
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [PROBES] }));
+      return undefined;
+    });
+
+    render(<VerificationPanel workspace={workspace} />);
+
+    const table = await screen.findByRole("table", { name: "API probes" });
+    // The header row, two valid probes and one row for the failed probe's answer; the two
+    // malformed entries are dropped.
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[1]).getByText("POST")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("/notes")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("201")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("500")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("fail")).toBeInTheDocument();
+    expect(within(rows[3]).getByText("pass")).toBeInTheDocument();
+    // The app's answer is shown as text, never as markup.
+    expect(within(table).getByText('{"detail": "<img src=x onerror=alert(1)>"}')).toBeInTheDocument();
+    expect(table.querySelector("img")).toBeNull();
+
+    const evidence = screen.getByRole("region", { name: "Evidence" });
+    expect(within(evidence).getByText("1 of 2 passed")).toBeInTheDocument();
+    expect(
+      within(evidence).getByText("Enigma restarted the dev service to observe the current code."),
+    ).toBeInTheDocument();
+  });
+
+  it("sends the probes entered in the editor", async () => {
+    const user = userEvent.setup();
+    const created = detail({ id: "r2", plan_ref: "notes api", evidence: [] });
+    const fetchMock = stubFetch((url, init) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([]);
+      if (url.endsWith(BASE) && init?.method === "POST") return jsonResponse(created, 201);
+      if (url.endsWith(`${BASE}/r2`)) return jsonResponse(created);
+      return undefined;
+    });
+
+    render(<VerificationPanel workspace={workspace} />);
+    await screen.findByText(/No verification runs yet/);
+
+    await user.type(screen.getByLabelText("Plan reference"), "notes api");
+    await user.type(screen.getByLabelText("Test command"), "pytest -q");
+    await user.click(screen.getByRole("button", { name: "Add probe" }));
+    await user.click(screen.getByRole("button", { name: "Add probe" }));
+    await user.selectOptions(screen.getByLabelText("Probe 1 method"), "POST");
+    await user.type(screen.getByLabelText("Probe 1 path"), "/notes");
+    await user.clear(screen.getByLabelText("Probe 1 expected status"));
+    await user.type(screen.getByLabelText("Probe 1 expected status"), "201");
+    await user.click(screen.getByRole("button", { name: "Remove probe 2" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true),
+    );
+    const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+      plan_ref: "notes api",
+      test_command: "pytest -q",
+      max_iterations: 1,
+      probes: [{ method: "POST", path: "/notes", expect_status: 201 }],
+    });
+  });
+
+  it("labels a setup proof, asks to approve the environment and links to its setup run", async () => {
+    const setupRunId = "33333333-3333-4333-8333-333333333333";
+    const proof = run({ kind: "setup", setup_agent_run_id: setupRunId, plan_ref: "Setup proof" });
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([proof]);
+      if (url.endsWith(`${BASE}/r1`))
+        return jsonResponse({
+          ...proof,
+          evidence: [
+            {
+              id: "e9",
+              kind: "setup",
+              status: "passed",
+              detail: { step: "install", name: "Install deps", command: "uv sync" },
+              path: null,
+              created_at: "2026-12-04T00:00:30Z",
+            },
+          ],
+        });
+      return undefined;
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/verify`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/verify"
+            element={<VerificationPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("button", { name: "Approve environment" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Setup").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("link", { name: "Open setup run" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${setupRunId}`,
+    );
+    const evidence = screen.getByRole("region", { name: "Evidence" });
+    expect(within(evidence).getByText("install")).toBeInTheDocument();
+    expect(within(evidence).getByText("Install deps")).toBeInTheDocument();
+    expect(within(evidence).getByText("uv sync")).toBeInTheDocument();
   });
 });

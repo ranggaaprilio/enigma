@@ -9,16 +9,20 @@ import {
   type AgentSessionResponse,
 } from "../../lib/api";
 import { useActiveWorktree } from "../../lib/activeWorktree";
+import { RunHistory } from "./RunHistory";
+import { RunView } from "./RunView";
 import { SessionList } from "./SessionList";
 import { SessionThread } from "./SessionThread";
 
 interface AgentTabProps {
   workspaceId: string | null;
+  /** Open on this run (a setup run has no session, so a link names the run itself). */
+  initialRunId?: string | null;
 }
 
 const PAGE_SIZE = 20;
 
-export function AgentTab({ workspaceId }: AgentTabProps) {
+export function AgentTab({ workspaceId, initialRunId = null }: AgentTabProps) {
   const [activeWorktree] = useActiveWorktree(workspaceId ?? "");
   const [sessions, setSessions] = useState<AgentSessionResponse[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -27,6 +31,11 @@ export function AgentTab({ workspaceId }: AgentTabProps) {
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [creating, setCreating] = useState(false);
+  // A run shown on its own, in place of the session thread.
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRunId);
+  // Bumped when the shown run finishes, so the setup-run list re-reads its status.
+  const [runsVersion, setRunsVersion] = useState(0);
+  const handleRunFinished = useCallback(() => setRunsVersion((n) => n + 1), []);
 
   useEffect(() => {
     if (!workspaceId) {
@@ -96,6 +105,7 @@ export function AgentTab({ workspaceId }: AgentTabProps) {
       // Without this the next page re-fetches a row already on screen (duplicate keys).
       setOffset((prev) => prev + 1);
       setSelectedSessionId(session.id);
+      setSelectedRunId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create session");
     } finally {
@@ -167,21 +177,44 @@ export function AgentTab({ workspaceId }: AgentTabProps) {
         <div className="min-h-0 flex-1">
           <SessionList
             sessions={sessions}
-            selectedSessionId={selectedSessionId}
+            selectedSessionId={selectedRunId ? null : selectedSessionId}
             loading={loading}
             error={error}
             hasMore={hasMore}
             creating={creating}
-            onSelect={setSelectedSessionId}
+            onSelect={(sessionId) => {
+              setSelectedSessionId(sessionId);
+              setSelectedRunId(null);
+            }}
             onNewSession={handleNewSession}
             onLoadMore={loadMore}
             onRename={handleRename}
             onDelete={handleDelete}
           />
         </div>
+        <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-line">
+          <h4 className="px-4 pt-3 text-xs font-semibold uppercase tracking-[0.16em] text-muted">
+            Setup runs
+          </h4>
+          <RunHistory
+            key={runsVersion}
+            workspaceId={workspaceId}
+            role="devops"
+            emptyText="No setup runs yet."
+            selectedRunId={selectedRunId}
+            onSelectRun={(run) => setSelectedRunId(run.id)}
+          />
+        </div>
       </aside>
 
-      {selected ? (
+      {selectedRunId ? (
+        <RunView
+          key={selectedRunId}
+          workspaceId={workspaceId}
+          runId={selectedRunId}
+          onFinished={handleRunFinished}
+        />
+      ) : selected ? (
         <SessionThread
           key={selected.id}
           workspaceId={workspaceId}
