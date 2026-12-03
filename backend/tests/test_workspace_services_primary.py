@@ -571,3 +571,59 @@ async def test_run_primary_for_refuses_a_workspace_without_a_sandbox():
         await _manager(runtime, FakeSession(workspace)).run_primary_for(
             workspace, None, user.id
         )
+
+
+async def test_run_primary_for_restart_kills_and_relaunches_on_the_same_checkout():
+    """Plan 11 B6: the caller knows the code changed; a plain run would be a no-op."""
+    user = make_user()
+    workspace = make_workspace(user)
+    runtime = FakeRuntime(
+        FakeSandbox({"workspace/.git", "workspace/mise.toml"}),
+        status_value="running",
+        open_ports={5173},
+    )
+    manager = _manager(runtime, FakeSession(workspace))
+    row = await manager.run_primary(workspace.id, user.id)
+    assert row.status == "running" and not _launches(runtime)
+
+    row = await manager.run_primary_for(workspace, None, user.id, restart=True)
+
+    commands = runtime.commands
+    kill = next(i for i, c in enumerate(commands) if "pkill" in c)
+    # Whatever else listens on the app's port (a copy an agent started by hand) goes too,
+    # before the launch: otherwise the new process cannot bind.
+    free = next(i for i, c in enumerate(commands) if "ENIGMA_CLEAN_SLATE" in c)
+    assert commands[free].rstrip().endswith(" 5173")
+    launch = commands.index(_launches(runtime)[0])
+    assert kill < free < launch
+    assert row.worktree_id is None
+
+
+async def test_run_primary_for_restart_on_a_stopped_service_is_a_plain_start():
+    user = make_user()
+    workspace = make_workspace(user)
+    runtime = FakeRuntime(FakeSandbox({"workspace/.git", "workspace/mise.toml"}))
+
+    row = await _manager(runtime, FakeSession(workspace)).run_primary_for(
+        workspace, None, user.id, restart=True
+    )
+
+    assert row.status == "installing"
+    assert len(_launches(runtime)) == 1
+
+
+async def test_run_primary_for_restart_clears_the_port_of_a_stopped_registry_app():
+    """The service is down but something still listens on the app's port (an agent's own
+    copy): it is stopped before the launch, or the launch cannot bind."""
+    user = make_user()
+    workspace = make_workspace(user)
+    runtime = FakeRuntime(FakeSandbox({"workspace/.git"}))
+    entry = registry_command(workspace, role="dev", command="uvicorn app.main:app --port 8000")
+    session = FakeSession(workspace, registry={"dev": entry})
+
+    await _manager(runtime, session).run_primary_for(workspace, None, user.id, restart=True)
+
+    commands = runtime.commands
+    free = next(i for i, c in enumerate(commands) if "ENIGMA_CLEAN_SLATE" in c)
+    assert commands[free].rstrip().endswith(" 8000")
+    assert free < commands.index(_launches(runtime)[0])

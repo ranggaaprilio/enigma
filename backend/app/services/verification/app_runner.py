@@ -14,6 +14,8 @@ port listens. The seam keeps the orchestrator testable without a sandbox, like `
   check, audited as the run's creator (the owner when the run has none).
 - **Wait:** the sandbox's listen table (``sandbox_probe.probe_ports``), never a process name,
   bounded by ``VERIFICATION_APP_START_TIMEOUT_SECONDS``.
+- **Restart (Plan 11 B6):** a primary already running on the checkout is restarted when an
+  agent run finished there after it started, so the evidence is about the code under review.
 - **Side effect, kept on purpose:** like a human pressing *Run*, the start sets ``desired`` and
   ``dev_worktree_id`` and stops a primary running on another worktree. The service is left
   running on the verified checkout, so the reviewer's preview shows the code under review.
@@ -28,6 +30,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -76,6 +79,9 @@ class AppStart:
     started: bool = False
     # True when a primary running on another checkout was stopped to start this one.
     displaced: bool = False
+    # True when a service already running on the checkout was restarted, because an agent
+    # run changed the code there after it started (Plan 11 B6).
+    restarted: bool = False
 
 
 class AppRunner(Protocol):
@@ -126,8 +132,19 @@ class ServiceAppRunner:
             # ``primary_service`` returns the row the start mutates: copy what we compare.
             before_status, before_worktree = before.status, before.worktree_id
             before_started_at = getattr(before, "started_at", None)
+            # A service that started before an agent run last changed this checkout (the run
+            # under verification, or a fix) may still serve the old code: observing it would
+            # be evidence about code nobody is reviewing. Edits made by hand are not seen.
+            # The same goes for a copy of the app the agent left on the port while the
+            # service itself is down. (A primary on another checkout is replaced anyway.)
+            active = before_status in _ACTIVE
+            restart = (not active or before_worktree == worktree_id) and await _changed_since(
+                session, owned.id, worktree_id, before_started_at
+            )
             try:
-                row = await manager.run_primary_for(owned, worktree_id, actor_id)
+                row = await manager.run_primary_for(
+                    owned, worktree_id, actor_id, restart=restart
+                )
             except WorktreeNotFoundError:
                 return AppStart("failed", "the run's worktree no longer exists")
             except WorkspaceServiceNotClonedError:
@@ -160,20 +177,22 @@ class ServiceAppRunner:
                 before_status not in _ACTIVE and status in _ACTIVE
             )
             displaced = before_status in _ACTIVE and before_worktree != worktree_id
+            restarted = restart and active
 
         if status == "error":
             if last_error == "no-config":
                 return AppStart("not_started", _NO_SERVICE)
-            return AppStart("failed", _START_FAILED, displaced=displaced)
+            return AppStart("failed", _START_FAILED, displaced=displaced, restarted=restarted)
 
         if await self._wait_for_port(workspace, port):
-            return AppStart("ready", started=started, displaced=displaced)
+            return AppStart("ready", started=started, displaced=displaced, restarted=restarted)
         timeout = self.settings.verification_app_start_timeout_seconds
         return AppStart(
             "failed",
             f"port {port} did not start listening within {timeout} s",
             started=started,
             displaced=displaced,
+            restarted=restarted,
         )
 
     async def _wait_for_port(self, workspace: Workspace, port: int) -> bool:
@@ -185,6 +204,30 @@ class ServiceAppRunner:
             if remaining <= 0:
                 return False
             await self.sleep(min(_POLL_SECONDS, remaining))
+
+
+async def _changed_since(
+    session: AsyncSession, workspace_id: UUID, worktree_id: UUID | None, since: datetime | None
+) -> bool:
+    """Whether an agent run finished in this checkout after ``since`` (``None`` = ever)."""
+    if worktree_id is None:
+        in_checkout = AgentRun.worktree_id.is_(None)
+    else:
+        in_checkout = AgentRun.worktree_id == worktree_id
+    return (
+        await session.scalar(
+            select(AgentRun.id)
+            .where(
+                AgentRun.workspace_id == workspace_id,
+                in_checkout,
+                AgentRun.completed_at.is_not(None)
+                if since is None
+                else AgentRun.completed_at > since,
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 async def _checkout_for(

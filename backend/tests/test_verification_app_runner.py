@@ -136,7 +136,7 @@ async def _run(maker, seed, **links) -> VerificationRun:
         return run
 
 
-async def _agent_run(maker, seed, worktree_id) -> AgentRun:
+async def _agent_run(maker, seed, worktree_id, completed_at=None) -> AgentRun:
     async with maker() as session:
         run = AgentRun(
             workspace_id=seed.workspace.id,
@@ -147,6 +147,7 @@ async def _agent_run(maker, seed, worktree_id) -> AgentRun:
             provider="mock",
             model="mock",
             started_at=datetime.now(UTC),
+            completed_at=completed_at,
         )
         session.add(run)
         await session.commit()
@@ -177,25 +178,35 @@ class FakeManager:
         self,
         *,
         before: tuple[str, object] = ("stopped", None),
+        started_at=None,
         status: str = "installing",
         last_error: str | None = None,
         error: Exception | None = None,
     ) -> None:
         self.before = before
+        self.started_at = started_at
+        self.restarts: list[bool] = []
         self.status = status
         self.last_error = last_error
         self.error = error
         self.calls: list[tuple] = []
 
     async def primary_service(self, workspace):
-        return SimpleNamespace(status=self.before[0], worktree_id=self.before[1])
+        return SimpleNamespace(
+            status=self.before[0], worktree_id=self.before[1], started_at=self.started_at
+        )
 
-    async def run_primary_for(self, workspace, worktree_id, actor_id):
+    async def run_primary_for(self, workspace, worktree_id, actor_id, *, restart=False):
         self.calls.append((workspace.id, worktree_id, actor_id))
+        self.restarts.append(restart)
         if self.error is not None:
             raise self.error
         return SimpleNamespace(
-            status=self.status, last_error=self.last_error, worktree_id=worktree_id
+            status=self.status,
+            last_error=self.last_error,
+            worktree_id=worktree_id,
+            # A (re)launch stamps a new start time; a no-op keeps the old one.
+            started_at=datetime.now(UTC) if restart else self.started_at,
         )
 
 
@@ -417,3 +428,62 @@ async def test_an_installing_primary_on_the_checkout_is_not_a_start(maker, seed)
 
     assert result.started is False
     assert result.displaced is False
+
+
+# --- Plan 11 B6: a service older than the code is restarted --------------------------------
+
+
+async def test_a_service_older_than_an_agent_run_on_the_checkout_is_restarted(maker, seed) -> None:
+    from datetime import timedelta
+
+    started = datetime.now(UTC) - timedelta(minutes=10)
+    await _agent_run(maker, seed, None, completed_at=datetime.now(UTC))
+    run = await _run(maker, seed)
+    manager = FakeManager(before=("running", None), status="installing", started_at=started)
+
+    result = await _runner(maker, manager, _runtime()).ensure_app(seed.workspace, run, PORT)
+
+    assert manager.restarts == [True]
+    assert result.outcome == "ready"
+    assert result.restarted is True
+
+
+async def test_a_service_newer_than_every_agent_run_is_left_as_found(maker, seed) -> None:
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    await _agent_run(maker, seed, None, completed_at=now - timedelta(minutes=10))
+    # A newer run in *another* checkout did not touch the code this service runs.
+    await _agent_run(maker, seed, seed.worktree.id, completed_at=now)
+    run = await _run(maker, seed)
+    manager = FakeManager(
+        before=("running", None), status="running", started_at=now - timedelta(minutes=5)
+    )
+
+    result = await _runner(maker, manager, _runtime()).ensure_app(seed.workspace, run, PORT)
+
+    assert manager.restarts == [False]
+    assert result.restarted is False
+    assert result.started is False
+
+
+async def test_a_stopped_service_after_an_agent_run_gets_a_clean_port(maker, seed) -> None:
+    """The service is down, but the agent may have left its own copy of the app on the port:
+    the manager is told to clear it. Nothing was running, so it is a start, not a restart."""
+    await _agent_run(maker, seed, None, completed_at=datetime.now(UTC))
+    run = await _run(maker, seed)
+    manager = FakeManager()
+
+    result = await _runner(maker, manager, _runtime()).ensure_app(seed.workspace, run, PORT)
+
+    assert manager.restarts == [True]
+    assert result.restarted is False
+
+
+async def test_without_any_agent_run_nothing_is_cleared(maker, seed) -> None:
+    run = await _run(maker, seed)
+    manager = FakeManager()
+
+    await _runner(maker, manager, _runtime()).ensure_app(seed.workspace, run, PORT)
+
+    assert manager.restarts == [False]

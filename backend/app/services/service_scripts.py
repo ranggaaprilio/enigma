@@ -13,6 +13,8 @@ own trailing status write can still race a fresh launch between the child's deat
 parent's SIGTERM, so a stale write must never win.
 """
 
+import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -423,3 +425,56 @@ def parse_probe_output(output: str) -> dict[str, ProbeResult]:
             health=health,
         )
     return results
+
+
+CLEAN_SLATE_MARKER = "ENIGMA_CLEAN_SLATE"
+
+# Run as `/usr/bin/python3 -I -S -c <script> <ports...>` (exec hygiene: an absolute path, no
+# tenant site-packages). Reads the listen table, maps each listening socket's inode to the
+# processes holding it, and stops them (TERM, then KILL). Unprivileged: the sandbox user can
+# only signal its own processes, which is everything an agent run can have started. Used by
+# a setup proof's clean slate (Plan 11 B5) and by a primary-service restart (B6).
+_CLEAN_SLATE_SCRIPT = f"""# {CLEAN_SLATE_MARKER}
+import json, os, signal, sys, time
+ports = {{int(p) for p in sys.argv[1:]}}
+inodes = set()
+for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        with open(name) as table:
+            next(table)
+            for line in table:
+                parts = line.split()
+                if parts[3] == "0A" and int(parts[1].rsplit(":", 1)[1], 16) in ports:
+                    inodes.add(parts[9])
+    except OSError:
+        pass
+me = os.getpid()
+pids = set()
+for pid in os.listdir("/proc"):
+    if not pid.isdigit() or int(pid) == me:
+        continue
+    try:
+        for fd in os.listdir("/proc/%s/fd" % pid):
+            target = os.readlink("/proc/%s/fd/%s" % (pid, fd))
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                pids.add(int(pid))
+                break
+    except OSError:
+        continue
+for sig in (signal.SIGTERM, signal.SIGKILL):
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+    if pids and sig == signal.SIGTERM:
+        time.sleep(1)
+print(json.dumps({{"killed": sorted(pids)}}))
+"""
+
+
+def free_ports_command(ports: Sequence[int]) -> str:
+    """The exec command that stops whatever listens on ``ports`` (and nothing else)."""
+    return f"/usr/bin/python3 -I -S -c {shlex.quote(_CLEAN_SLATE_SCRIPT)} " + " ".join(
+        str(int(port)) for port in ports
+    )

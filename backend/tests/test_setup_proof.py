@@ -33,6 +33,7 @@ from app.services.agents import AgentRuntime, AgentService
 from app.services.reconciliation import reconcile_interrupted_runs
 from app.services.runtime import InMemoryEventBus
 from app.services.sandbox.base import RuntimeCommandResult
+from app.services.service_scripts import CLEAN_SLATE_MARKER
 from app.services.verification import setup_proof
 from app.services.verification.orchestrator import (
     ACTIVE_STATUSES,
@@ -40,7 +41,6 @@ from app.services.verification.orchestrator import (
     VerificationOrchestrator,
 )
 from app.services.verification.setup_proof import (
-    CLEAN_SLATE_MARKER,
     NO_PROPOSALS,
     SetupProver,
     enable_setup_proposals,

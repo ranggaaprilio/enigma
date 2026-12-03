@@ -49,6 +49,7 @@ from app.services.service_scripts import (
     build_probe_script,
     build_registry_script,
     builtin_paths,
+    free_ports_command,
     kill_script,
     parse_probe_output,
     service_paths,
@@ -388,7 +389,12 @@ class WorkspaceServiceManager:
         return row
 
     async def run_primary_for(
-        self, workspace: Workspace, worktree_id: UUID | None, actor_id: UUID
+        self,
+        workspace: Workspace,
+        worktree_id: UUID | None,
+        actor_id: UUID,
+        *,
+        restart: bool = False,
     ) -> WorkspaceService:
         """``run_primary`` for system callers (the verification loop, Plan 11 B1).
 
@@ -396,10 +402,48 @@ class WorkspaceServiceManager:
         verification run's creator passed ``services/access.py`` when the run was created).
         The ``service_start`` audit names ``actor_id``. ``workspace`` must belong to this
         manager's session, because the start writes ``dev_autostart``/``dev_worktree_id``.
+
+        ``restart`` (Plan 11 B6), for a caller that knows the code changed since the service
+        last started: a primary active on this checkout is killed and launched again, and
+        whatever else listens on its port is stopped first (also when the service is down).
+        Without it a running service is left as found.
         """
         if not workspace.sandbox_id:
             raise WorkspaceServiceWorkspacePathError
         row = await self.primary_service(workspace)
+        if restart:
+            _, _, resolved_worktree_id = await resolve_worktree(
+                self.session, workspace, worktree_id
+            )
+            active = row.status in ACTIVE_STATUSES
+            active_here = active and row.worktree_id == resolved_worktree_id
+            if active_here or not active:
+                # The app's port must be free of anything from before the change. Killing by
+                # the listen table also ends a copy of the app an agent started by hand (live
+                # E2E 2026-12-04: it held the port, Enigma's launch died on "address already
+                # in use", and the agent's process answered the probes).
+                port = row.port or await self._target_port(row)
+                if active_here:
+                    await self._kill(workspace, row, True)
+                if port is not None:
+                    try:
+                        await self.runtime.exec(
+                            workspace,
+                            free_ports_command([port]),
+                            cwd=workspace.workspace_path,
+                            timeout=self.settings.dev_server_command_timeout_seconds,
+                        )
+                    except SandboxRuntimeError:
+                        pass
+                if active_here:
+                    # Kill then launch, as ``_start_row`` does when the checkout changes.
+                    return await self._launch(
+                        workspace,
+                        row,
+                        actor_id,
+                        worktree_id=resolved_worktree_id,
+                        is_primary=True,
+                    )
         row, _warning = await self._start_row(workspace, row, actor_id, worktree_id, True)
         return row
 

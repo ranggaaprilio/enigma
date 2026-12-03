@@ -464,6 +464,13 @@ class VerificationOrchestrator:
                 )
             elif start.reason:
                 extra["app_note"] = start.reason
+            if start.restarted:
+                extra["app_restarted"] = True
+                if start.outcome == "ready":
+                    extra["app_note"] = (
+                        "Enigma restarted the dev service so it runs the code under review; "
+                        "it is left running there."
+                    )
             if start.displaced:
                 extra["app_displaced"] = True
                 extra["app_note"] = (

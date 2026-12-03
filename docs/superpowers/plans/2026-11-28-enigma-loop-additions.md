@@ -184,7 +184,7 @@ Findings from that run:
 
 Findings:
 
-1. **Observe uses a running dev service as found.** A first attempt at the broken case probed the old process (still serving the working code) and passed. In the fix loop it worked only because the agent restarted the app itself. A fix on an app without hot reload can therefore be re-probed against stale code.
+1. **Observe used a running dev service as found — fixed in this step.** A first attempt at the broken case probed the old process (still serving the working code) and passed; in the fix loop it worked only because the agent restarted the app itself. Now the app runner restarts the primary when an agent run finished in the checkout after the service last started. A second live run showed why killing Enigma's own process is not enough: the fix agent had left its own copy of the app on port 8000, Enigma's relaunch died on "address already in use", and the agent's process answered the probes while the evidence said Enigma had restarted the service. The restart therefore also stops whatever listens on the app's port (B5's listen-table script, moved to `service_scripts.py`). Proven live: after the fix the service row is `running`, and the first `POST /notes` returns `id: 1`, a fresh process. Still as found: code edited by hand while the service runs.
 2. Review findings fixed before merge: a refused fix looped `observing ↔ fixing`; a tenant `charset=rot13` crashed the executor; no whole-probe deadline; gzip defeated the read cap; an excerpt could close its fence in the fix prompt; Spec Kit's workflow response returned probe header values.
 
 ## B7 — Frontend: probes, setup, proposed commands
