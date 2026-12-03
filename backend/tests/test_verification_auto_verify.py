@@ -198,3 +198,52 @@ def test_the_setting_is_part_of_the_workspace_api() -> None:
     assert WorkspaceResponse.model_fields["auto_verify_agent_runs"].default is False
     request = WorkspaceUpdateRequest(auto_verify_agent_runs=True)
     assert request.auto_verify_agent_runs is True and "name" not in request.model_fields_set
+
+
+# --- on by default for new workspaces (Plan 11 B2) -----------------------------------------
+
+
+def test_a_create_request_turns_auto_verify_on_unless_told_not_to() -> None:
+    from app.schemas.workspaces import WorkspaceCreateRequest
+
+    assert WorkspaceCreateRequest(name="A", source="blank").auto_verify_agent_runs is True
+    off = WorkspaceCreateRequest(name="A", source="blank", auto_verify_agent_runs=False)
+    assert off.auto_verify_agent_runs is False
+
+
+@pytest.mark.parametrize(
+    ("sent", "forwarded"), [({}, True), ({"auto_verify_agent_runs": False}, False)]
+)
+async def test_the_team_route_forwards_auto_verify(monkeypatch, sent, forwarded) -> None:
+    from app.api import teams as teams_module
+    from app.schemas.workspaces import WorkspaceCreateRequest
+
+    created: dict = {}
+
+    class _Projects:
+        async def get_team(self, team_id, user_id):
+            return object()
+
+    class _Workspaces:
+        async def create(self, **values):
+            created.update(values)
+            return object()
+
+    async def _response(session, workspace, user_id):
+        return "response"
+
+    monkeypatch.setattr(teams_module, "workspace_response", _response)
+    user = type("U", (), {"id": uuid4()})()
+
+    result = await teams_module.create_team_workspace(
+        uuid4(),
+        uuid4(),
+        WorkspaceCreateRequest(name="A", source="blank", **sent),
+        session=None,  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
+        svc=_Projects(),  # type: ignore[arg-type]
+        workspace_svc=_Workspaces(),  # type: ignore[arg-type]
+    )
+
+    assert result == "response"
+    assert created["auto_verify_agent_runs"] is forwarded

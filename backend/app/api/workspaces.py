@@ -127,6 +127,7 @@ class WorkspaceService(Protocol):
         *,
         source: str = "repository",
         template_id: UUID | None = None,
+        auto_verify_agent_runs: bool = False,
     ) -> Workspace: ...
 
     async def update(
@@ -1374,6 +1375,7 @@ async def create_workspace(
             default_branch=payload.default_branch,
             source=payload.source,
             template_id=payload.template_id,
+            auto_verify_agent_runs=payload.auto_verify_agent_runs,
         )
         if payload.snapshot is not None:
             create_values["snapshot"] = payload.snapshot

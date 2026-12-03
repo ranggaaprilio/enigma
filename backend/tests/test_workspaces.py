@@ -95,6 +95,7 @@ class FakeWorkspaceService:
         source: str = "repository",
         template_id: UUID | None = None,
         runtime: str | None = None,
+        auto_verify_agent_runs: bool = False,
     ) -> Workspace:
         if runtime is not None and runtime in self.unavailable_runtimes:
             from app.services.sandbox.availability import RuntimeChoiceError
@@ -129,6 +130,7 @@ class FakeWorkspaceService:
             snapshot=snapshot,
             workspace_path="/workspace",
             status="ready",
+            auto_verify_agent_runs=auto_verify_agent_runs,
             created_at=now,
             updated_at=now,
         )
@@ -929,6 +931,21 @@ async def test_create_workspace_passes_the_chosen_runtime(workspace_context):
     assert response.json()["runtime"] == "opensandbox"
 
 
+@pytest.mark.parametrize(
+    ("sent", "stored"), [({}, True), ({"auto_verify_agent_runs": False}, False)]
+)
+async def test_a_new_workspace_auto_verifies_unless_told_not_to(workspace_context, sent, stored):
+    """Plan 11 B2: auto-verify is on for new workspaces; an explicit ``false`` is kept."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await _login(client)
+        response = await client.post(
+            "/workspaces", json={"name": "Local", "source": "blank", **sent}
+        )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["auto_verify_agent_runs"] is stored
+
+
 async def test_create_workspace_with_an_unavailable_runtime_is_422(workspace_context):
     _, service, _ = workspace_context
     service.unavailable_runtimes.add("opensandbox")
@@ -1159,6 +1176,28 @@ async def test_sqlalchemy_create_uses_the_requested_runtime():
     )
 
     assert workspace.runtime == "opensandbox"
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"), [({}, False), ({"auto_verify_agent_runs": True}, True)]
+)
+async def test_sqlalchemy_create_stores_auto_verify(given, stored):
+    """The service default stays off, so a caller that never asks keeps the old behaviour."""
+    settings = Settings(sandbox_runtime_default="daytona")
+    session = _FakeCreateSession()
+    service = SqlAlchemyWorkspaceService(
+        session=session,  # type: ignore[arg-type]
+        cipher=WorkspaceSecretCipher(settings.workspace_env_encryption_key),
+        runtime=_FakeProvisionRuntime(settings),  # type: ignore[arg-type]
+        initializer=_RecordingInitializer(),  # type: ignore[arg-type]
+    )
+
+    await service.create(
+        owner_id=uuid4(), name="Local", repo_url=None, default_branch="main", source="blank",
+        **given,
+    )
+
+    assert session.added[0].auto_verify_agent_runs is stored
 
 
 async def test_sqlalchemy_create_refuses_an_unavailable_runtime_before_writing_a_row():
