@@ -387,6 +387,22 @@ class WorkspaceServiceManager:
         row, _warning = await self._start_row(workspace, row, user_id, worktree_id, True)
         return row
 
+    async def run_primary_for(
+        self, workspace: Workspace, worktree_id: UUID | None, actor_id: UUID
+    ) -> WorkspaceService:
+        """``run_primary`` for system callers (the verification loop, Plan 11 B1).
+
+        No owner check: the caller already decided ``actor_id`` may drive this workspace (a
+        verification run's creator passed ``services/access.py`` when the run was created).
+        The ``service_start`` audit names ``actor_id``. ``workspace`` must belong to this
+        manager's session, because the start writes ``dev_autostart``/``dev_worktree_id``.
+        """
+        if not workspace.sandbox_id:
+            raise WorkspaceServiceWorkspacePathError
+        row = await self.primary_service(workspace)
+        row, _warning = await self._start_row(workspace, row, actor_id, worktree_id, True)
+        return row
+
     async def stop_primary(self, workspace_id: UUID, user_id: UUID) -> WorkspaceService:
         workspace = await self._get_workspace(workspace_id, user_id)
         row = await self.primary_service(workspace)
