@@ -2,7 +2,7 @@ import asyncio
 import threading
 from collections.abc import Coroutine, Sequence
 from concurrent.futures import Future
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from openhands.sdk.tool import (
@@ -15,7 +15,7 @@ from openhands.sdk.tool import (
 )
 from pydantic import Field
 
-from app.services.agent_tools import WorkspaceTools
+from app.services.agent_tools import CommandProposal, WorkspaceTools
 
 
 class OpenHandsToolStoppedError(Exception):
@@ -151,6 +151,31 @@ class GitDiffAction(Action):
     )
 
 
+class RegisterCommandAction(Action):
+    """Plan 11 B4: record how to run part of this project (a setup run only)."""
+
+    name: str = Field(description="Short name, e.g. 'install', 'app', 'postgres'.", max_length=160)
+    command: str = Field(
+        description="The shell command, run from the app root (or cwd).", max_length=4000
+    )
+    role: Literal["install", "migrate", "seed", "dev", "test", "custom"] = Field(
+        description=(
+            "install/migrate/seed/test: steps (command_kind 'task'). dev: the app itself, "
+            "exactly one (command_kind 'service'). custom + command_kind 'service': a support "
+            "service such as PostgreSQL."
+        )
+    )
+    # Not ``kind``: that name is the OpenHands SDK's own Action discriminator.
+    command_kind: Literal["task", "service"] = Field(
+        description="'service' for a long-running process (with its port), else 'task'."
+    )
+    cwd: str | None = Field(default=None, description="Relative directory to run it in.")
+    port: int | None = Field(default=None, ge=1, le=65535, description="A service's port.")
+    health_path: str | None = Field(
+        default=None, description="A service's readiness path, e.g. '/health'."
+    )
+
+
 class DaytonaToolObservation(Observation):
     path: str | None = None
     exit_code: int | None = None
@@ -269,6 +294,22 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                     path=action.path,
                     diff=diff,
                 )
+            if self.operation == "register_command":
+                assert isinstance(action, RegisterCommandAction)
+                text = bridge.execute(
+                    bridge.tools.register_command(
+                        CommandProposal(
+                            name=action.name,
+                            command=action.command,
+                            role=action.role,
+                            kind=action.command_kind,
+                            cwd=action.cwd,
+                            port=action.port,
+                            health_path=action.health_path,
+                        )
+                    )
+                )
+                return DaytonaToolObservation.from_text(text=text)
             raise RuntimeError(f"Unsupported Daytona tool operation: {self.operation}")
         except Exception as error:
             return DaytonaToolObservation.from_text(text=str(error), is_error=True)
@@ -510,6 +551,41 @@ class GitDiffTool(ToolDefinition[GitDiffAction, DaytonaToolObservation]):
         ]
 
 
+class RegisterCommandTool(ToolDefinition[RegisterCommandAction, DaytonaToolObservation]):
+    """Offered only to a setup run (``role="devops"``); see services/agent_roles.py."""
+
+    name = "register_command"
+
+    @classmethod
+    def create(
+        cls,
+        conv_state: Any,
+        bridge_id: str,
+    ) -> Sequence["RegisterCommandTool"]:
+        del conv_state
+        return [
+            cls(
+                description=(
+                    "Record how to run this project in Enigma's command registry: install, "
+                    "migrate, seed and test steps, the app (role 'dev', command_kind "
+                    "'service', with its port) and support services (role 'custom', "
+                    "command_kind 'service'). Proposals stay disabled until a person enables "
+                    "them; registering the same role and name again updates it."
+                ),
+                action_type=RegisterCommandAction,
+                observation_type=DaytonaToolObservation,
+                annotations=ToolAnnotations(
+                    title="register_command",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=True,
+                    openWorldHint=False,
+                ),
+                executor=DaytonaToolExecutor(bridge_id, "register_command"),
+            )
+        ]
+
+
 register_tool(ListFilesTool.name, ListFilesTool)
 register_tool(ReadFileTool.name, ReadFileTool)
 register_tool(WriteFileTool.name, WriteFileTool)
@@ -518,3 +594,4 @@ register_tool(ApplyPatchTool.name, ApplyPatchTool)
 register_tool(SearchCodeTool.name, SearchCodeTool)
 register_tool(GitStatusTool.name, GitStatusTool)
 register_tool(GitDiffTool.name, GitDiffTool)
+register_tool(RegisterCommandTool.name, RegisterCommandTool)

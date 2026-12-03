@@ -62,6 +62,10 @@ class FakeAgentService:
         self.runs: dict[UUID, AgentRun] = {}
         self.events: dict[UUID, list[AgentEvent]] = {}
         self.has_active_run = False
+        # Plan 11 B3: the roles create_run was asked for, and a switch to refuse a setup run.
+        self.created_roles: list[str] = []
+        self.last_run_id: UUID | None = None
+        self.refuse_setup = False
 
     async def create_run(
         self,
@@ -70,11 +74,22 @@ class FakeAgentService:
         prompt: str,
         working_dir: str | None = None,
         worktree_id: UUID | None = None,
+        *,
+        role: str = "developer",
     ) -> AgentRun:
         self._ensure_workspace(workspace_id, user_id)
+        if role == "devops" and self.refuse_setup:
+            from app.services.agents import SetupRunRefusedError
+
+            raise SetupRunRefusedError(
+                "Setup runs need the command allowlist off (AGENT_COMMAND_ALLOWLIST_ENABLED)."
+            )
         if self.has_active_run:
             raise AgentRunAlreadyActiveError
         run = self._run(prompt=prompt, status="thinking")
+        run.role = role
+        self.created_roles.append(role)
+        self.last_run_id = run.id
         self.runs[run.id] = run
         self.has_active_run = True
         return run

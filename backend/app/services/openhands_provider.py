@@ -62,6 +62,27 @@ def sanitize_metadata(value: Any, key: str | None = None) -> Any:
     return str(value)
 
 
+_BASE_TOOL_NAMES = (
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_command",
+    "apply_patch",
+    "search_code",
+    "git_status",
+    "git_diff",
+)
+
+
+def agent_tool_specs(tools: WorkspaceTools, bridge_id: str) -> list[Tool]:
+    """The run's tool list (Plan 11 B4): the eight workspace tools, plus ``register_command``
+    when the run's role carries a registrar (a setup run)."""
+    names = list(_BASE_TOOL_NAMES)
+    if tools.command_registrar is not None:
+        names.append("register_command")
+    return [Tool(name=name, params={"bridge_id": bridge_id}) for name in names]
+
+
 class OpenHandsAgentProvider(AgentProvider):
     provider_name = "openhands"
 
@@ -152,19 +173,7 @@ class OpenHandsAgentProvider(AgentProvider):
 
             try:
                 llm = self._create_llm()
-                agent = Agent(
-                    llm=llm,
-                    tools=[
-                        Tool(name="list_files", params={"bridge_id": bridge_id}),
-                        Tool(name="read_file", params={"bridge_id": bridge_id}),
-                        Tool(name="write_file", params={"bridge_id": bridge_id}),
-                        Tool(name="run_command", params={"bridge_id": bridge_id}),
-                        Tool(name="apply_patch", params={"bridge_id": bridge_id}),
-                        Tool(name="search_code", params={"bridge_id": bridge_id}),
-                        Tool(name="git_status", params={"bridge_id": bridge_id}),
-                        Tool(name="git_diff", params={"bridge_id": bridge_id}),
-                    ],
-                )
+                agent = Agent(llm=llm, tools=agent_tool_specs(tools, bridge_id))
                 with tempfile.TemporaryDirectory(prefix="enigma-openhands-") as workspace:
                     conversation = Conversation(
                         agent=agent,

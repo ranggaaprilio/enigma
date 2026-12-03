@@ -188,6 +188,8 @@ class CustomCommandResponse(BaseModel):
     timeout_seconds: int | None
     health_path: str | None = None
     is_entry_point: bool = False
+    # Plan 11 B4: the setup run that proposed this command; None = written by a person.
+    proposed_by_agent_run_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
 

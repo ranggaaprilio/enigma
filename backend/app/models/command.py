@@ -52,6 +52,7 @@ class CustomCommand(Base):
             name="ck_custom_commands_health_path",
         ),
         Index("ix_custom_commands_workspace_id", "workspace_id"),
+        Index("ix_custom_commands_proposed_by_agent_run_id", "proposed_by_agent_run_id"),
         Index("ix_custom_commands_created_at", "created_at"),
         Index("ix_custom_commands_workspace_sort", "workspace_id", "sort_order"),
         # At most one entry point per workspace (partial unique index -- NULL/false rows are
@@ -103,6 +104,17 @@ class CustomCommand(Base):
     # ``None`` means only the TCP check applies. Same rationale as ``is_entry_point`` for living
     # here rather than on the instance row.
     health_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Plan 11 B4: the setup run that proposed this command (``register_command``). A proposal is
+    # created disabled; NULL = written by a person.
+    proposed_by_agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "agent_runs.id",
+            name="fk_custom_commands_proposed_by_agent_run_id_agent_runs",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

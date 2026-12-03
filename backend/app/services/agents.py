@@ -23,7 +23,8 @@ from app.core.tracing import current_traceparent
 from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, Workspace
 from app.services.access import require_workspace_access
 from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenAIResponsesProvider
-from app.services.agent_tools import WorkspaceTools
+from app.services.agent_roles import agent_role
+from app.services.agent_tools import WorkspaceToolError, WorkspaceTools
 from app.services.audit import AuditLogService
 from app.services.budgets import BudgetService
 from app.services.capacity import ACTIVE_RUN_STATUSES, enforce_run_caps
@@ -64,6 +65,10 @@ class AgentRunNotInWorkspaceError(Exception):
 
 class AgentConfigurationError(Exception):
     pass
+
+
+class SetupRunRefusedError(Exception):
+    """A setup (``role="devops"``) run cannot start under this configuration (HTTP 409)."""
 
 
 class AgentSessionNotFoundError(Exception):
@@ -240,9 +245,24 @@ class AgentService:
         working_dir: str | None = None,
         worktree_id: UUID | None = None,
         session_id: UUID | None = None,
+        *,
+        role: str = "developer",
     ) -> AgentRun:
         lifecycle.ensure_accepting_work()
+        run_role = agent_role(role)
         workspace = await self._get_workspace(workspace_id, user_id, require_drive=True)
+        # Plan 11 B3: the operator can turn setup runs off; an allowlist is the operator's closed
+        # command set, which a setup run's raw shell commands would void. Both are refused
+        # before anything is spent or written.
+        if run_role.raw_shell and not self.settings.agent_setup_runs_enabled:
+            raise SetupRunRefusedError(
+                "Setup runs are turned off on this installation (AGENT_SETUP_RUNS_ENABLED=false)."
+            )
+        if run_role.raw_shell and self.settings.agent_command_allowlist_enabled:
+            raise SetupRunRefusedError(
+                "Setup runs need the command allowlist off (AGENT_COMMAND_ALLOWLIST_ENABLED): "
+                "they run raw shell commands, which an allowlist cannot express."
+            )
         # Block/warn before spending: an enforcing budget over its limit stops the run here.
         # Kept outside the locks: a budget warning notifies, and a notification commits, which
         # would release the advisory locks below before the run is inserted.
@@ -265,6 +285,14 @@ class AgentService:
             await enforce_run_caps(self.session, self.settings, workspace)
 
             provider = await provider_for_run(self.session, self.settings)
+            # Plan 11 B4: only the OpenHands provider has the tools (register_command) a setup
+            # run needs; mock and openai would run it without them.
+            if run_role.registers_commands and provider.provider_name != "openhands":
+                raise SetupRunRefusedError(
+                    "Setup runs need the OpenHands provider (an OpenAI-compatible LLM "
+                    "configured under Settings); this installation resolves "
+                    f"'{provider.provider_name}'."
+                )
             run = AgentRun(
                 workspace_id=workspace.id,
                 user_id=user_id,
@@ -275,6 +303,7 @@ class AgentService:
                 provider=provider.provider_name,
                 model=provider.model_name,
                 working_dir=working_dir,
+                role=run_role.name,
                 request_id=current_request_id(),
                 traceparent=current_traceparent(),
             )
@@ -855,15 +884,23 @@ class AgentService:
                     await session.flush()
                 self.runtime.register_provider(run.id, provider)
                 terminal_event_received = False
+                # Plan 11 B3: the policy comes from the row's role (services/agent_roles.py).
+                run_role = agent_role(run.role or "developer")
                 tools = WorkspaceTools(
                     workspace=workspace,
                     runtime=get_sandbox_runtime(),
-                    command_timeout_seconds=self.settings.agent_command_timeout_seconds,
+                    command_timeout_seconds=run_role.command_timeout(self.settings),
                     max_command_output_chars=self.settings.agent_max_command_output_chars,
                     working_dir=working_dir,
                     allowlist_enabled=self.settings.agent_command_allowlist_enabled,
                     allowed_commands=frozenset(self.settings.agent_command_allowlist),
                     deny_dangerous=self.settings.agent_command_deny_dangerous,
+                    setup_mode=run_role.raw_shell,
+                    command_registrar=(
+                        self._command_registrar(workspace.id, run.user_id, run.id)
+                        if run_role.registers_commands
+                        else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -877,6 +914,9 @@ class AgentService:
                 prompt_for_provider = run.prompt
                 if context:
                     prompt_for_provider = f"{context}\n\n---\nCurrent request:\nUser: {run.prompt}"
+                if run_role.preamble:
+                    # Prepended at execution, never stored: the row keeps the user's own words.
+                    prompt_for_provider = f"{run_role.preamble}\n{prompt_for_provider}"
 
                 llm_labels = {"provider": run.provider, "model": run.model or "unknown"}
                 llm_started = time.perf_counter()
@@ -996,6 +1036,41 @@ class AgentService:
             await self._persist_event(session, run_id, "error", message, {"status": "error"})
             run = await session.get(AgentRun, run_id)
             await self._record_run_finished(session, run)
+
+    def _command_registrar(self, workspace_id: UUID, actor_id: UUID, run_id: UUID):
+        """Plan 11 B4: the ``register_command`` callback a setup run's tools carry.
+
+        Opens a fresh session per call -- never one held for the run's lifetime -- and goes
+        through ``CommandService.propose_command_for`` (validation, audit). The run's creator
+        is the audit actor. Returns the text the agent sees.
+        """
+        from app.services.commands import CommandProposalError, CommandService
+
+        async def register(proposal) -> str:
+            async with self.session_maker() as session:
+                workspace = await session.get(Workspace, workspace_id)
+                if workspace is None:
+                    raise WorkspaceToolError("The workspace no longer exists")
+                try:
+                    row, created = await CommandService(
+                        session, self.session_maker, self.settings
+                    ).propose_command_for(workspace, actor_id, run_id, proposal)
+                except CommandProposalError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("command_proposal_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The proposal could not be recorded; try again or report it in your "
+                        "summary."
+                    ) from None
+            verb = "Proposed" if created else "Updated"
+            return (
+                f"{verb} {row.role} command '{row.name}'. It stays disabled until a person "
+                "enables it."
+            )
+
+        return register
 
     async def _record_run_finished(
         self,

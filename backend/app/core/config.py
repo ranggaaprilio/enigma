@@ -177,6 +177,10 @@ class Settings(BaseSettings):
     # pipeline without an LLM opt in explicitly.
     agent_allow_mock_provider: bool = False
     agent_command_timeout_seconds: int = 20
+    # Plan 11 B3: a setup (role="devops") run's command timeout; installs outlast the standard one.
+    agent_setup_command_timeout_seconds: int = Field(default=600, gt=0, le=3600)
+    # The operator's switch for setup runs (raw shell commands in the sandbox). On by default.
+    agent_setup_runs_enabled: bool = True
     agent_max_command_output_chars: int = 20_000
     agent_command_allowlist_enabled: bool = False
     agent_command_allowlist: str | list[str] = Field(default_factory=list)

@@ -165,6 +165,9 @@ async def auto_verify_agent_run(
         run = await session.get(AgentRun, run_id)
         if run is None or run.status != "completed":
             return None
+        # Plan 11 B3: a setup run is proven by B5's setup proof, not the test command.
+        if run.role != "developer":
+            return None
         workspace = await session.get(Workspace, run.workspace_id)
         if workspace is None or not workspace.auto_verify_agent_runs:
             return None

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.audit_support import AUDIT_LOG_SERVICE_DEP, record_audit_safely
 from app.api.auth import CURRENT_USER_DEP
 from app.core.config import Settings, get_settings
 from app.core.metrics import agent_runs_created_total
@@ -22,6 +23,7 @@ from app.schemas.agents import (
     AgentRunCreateRequest,
     AgentRunDetailResponse,
     AgentRunResponse,
+    SetupRunCreateRequest,
 )
 from app.services.access import WorkspaceAccessDeniedError, can_drive, require_workspace_access
 from app.services.agents import (
@@ -31,6 +33,7 @@ from app.services.agents import (
     AgentRunNotFoundError,
     AgentRunNotInWorkspaceError,
     AgentService,
+    SetupRunRefusedError,
     agent_runtime,
     event_payload,
 )
@@ -77,6 +80,8 @@ class AgentServiceProtocol(Protocol):
         prompt: str,
         working_dir: str | None = None,
         worktree_id: UUID | None = None,
+        *,
+        role: str = "developer",
     ) -> AgentRun: ...
 
     async def list_runs(
@@ -186,19 +191,75 @@ async def create_agent_run(
     service: AgentServiceProtocol = AGENT_SERVICE_DEP,
     worktree_service: WorktreeService = WORKTREE_SERVICE_DEP,
 ) -> AgentRun:
+    return await _start_run(
+        workspace_id, payload.prompt, payload.worktree_id, current_user, service, worktree_service
+    )
+
+
+@router.post(
+    "/setup-runs",
+    response_model=AgentRunResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[AGENT_RUN_RATE_LIMIT_DEP],
+)
+async def create_setup_run(
+    workspace_id: UUID,
+    payload: SetupRunCreateRequest,
+    current_user: User = CURRENT_USER_DEP,
+    service: AgentServiceProtocol = AGENT_SERVICE_DEP,
+    worktree_service: WorktreeService = WORKTREE_SERVICE_DEP,
+    audit_log_service=AUDIT_LOG_SERVICE_DEP,
+) -> AgentRun:
+    """Plan 11 B3: a setup (``role="devops"``) run prepares the environment.
+
+    Its commands run raw in the sandbox shell (services/agent_roles.py), so the sandbox is the
+    boundary. Budget, caps, the one-active-run guard and draining apply (``create_run``).
+    """
+    run = await _start_run(
+        workspace_id,
+        payload.prompt or "",
+        payload.worktree_id,
+        current_user,
+        service,
+        worktree_service,
+        role="devops",
+    )
+    await record_audit_safely(
+        audit_log_service,
+        user_id=current_user.id,
+        workspace_id=workspace_id,
+        action="agent_setup_run_started",
+        target_type="agent_run",
+        target_id=run.id,
+        metadata={"worktree_id": str(payload.worktree_id) if payload.worktree_id else None},
+    )
+    return run
+
+
+async def _start_run(
+    workspace_id: UUID,
+    prompt: str,
+    worktree_id: UUID | None,
+    current_user: User,
+    service: AgentServiceProtocol,
+    worktree_service: WorktreeService,
+    *,
+    role: str = "developer",
+) -> AgentRun:
     try:
         working_dir: str | None = None
-        if payload.worktree_id is not None:
+        if worktree_id is not None:
             worktree = await worktree_service.get_worktree_for_driver(
-                workspace_id, current_user.id, payload.worktree_id
+                workspace_id, current_user.id, worktree_id
             )
             working_dir = worktree.path
         run = await service.create_run(
             workspace_id,
             current_user.id,
-            payload.prompt,
+            prompt,
             working_dir=working_dir,
-            worktree_id=payload.worktree_id,
+            worktree_id=worktree_id,
+            role=role,
         )
         agent_runs_created_total.inc()
         return run
@@ -232,6 +293,8 @@ async def create_agent_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(error),
         ) from None
+    except SetupRunRefusedError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
 
 
 @router.get("/runs", response_model=list[AgentRunResponse])
