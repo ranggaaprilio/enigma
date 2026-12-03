@@ -516,3 +516,58 @@ async def test_worktree_run_skips_the_cd_when_install_and_dev_share_a_directory(
     launch = _launches(runtime)[0]
     assert "( cd " not in launch
     assert "pnpm install" in launch
+
+
+# --- run_primary_for (system callers: the verification loop, Plan 11 B1) -------------------
+
+
+async def test_run_primary_for_needs_no_owner_and_audits_the_actor(monkeypatch):
+    user = make_user()
+    workspace = make_workspace(user)
+    runtime = FakeRuntime(FakeSandbox({"workspace/.git", "workspace/mise.toml"}))
+    audited: list[dict] = []
+
+    async def record(self, **kwargs):
+        audited.append(kwargs)
+
+    monkeypatch.setattr("app.services.workspace_services.AuditLogService.record", record)
+    actor = uuid4()  # a team member who is not the owner
+
+    row = await _manager(runtime, FakeSession(workspace)).run_primary_for(
+        workspace, None, actor
+    )
+
+    assert row.status == "installing"
+    assert _launches(runtime)
+    assert [entry["user_id"] for entry in audited] == [actor]
+    assert audited[0]["action"] == "service_start"
+
+
+async def test_run_primary_for_targets_the_worktree():
+    user = make_user()
+    workspace = make_workspace(user)
+    worktree = make_worktree(workspace)
+    runtime = FakeRuntime(
+        FakeSandbox({"worktrees/feature-x/.git", "worktrees/feature-x/mise.toml"})
+    )
+
+    row = await _manager(runtime, FakeSession(workspace, worktree)).run_primary_for(
+        workspace, worktree.id, user.id
+    )
+
+    assert row.worktree_id == worktree.id
+    assert workspace.dev_worktree_id == worktree.id
+
+
+async def test_run_primary_for_refuses_a_workspace_without_a_sandbox():
+    from app.services.workspace_services import WorkspaceServiceWorkspacePathError
+
+    user = make_user()
+    workspace = make_workspace(user)
+    workspace.sandbox_id = None
+    runtime = FakeRuntime(FakeSandbox({"workspace/.git", "workspace/mise.toml"}))
+
+    with pytest.raises(WorkspaceServiceWorkspacePathError):
+        await _manager(runtime, FakeSession(workspace)).run_primary_for(
+            workspace, None, user.id
+        )

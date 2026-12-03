@@ -51,6 +51,7 @@ async def observe(
     runtime: SandboxRuntime | None = None,
     transport: httpx.BaseTransport | None = None,
     store: ArtifactStore | None = None,
+    extra_detail: dict | None = None,
 ) -> VerificationEvidence:
     """Capture a structured snapshot + description + screenshot reference for ``port``.
 
@@ -67,6 +68,7 @@ async def observe(
     fetch (mirroring ``GitHubClient``).
     """
     runtime = runtime or get_sandbox_runtime()
+    extra = extra_detail or {}
 
     # Best effort: make the listening port reachable before we fetch it, where the provider
     # needs a step for it. Never raises.
@@ -86,7 +88,7 @@ async def observe(
         return await _record(
             run,
             status="observation_failed",
-            detail={"port": port, "error": str(error)},
+            detail={"port": port, "error": str(error), **extra},
             session=session,
         )
 
@@ -96,7 +98,7 @@ async def observe(
         return await _record(
             run,
             status="observation_failed",
-            detail={"port": port, "url": link.url, "error": str(error)},
+            detail={"port": port, "url": link.url, "error": str(error), **extra},
             session=session,
         )
 
@@ -108,6 +110,7 @@ async def observe(
         "snapshot": snapshot,
         "screenshot": screenshot,
         "screenshot_captured": False,
+        **extra,
     }
     evidence_id = uuid.uuid4()
     artifact = await _store_screenshot(runtime, workspace, run, port, store, evidence_id, detail)
@@ -119,6 +122,23 @@ async def observe(
         session=session,
         evidence_id=evidence_id,
         artifact=artifact,
+    )
+
+
+async def record_not_observed(
+    run: VerificationRun,
+    port: int,
+    reason: str,
+    *,
+    session: AsyncSession | None = None,
+    extra_detail: dict | None = None,
+) -> VerificationEvidence:
+    """Record ``observation_failed`` without fetching: nothing listens (Plan 11 B1)."""
+    return await _record(
+        run,
+        status="observation_failed",
+        detail={"port": port, "error": reason, **(extra_detail or {})},
+        session=session,
     )
 
 

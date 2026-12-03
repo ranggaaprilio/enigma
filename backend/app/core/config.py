@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     # RUN_EXECUTION_MODE=queue fails startup, see `refused_execution_mode`).
     # How often a verification run waiting on its fix agent run checks back.
     verification_poll_seconds: float = Field(default=5.0, gt=0)
+    # Plan 11 B1: how long Observe waits for the dev service it started to listen on the port.
+    verification_app_start_timeout_seconds: int = Field(default=60, gt=0, le=600)
     # Plan 6: the S3-compatible store (AWS S3, MinIO, R2) for evidence screenshots. Empty
     # bucket = no store: screenshots are skipped with a reason, nothing else changes.
     artifact_s3_bucket: str = ""

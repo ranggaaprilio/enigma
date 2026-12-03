@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.services.artifact_store import get_artifact_store
 from app.services.runtime import run_registry
 from app.services.sandbox import SandboxRuntime
+from app.services.verification.app_runner import ServiceAppRunner
 from app.services.verification.fixer import AgentFixer
 from app.services.verification.orchestrator import (
     ACTIVE_STATUSES,
@@ -41,6 +42,11 @@ def build_orchestrator(
     )
     orchestrator.fixer = AgentFixer(session_maker=orchestrator.session_maker, settings=settings)
     orchestrator.artifact_store = get_artifact_store(settings)
+    orchestrator.app_runner = ServiceAppRunner(
+        settings=settings,
+        session_maker=orchestrator.session_maker,
+        runtime=orchestrator.runtime,
+    )
     return orchestrator
 
 

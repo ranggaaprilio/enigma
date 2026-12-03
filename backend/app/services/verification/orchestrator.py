@@ -40,8 +40,9 @@ from app.services.artifact_store import ArtifactStore
 from app.services.runtime import RunLock
 from app.services.runtime import run_lock as default_run_lock
 from app.services.sandbox import SandboxRuntime, get_sandbox_runtime
+from app.services.verification.app_runner import AppRunner
 from app.services.verification.fixer import FixDeferredError, Fixer, FixRefusedError
-from app.services.verification.observation import observe
+from app.services.verification.observation import observe, record_not_observed
 from app.services.verification.test_runner import run_tests
 
 logger = structlog.get_logger(__name__)
@@ -134,6 +135,8 @@ class VerificationOrchestrator:
         self.fixer = fixer
         # Where observation screenshots go (Plan 6); ``None`` skips them with a reason.
         self.artifact_store: ArtifactStore | None = None
+        # Plan 11 B1: starts the dev service before Observe; ``None`` observes as found.
+        self.app_runner: AppRunner | None = None
 
     @staticmethod
     def _lock_key(workspace_id: UUID) -> str:
@@ -378,17 +381,49 @@ class VerificationOrchestrator:
         run: VerificationRun,
         criteria: PlanCriteria,
     ) -> None:
-        """Observe the preview (best effort), then hand off to the human gate."""
-        if criteria.observe_port is not None:
-            await observe(
-                workspace,
-                run,
-                criteria.observe_port,
-                runtime=self.runtime,
-                session=session,
-                transport=self.observe_transport,
-                store=self.artifact_store,
-            )
+        """Start the app if needed, observe it (best effort), then hand off to the human gate.
+
+        A failed start is evidence (``observation_failed`` with the reason), never a failed run.
+        """
+        port = criteria.observe_port
+        if port is not None:
+            extra: dict = {}
+            start = None
+            if self.app_runner is not None:
+                start = await self.app_runner.ensure_app(workspace, run, port)
+                extra["app_started"] = start.started
+                if start.outcome == "ready" and start.started:
+                    extra["app_note"] = (
+                        "Enigma started the dev service on the verified checkout; "
+                        "it is left running there."
+                    )
+                elif start.reason:
+                    extra["app_note"] = start.reason
+                if start.displaced:
+                    extra["app_displaced"] = True
+                    extra["app_note"] = (
+                        f"{extra.get('app_note', '')} A dev service running on another "
+                        "checkout was stopped to start this one."
+                    ).strip()
+            if start is not None and start.outcome == "failed":
+                await record_not_observed(
+                    run,
+                    port,
+                    start.reason or "the dev service did not start",
+                    session=session,
+                    extra_detail=extra,
+                )
+            else:
+                await observe(
+                    workspace,
+                    run,
+                    port,
+                    runtime=self.runtime,
+                    session=session,
+                    transport=self.observe_transport,
+                    store=self.artifact_store,
+                    extra_detail=extra,
+                )
         await self._transition(session, run.id, "review", ("observing",))
         await session.commit()
         logger.info("verification_run_review", run_id=str(run.id))

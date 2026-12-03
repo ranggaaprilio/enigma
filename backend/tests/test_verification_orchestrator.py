@@ -347,3 +347,131 @@ async def test_advance_retests_without_a_fixer_and_counts_iterations(maker) -> N
         assert len(await _evidence(maker, run.id)) == 3
     finally:
         await _cleanup(maker, workspace, user_id)
+
+
+# --- Plan 11 B1: Observe starts the dev service -------------------------------------------
+
+
+class FakeAppRunner:
+    """Records when the app was asked to run, relative to the observation fetch."""
+
+    def __init__(self, result, order: list[str]) -> None:
+        self.result = result
+        self.order = order
+        self.calls: list[int] = []
+
+    async def ensure_app(self, workspace, run, port):
+        self.calls.append(port)
+        self.order.append("ensure_app")
+        return self.result
+
+
+def _observing_orchestrator(maker, runner, order: list[str], observe_port=5173):
+    def handler(request: httpx.Request) -> httpx.Response:
+        order.append("observe")
+        return _html_handler(request)
+
+    orch = VerificationOrchestrator(
+        PlanCriteria(test_command="pytest", observe_port=observe_port),
+        session_maker=maker,
+        runtime=FakeSandboxRuntime(exec_handler=_exit_handler),
+        observe_transport=httpx.MockTransport(handler),
+    )
+    orch.app_runner = runner
+    return orch
+
+
+async def test_observe_starts_the_app_before_observing(maker) -> None:
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    runner = FakeAppRunner(AppStart("ready", started=True), order)
+    orch = _observing_orchestrator(maker, runner, order)
+    try:
+        await orch.run(workspace, run.id)
+
+        assert runner.calls == [5173]
+        assert order[:2] == ["ensure_app", "observe"]
+        assert await _run_status(maker, run.id) == "review"
+        obs = next(ev for ev in await _evidence(maker, run.id) if ev.kind == "observation")
+        assert obs.status == "passed"
+        assert obs.detail["app_started"] is True
+        assert "left running" in obs.detail["app_note"]
+    finally:
+        await _cleanup(maker, workspace, user_id)
+
+
+async def test_a_failed_start_is_evidence_and_the_run_reaches_review(maker) -> None:
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    reason = "port 5173 did not start listening within 60 s"
+    orch = _observing_orchestrator(maker, FakeAppRunner(AppStart("failed", reason), order), order)
+    try:
+        await orch.run(workspace, run.id)
+
+        assert "observe" not in order  # nothing listens: no fetch
+        assert await _run_status(maker, run.id) == "review"
+        obs = [ev for ev in await _evidence(maker, run.id) if ev.kind == "observation"]
+        assert len(obs) == 1
+        assert obs[0].status == "observation_failed"
+        assert obs[0].detail["port"] == 5173
+        assert obs[0].detail["error"] == reason
+        assert obs[0].detail["app_started"] is False
+    finally:
+        await _cleanup(maker, workspace, user_id)
+
+
+async def test_not_started_still_observes_and_says_why(maker) -> None:
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    runner = FakeAppRunner(AppStart("not_started", "no dev service is configured"), order)
+    orch = _observing_orchestrator(maker, runner, order)
+    try:
+        await orch.run(workspace, run.id)
+
+        assert "observe" in order
+        obs = next(ev for ev in await _evidence(maker, run.id) if ev.kind == "observation")
+        assert obs.status == "passed"
+        assert obs.detail["app_started"] is False
+        assert obs.detail["app_note"] == "no dev service is configured"
+    finally:
+        await _cleanup(maker, workspace, user_id)
+
+
+async def test_without_an_observe_port_the_app_is_not_started(maker) -> None:
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    runner = FakeAppRunner(AppStart("ready"), order)
+    orch = _observing_orchestrator(maker, runner, order, observe_port=None)
+    try:
+        await orch.run(workspace, run.id)
+
+        assert runner.calls == []
+        assert await _run_status(maker, run.id) == "review"
+    finally:
+        await _cleanup(maker, workspace, user_id)
+
+
+async def test_a_displaced_service_is_named_in_the_evidence(maker) -> None:
+    from app.services.verification.app_runner import AppStart
+
+    workspace, run, user_id = await _seed(maker)
+    order: list[str] = []
+    runner = FakeAppRunner(AppStart("ready", started=True, displaced=True), order)
+    orch = _observing_orchestrator(maker, runner, order)
+    try:
+        await orch.run(workspace, run.id)
+
+        obs = next(ev for ev in await _evidence(maker, run.id) if ev.kind == "observation")
+        assert obs.detail["app_displaced"] is True
+        assert "another checkout was stopped" in obs.detail["app_note"]
+        assert "left running" in obs.detail["app_note"]
+    finally:
+        await _cleanup(maker, workspace, user_id)

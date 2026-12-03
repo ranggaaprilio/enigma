@@ -64,13 +64,13 @@ Rollback: revert the PR. Every migration here is additive (new nullable columns 
 
 **Context.** A verification run with an `observe_port` assumes a human already started the app. The loop must do it: before observing, make sure the workspace's primary (`role="dev"`) service is running in the run's checkout, then wait, bounded, for the port to listen.
 
-- [ ] Red: an orchestrator test where the primary service is stopped and `observe_port` is set → the service is asked to run before `observe` is called; a test where starting fails or the port never listens → evidence `observation` / `observation_failed` with a reason, the run still reaches `review` (spec §6).
-- [ ] Add a small seam (`services/verification/app_runner.py`, a protocol plus the real implementation over `WorkspaceServiceManager`) so the orchestrator stays testable without a sandbox; inject it like `Fixer`.
-- [ ] The real implementation calls `run_primary(workspace_id, user_id, worktree_id)` — the only method that starts a stopped primary (see Baseline). It is owner-only: add a workspace-object entry point for system callers, or call it as `workspace.owner_id` and audit the run's real creator. Do not loosen the HTTP routes' owner check.
-- [ ] Target the run's checkout: the source agent run's worktree (Plan 9, `verification_runs.source_agent_run_id`) or the Spec Kit feature worktree, else the base checkout.
-- [ ] `run_primary` has side effects on the human's own preview: it sets `desired`, `dev_autostart` and `dev_worktree_id` and kills a primary running on another worktree. Decide and test one behaviour: restore the previous `dev_worktree_id`/`desired` after observing, or leave the service on the verified worktree and say so in the evidence description. Write the choice in `AGENTS.md`.
-- [ ] Wait for the listen table, not for a process name (see Exec hygiene in `AGENTS.md`); bound it with a new setting `VERIFICATION_APP_START_TIMEOUT_SECONDS` (default 60).
-- [ ] A workspace with no dev service command behaves as today (observe is attempted, may record `observation_failed`).
+- [x] Red: an orchestrator test where the primary service is stopped and `observe_port` is set → the service is asked to run before `observe` is called; a test where starting fails or the port never listens → evidence `observation` / `observation_failed` with a reason, the run still reaches `review` (spec §6).
+- [x] Add a small seam (`services/verification/app_runner.py`, a protocol plus the real implementation over `WorkspaceServiceManager`) so the orchestrator stays testable without a sandbox; inject it like `Fixer`.
+- [x] The real implementation calls `run_primary(workspace_id, user_id, worktree_id)` — the only method that starts a stopped primary (see Baseline). It is owner-only: add a workspace-object entry point for system callers, or call it as `workspace.owner_id` and audit the run's real creator. Do not loosen the HTTP routes' owner check.
+- [x] Target the run's checkout: the source agent run's worktree (Plan 9, `verification_runs.source_agent_run_id`) or the Spec Kit feature worktree, else the base checkout.
+- [x] `run_primary` has side effects on the human's own preview: it sets `desired`, `dev_autostart` and `dev_worktree_id` and kills a primary running on another worktree. Decide and test one behaviour: restore the previous `dev_worktree_id`/`desired` after observing, or leave the service on the verified worktree and say so in the evidence description. Write the choice in `AGENTS.md`.
+- [x] Wait for the listen table, not for a process name (see Exec hygiene in `AGENTS.md`); bound it with a new setting `VERIFICATION_APP_START_TIMEOUT_SECONDS` (default 60).
+- [x] A workspace with no dev service command behaves as today (observe is attempted, may record `observation_failed`).
 
 **Verify.** Invariants; live: in a local OpenSandbox workspace, stop the dev service, start a verification with `observe_port`, see a real snapshot and screenshot.
 
