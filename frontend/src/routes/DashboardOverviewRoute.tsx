@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { Link } from "react-router";
 import {
-  Activity,
   ArrowRight,
   Boxes,
   FolderKanban,
@@ -10,26 +9,8 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "../components/AppShell";
-import {
-  getDashboardSummary,
-  getHealth,
-  type DashboardSummary,
-  type HealthResponse,
-  type WorkspaceStatus,
-} from "../lib/api";
-import { RUNTIMES, runtimeLabel } from "../lib/runtime";
-
-type HealthValue = "ok" | "error" | "unconfigured" | "disabled" | "insecure" | "pending";
-
-// Every sandbox provider: "unconfigured" and "disabled" are not faults.
-const SUBSYSTEMS: { label: string; read: (health: HealthResponse) => HealthValue }[] = [
-  { label: "Database", read: (health) => health.database },
-  { label: "Redis", read: (health) => health.redis },
-  ...RUNTIMES.map((runtime) => ({
-    label: runtimeLabel(runtime),
-    read: (health: HealthResponse): HealthValue => health.runtimes?.[runtime]?.status ?? "error",
-  })),
-];
+import { ReviewQueue } from "../components/ReviewQueue";
+import { getDashboardSummary, type DashboardSummary, type WorkspaceStatus } from "../lib/api";
 
 const STATUS_ORDER: WorkspaceStatus[] = [
   "ready",
@@ -48,36 +29,23 @@ const statusTone: Record<WorkspaceStatus, string> = {
 };
 
 export function DashboardOverviewRoute() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthFailed, setHealthFailed] = useState(false);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  // Bumped by Refresh so the review queue reloads with the summary.
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
-    const [healthResult, summaryResult] = await Promise.allSettled([
-      getHealth(signal),
-      getDashboardSummary(signal),
-    ]);
-    if (signal?.aborted) return;
-
-    if (healthResult.status === "fulfilled") {
-      setHealth(healthResult.value);
-      setHealthFailed(false);
-    } else {
-      setHealth(null);
-      setHealthFailed(true);
-    }
-
-    if (summaryResult.status === "fulfilled") {
-      setSummary(summaryResult.value);
-    } else {
-      const reason = summaryResult.reason;
+    try {
+      setSummary(await getDashboardSummary(signal));
+    } catch (reason) {
+      if (signal?.aborted) return;
       setError(reason instanceof Error ? reason.message : "Failed to load dashboard");
     }
+    if (signal?.aborted) return;
 
     setLastUpdated(new Date());
     setLoading(false);
@@ -88,14 +56,6 @@ export function DashboardOverviewRoute() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
-
-  const overall = healthFailed
-    ? { label: "Unavailable", tone: "bg-[#fff5f2] text-danger" }
-    : health?.status === "ok"
-      ? { label: "Operational", tone: "bg-white text-signal ring-1 ring-line" }
-      : health?.status === "degraded"
-        ? { label: "Degraded", tone: "bg-white text-warn ring-1 ring-line" }
-        : { label: "Checking…", tone: "bg-white text-muted ring-1 ring-line" };
 
   return (
     <AppShell>
@@ -111,7 +71,10 @@ export function DashboardOverviewRoute() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => void load()}
+              onClick={() => {
+                setRefreshKey((key) => key + 1);
+                void load();
+              }}
               disabled={loading}
               className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-ink transition hover:bg-panel disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -137,33 +100,8 @@ export function DashboardOverviewRoute() {
           </div>
         )}
 
-        {/* System health */}
-        <section className="mb-8 rounded-xl border border-line bg-panel p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
-              <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
-              System health
-            </h2>
-            <span
-              className={`rounded-full px-3 py-1 text-sm font-semibold ${overall.tone}`}
-            >
-              {overall.label}
-            </span>
-          </div>
-          <ul className="grid gap-3 sm:grid-cols-2">
-            <HealthRow
-              label="Backend"
-              value={healthFailed ? "error" : health ? "ok" : "pending"}
-            />
-            {SUBSYSTEMS.map(({ label, read }) => (
-              <HealthRow
-                key={label}
-                label={label}
-                value={healthFailed ? "error" : health ? read(health) : "pending"}
-              />
-            ))}
-          </ul>
-        </section>
+        {/* Plan 11 B8: the gates waiting for a decision come first. */}
+        <ReviewQueue refreshKey={refreshKey} />
 
         {/* Totals */}
         <section className="mb-8 grid gap-4 sm:grid-cols-3">
@@ -300,30 +238,6 @@ export function DashboardOverviewRoute() {
         </div>
       </main>
     </AppShell>
-  );
-}
-
-function HealthRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: HealthValue;
-}) {
-  const tone =
-    value === "ok"
-      ? { dot: "bg-signal", text: "text-signal" }
-      : value === "error" || value === "insecure"
-        ? { dot: "bg-danger", text: "text-danger" }
-        : { dot: "bg-muted-soft", text: "text-muted" };
-  return (
-    <li className="flex items-center justify-between gap-3 rounded-md border border-line bg-white px-3 py-2">
-      <span className="flex items-center gap-2 text-sm text-ink">
-        <span className={`h-2.5 w-2.5 rounded-full ${tone.dot}`} aria-hidden="true" />
-        {label}
-      </span>
-      <span className={`text-sm font-medium capitalize ${tone.text}`}>{value}</span>
-    </li>
   );
 }
 

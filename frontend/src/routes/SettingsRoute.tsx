@@ -1,7 +1,10 @@
+import { useAuth } from "../auth/context";
 import { AppShell } from "../components/AppShell";
 import { LlmSettingsPanel } from "../components/LlmSettings";
+import { SystemHealthPanel } from "../components/SystemHealthPanel";
 
 export function SettingsRoute() {
+  const { user } = useAuth();
   return (
     <AppShell>
       <main className="mx-auto w-full max-w-3xl px-6 py-10">
@@ -28,6 +31,9 @@ export function SettingsRoute() {
             Agent runs are blocked until a language model is connected.
           </p>
         </section>
+
+        {/* Plan 11 B8: moved here from the home page, which now leads with the review queue. */}
+        {user?.role === "owner" && <SystemHealthPanel />}
       </main>
     </AppShell>
   );

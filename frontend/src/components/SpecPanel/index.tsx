@@ -84,7 +84,14 @@ const ACTIVE_WORKFLOW_STATUSES = new Set(["pending", "running"]);
 // file selector; every other phase shows its single artifact.
 const MULTI_ARTIFACT_PHASES = new Set<SpecPhaseName>(["plan"]);
 
-export function SpecPanel({ workspace }: { workspace: WorkspaceResponse }) {
+export function SpecPanel({
+  workspace,
+  initialWorkflowId = null,
+}: {
+  workspace: WorkspaceResponse;
+  /** Opens this workflow first (the review queue's `?workflow=` link); unknown ids are ignored. */
+  initialWorkflowId?: string | null;
+}) {
   const workspaceId = workspace.id;
   const [workflows, setWorkflows] = useState<SpecWorkflowResponse[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -96,13 +103,19 @@ export function SpecPanel({ workspace }: { workspace: WorkspaceResponse }) {
       const items = await listSpecWorkflows(workspaceId);
       setWorkflows(items);
       setLoadError(null);
-      setSelectedId((current) => current ?? items[0]?.id ?? null);
+      setSelectedId(
+        (current) =>
+          current ??
+          items.find((item) => item.id === initialWorkflowId)?.id ??
+          items[0]?.id ??
+          null,
+      );
     } catch (error) {
       setLoadError(error instanceof ApiError ? error.message : "Failed to load spec workflows");
     } finally {
       setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, initialWorkflowId]);
 
   useEffect(() => {
     setLoading(true);

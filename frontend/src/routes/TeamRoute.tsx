@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "../components/AppShell";
+import { ReviewQueue } from "../components/ReviewQueue";
 import { ProviderBadge } from "../components/ProviderBadge";
 import { BudgetConfig } from "../components/usage/BudgetConfig";
 import { UsagePanel } from "../components/usage/UsagePanel";
@@ -251,6 +252,9 @@ export function TeamRoute() {
             {error}
           </div>
         )}
+
+        {/* Plan 11 B8: a single team never sees `/`, so its home carries the review queue. */}
+        {singleTeam && <ReviewQueue />}
 
         {/* Team hero */}
         <section className="mb-8 rounded-xl border border-line bg-panel p-6">

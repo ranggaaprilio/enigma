@@ -2205,6 +2205,29 @@ export function getDashboardSummary(signal?: AbortSignal): Promise<DashboardSumm
   return requestJson<DashboardSummary>("/dashboard/summary", { signal });
 }
 
+/** Plan 11 B8: one gate waiting for the caller's decision. */
+export type ReviewQueueItem = {
+  type: "verification_run" | "spec_phase";
+  /** The verification run's id, or the spec phase row's id. */
+  id: string;
+  workspace_id: string;
+  workspace_name: string;
+  /** The run's plan (shortened) or the Spec Kit feature's name. */
+  title: string;
+  source: "agent_run" | "spec_workflow" | "manual" | null;
+  source_agent_run_id: string | null;
+  spec_workflow_id: string | null;
+  phase: string | null;
+  updated_at: string;
+};
+
+export type ReviewQueueResponse = { items: ReviewQueueItem[] };
+
+/** The gates the caller can decide, newest first (at most 50). */
+export function getReviewQueue(signal?: AbortSignal): Promise<ReviewQueueResponse> {
+  return requestJson<ReviewQueueResponse>("/dashboard/review-queue", { signal });
+}
+
 /**
  * Plan 13 D4: the caller's home. `single` = one accessible project with one team (the UI skips
  * the project/team choosers); `none` = nobody has added this user to a team yet.

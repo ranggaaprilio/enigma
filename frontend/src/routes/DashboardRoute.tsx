@@ -282,6 +282,20 @@ function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
   );
 }
 
+/** The Spec Kit panel, opened on `?workflow=<id>` when a link (the review queue) names one. */
+function SpecView({ workspace }: { workspace: WorkspaceResponse }) {
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get("workflow");
+  const workflowId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
+  return (
+    <SpecPanel
+      key={`${workspace.id}:${workflowId ?? ""}`}
+      workspace={workspace}
+      initialWorkflowId={workflowId}
+    />
+  );
+}
+
 export function DashboardView({ view }: { view: DashboardViewId }) {
   const {
     health,
@@ -338,7 +352,7 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
   }
 
   if (view === "spec") {
-    return <SpecPanel workspace={workspace} />;
+    return <SpecView workspace={workspace} />;
   }
 
   if (view === "agent") {

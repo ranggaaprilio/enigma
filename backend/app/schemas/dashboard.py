@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -42,3 +43,26 @@ class DashboardSummaryResponse(BaseModel):
     workspaces_by_status: WorkspaceStatusCounts
     recent_projects: list[DashboardProjectItem]
     recent_workspaces: list[DashboardWorkspaceItem]
+
+
+class ReviewQueueItem(BaseModel):
+    """One gate waiting for the caller's decision (Plan 11 B8)."""
+
+    type: Literal["verification_run", "spec_phase"]
+    # The verification run's id, or the spec phase row's id.
+    id: UUID
+    workspace_id: UUID
+    workspace_name: str
+    # The run's plan (shortened) or the Spec Kit feature's name.
+    title: str
+    # verification_run only: what produced it. "manual" = started from the Verify tab.
+    source: Literal["agent_run", "spec_workflow", "manual"] | None = None
+    source_agent_run_id: UUID | None = None
+    spec_workflow_id: UUID | None = None
+    # spec_phase only: the phase waiting for approval.
+    phase: str | None = None
+    updated_at: datetime
+
+
+class ReviewQueueResponse(BaseModel):
+    items: list[ReviewQueueItem]
