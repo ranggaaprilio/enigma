@@ -139,6 +139,19 @@ Rollback: revert the PR. Every migration here is additive (new nullable columns 
 
 **Verify.** Invariants; live E2E: empty-registry workspace → setup run → evidence shows install, Postgres listening, test executed → approve → a normal agent run auto-verifies using the enabled `test` command and B1 starts the `dev` service.
 
+**Live E2E result (2026-12-03, PR #46, OpenSandbox 1.2.1 + `deepseek-v4.1-flash`).** On the throwaway private repo `ranggaaprilio/enigma-e2e-setup` (Node notes app + `docker-compose` Postgres + migration + one `node --test` test), with an empty registry:
+- **Setup run (~5 min):** installed Node 24 and PostgreSQL 16 in user space via mise (no sudo), wrote `mise.toml`, and proposed six commands: install, `postgres` (`custom`/`service`, 5432), migrate, seed, `app` (`dev`/`service`, 3000), test.
+- **Proof:** every step passed without workspace secrets: clean slate (the `/proc/net/tcp` kill), install, Postgres listening, migrate, seed, app listening, test.
+- **Approve (owner):** all six commands enabled, both services running, the app relaunched as the primary (`dev_autostart=true`).
+- **A normal agent run then auto-verified** (B2 default) with the enabled `test` command: passed, run in `review`.
+- **Not exercised:** B1's app start. Auto-verify criteria from a `test` command carry no `observe_port`; B6 derives it from the `dev` command.
+
+Findings from that run:
+1. **Pre-existing bug, fix separately:** `GET /workspaces/{id}/services` can 500 with `uq_workspace_services_builtin` when two requests race to create the built-in row (`WorkspaceServiceManager.list` → `primary_service`); the browser's polling triggers it.
+2. **UI (B7):** a setup run is invisible: the Agent tab lists sessions only and setup runs have none (`AgentTab/RunHistory.tsx` exists but is mounted nowhere).
+3. **UI (B7):** the Preview panel auto-selects a service once; if the entry point is not running yet (the app is being relaunched as primary after approval) it falls back to the first running service with a URL — here Postgres, a non-HTTP port, so the preview shows "Bad Gateway" and never switches back.
+4. **Local recipe:** a host-run backend also needs the preview proxy (`uvicorn app.preview_proxy:app --port 8001`) and the frontend opened on `127.0.0.1` (not `localhost`) with `VITE_API_BASE_URL=http://127.0.0.1:8000`.
+
 **Exit.** A fresh repository reaches a working, human-approved environment with no command typed by a human.
 
 ## B6 — API probes
@@ -170,6 +183,8 @@ Rollback: revert the PR. Every migration here is additive (new nullable columns 
 - [ ] Verify panel: evidence first (the run list and the selected run's evidence), the manual form second and collapsed. A probes table in an observation evidence card: method, path, expected, got, pass/fail, expandable response excerpt. A probe editor (rows of method/path/expected status) in the form.
 - [ ] Setup: a "Set up environment" action (Commands panel empty state and workspace overview) that starts a setup run and links to it; setup verification runs are labelled and their gate copy says "Approve environment".
 - [ ] Commands panel: a "proposed by agent" badge and disabled state for proposals, with a link to the setup run that proposed them.
+- [ ] Setup run visibility (B5 live E2E finding 2): a setup run, which has no session, is listed and its progress (tool calls, status) is visible — e.g. mount `AgentTab/RunHistory.tsx` or show session-less runs in the Agent tab — and the setup proof links back to it.
+- [ ] Preview auto-select (B5 live E2E finding 3): never auto-select a non-HTTP service (a `custom` support service such as Postgres, or a port classified non-web); prefer the entry point and switch to it once it is running if the current selection was only a fallback.
 - [ ] Tests (Vitest + Testing Library) for each new piece; existing `VerificationPanel.test.tsx` stays green.
 
 **Verify.** Invariants; walk the B5 and B6 live flows in the browser.
