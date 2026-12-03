@@ -671,8 +671,12 @@ class CommandService:
             CustomCommand.workspace_id == workspace.id,
             CustomCommand.proposed_by_agent_run_id == agent_run_id,
         )
+        # Row lock: a person enabling this proposal at the same moment either commits first (and
+        # the check below refuses the rewrite) or waits for this transaction to finish.
         existing = await self.session.scalar(
-            mine.where(CustomCommand.role == valid.role, CustomCommand.name == valid.name)
+            mine.where(
+                CustomCommand.role == valid.role, CustomCommand.name == valid.name
+            ).with_for_update()
         )
         if existing is None:
             proposed = list(await self.session.scalars(mine))
