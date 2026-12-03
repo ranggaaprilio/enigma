@@ -108,6 +108,8 @@ class ComposedService:
     capability_url: str | None
     capability_url_rotates: bool
     localhost_url: str | None
+    # web/api/other (`classify_service`): the frontend never auto-opens an `other` service.
+    service_class: ServiceClass = "other"
 
 
 @dataclass(frozen=True)
@@ -174,4 +176,5 @@ class PreviewCompositionService:
             capability_url=data.get("public_url"),
             capability_url_rotates=True,
             localhost_url=localhost_url,
+            service_class=classify_service(command=data.get("command"), port=data.get("port")),
         )

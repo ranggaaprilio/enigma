@@ -518,14 +518,15 @@ class AgentService:
         user_id: UUID,
         limit: int = 20,
         offset: int = 0,
+        *,
+        role: str | None = None,
     ) -> list[AgentRun]:
         workspace = await self._get_workspace(workspace_id, user_id)
+        query = select(AgentRun).where(AgentRun.workspace_id == workspace.id)
+        if role is not None:
+            query = query.where(AgentRun.role == role)
         result = await self.session.execute(
-            select(AgentRun)
-            .where(AgentRun.workspace_id == workspace.id)
-            .order_by(AgentRun.started_at.desc())
-            .offset(offset)
-            .limit(limit)
+            query.order_by(AgentRun.started_at.desc()).offset(offset).limit(limit)
         )
         return list(result.scalars().all())
 

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models import CustomCommand, User, Workspace
+from app.schemas.preview import PreviewCompositionResponse
 from app.services.preview_composition import (
     PreviewCompositionService,
     classify_service,
@@ -257,3 +258,36 @@ async def test_compose_infers_the_builtin_dev_row_as_entry_point_when_nothing_is
     assert entry.role == "dev"
     assert entry.entry_point_source == "inferred"
     assert result.entry_point_service_id == entry.service_id
+
+
+async def test_compose_reports_each_service_class(db_session):
+    """Plan 11 B7: the frontend never auto-selects a service that is not HTTP, and it must not
+    duplicate `classify_service` to know which one that is."""
+    user, workspace = await _make_workspace(db_session)
+    services = (("Web", "vite --host 0.0.0.0", 5173), ("Postgres", "postgres", 5432))
+    for name, command, port in services:
+        db_session.add(
+            CustomCommand(
+                id=uuid4(),
+                workspace_id=workspace.id,
+                name=name,
+                command=command,
+                role="custom",
+                kind="service",
+                port=port,
+                enabled=True,
+            )
+        )
+    await db_session.flush()
+
+    settings = get_settings()
+    manager = WorkspaceServiceManager(db_session, settings, FailingRuntime())
+    result = await PreviewCompositionService(
+        db_session, settings, service_manager=manager
+    ).compose(workspace.id, user.id)
+
+    classes = {service.name: service.service_class for service in result.services}
+    assert classes["Web"] == "web"
+    assert classes["Postgres"] == "other"
+    response = PreviewCompositionResponse.model_validate(result)
+    assert {s.service_class for s in response.services} >= {"web", "other"}
