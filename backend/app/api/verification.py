@@ -106,6 +106,7 @@ async def create_verification_run(
         cwd=payload.cwd,
         timeout=payload.timeout,
         max_iterations=payload.max_iterations,
+        probes=tuple(spec.to_probe() for spec in payload.probes),
     )
     settings = get_settings()
     orch = build_orchestrator(settings)
@@ -151,6 +152,7 @@ async def verify_agent_run(
             test_command=payload.test_command,
             observe_port=payload.observe_port,
             max_iterations=payload.max_iterations,
+            probes=tuple(spec.to_probe() for spec in payload.probes),
         )
     except AgentRunNotFoundError:
         raise HTTPException(

@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, status
@@ -30,7 +30,9 @@ from app.models import (
 )
 from app.services.preview_capability import (
     InvalidPreviewCapabilityError,
+    UnsafePreviewPathError,
     capability_from_host,
+    check_preview_path,
     decode_preview_capability,
     proxy_host_label,
 )
@@ -575,31 +577,6 @@ def _forward_headers(headers, blocked: set[str]) -> dict[str, str]:
         for key, value in headers.items()
         if key.lower() not in blocked
     }
-
-
-class UnsafePreviewPathError(ValueError):
-    """A request path that would climb out of the preview's own prefix."""
-
-
-def check_preview_path(path: str) -> None:
-    """Refuse dot segments, however encoded, and backslashes.
-
-    OpenSandbox serves a preview at ``http://<host>:<execd>/proxy/<port>``: the sandbox's execd
-    control API shares that origin, and the proxy sends execd's access token with every
-    request. A path climbing out of ``/proxy/<port>`` would reach that API, so a preview
-    visitor could run commands in the sandbox. Browsers resolve dot segments before sending,
-    so a real page never needs them.
-    """
-    decoded = path
-    for _ in range(3):  # catch double encoding (%252e -> %2e -> .)
-        unquoted = unquote(decoded)
-        if unquoted == decoded:
-            break
-        decoded = unquoted
-    if "\\" in decoded or any(
-        segment in (".", "..") for segment in decoded.split("/")
-    ):
-        raise UnsafePreviewPathError("dot segments are not allowed in a preview path")
 
 
 def _upstream_url(

@@ -28,6 +28,7 @@ from app.services.verification.orchestrator import (
     VerificationOrchestrator,
     VerificationRunAlreadyActiveError,
 )
+from app.services.verification.probes import Probe
 from app.services.verification.spec_link import DEFAULT_MAX_ITERATIONS, test_command_criteria
 from app.services.worktrees import WorktreeNotFoundError
 
@@ -95,6 +96,7 @@ async def criteria_for_agent_run(
     test_command: str | None = None,
     observe_port: int | None = None,
     max_iterations: int | None = None,
+    probes: tuple[Probe, ...] = (),
 ) -> PlanCriteria:
     """The criteria to verify ``run`` with: the given ones, else derived from its context."""
     try:
@@ -109,12 +111,15 @@ async def criteria_for_agent_run(
             observe_port=observe_port,
             cwd=join_subpath(checkout, workspace.app_root),
             max_iterations=max_iterations or DEFAULT_MAX_ITERATIONS,
+            probes=probes,
         )
     derived = await test_command_criteria(session, workspace, checkout)
     if derived is None:
         raise NoVerificationCriteriaError(NO_CRITERIA)
     overrides = {"observe_port": observe_port, "max_iterations": max_iterations}
-    return replace(derived, **{k: v for k, v in overrides.items() if v is not None})
+    return replace(
+        derived, probes=probes, **{k: v for k, v in overrides.items() if v is not None}
+    )
 
 
 async def create_agent_run_verification(

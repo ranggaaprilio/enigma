@@ -140,9 +140,19 @@ async def test_create_run_returns_202_and_starts_the_loop(db_session, monkeypatc
                 "test_command": "pytest -q",
                 "observe_port": 5173,
                 "max_iterations": 3,
+                "probes": [
+                    {
+                        "method": "POST",
+                        "path": "/users",
+                        "expect_status": 201,
+                        "body": {"name": "ada"},
+                        "headers": {"Authorization": "Bearer key"},
+                    }
+                ],
             },
         )
     assert resp.status_code == 202, resp.text
+    assert "Bearer key" not in resp.text  # probe headers are never returned
     body = resp.json()
     assert body["status"] == "planning"
     assert body["evidence"] == []
@@ -157,9 +167,41 @@ async def test_create_run_returns_202_and_starts_the_loop(db_session, monkeypatc
         "cwd": None,
         "timeout": None,
         "max_iterations": 3,
+        "probes": [
+            {
+                "method": "POST",
+                "path": "/users",
+                "expect_status": 201,
+                "body": {"name": "ada"},
+                "headers": {"Authorization": "Bearer key"},
+                "expect_json_contains": None,
+            }
+        ],
     }
     assert run.created_by == user.id
     assert [str(r) for r in started] == [body["id"]]
+
+
+async def test_create_run_refuses_an_unsafe_probe(db_session, monkeypatch):
+    session, session_maker = db_session
+    user, workspace = await make_user_workspace(session)
+    _patch_deps(monkeypatch, session, session_maker, FakeRuntime())
+    started = _capture_starts(monkeypatch)
+    app.dependency_overrides[auth_module.get_current_user] = await override_get_current_user(
+        user
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/workspaces/{workspace.id}/verification/runs",
+            json={
+                "plan_ref": "spec:1",
+                "test_command": "pytest -q",
+                "probes": [{"method": "POST", "path": "/%2e%2e/command", "expect_status": 200}],
+            },
+        )
+    assert resp.status_code == 422
+    assert started == []
 
 
 async def test_create_run_is_refused_while_draining(db_session, monkeypatch):

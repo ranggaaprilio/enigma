@@ -24,6 +24,7 @@ def test_workflow_create_accepts_optional_verification_criteria() -> None:
         "test_command": "pytest -q",
         "observe_port": 5173,
         "max_iterations": 3,
+        "probes": [],
     }
 
 

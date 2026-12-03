@@ -32,7 +32,7 @@ from uuid import UUID
 
 import structlog
 from httpx import BaseTransport
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.session import async_session_maker
@@ -43,7 +43,15 @@ from app.services.runtime import run_lock as default_run_lock
 from app.services.sandbox import SandboxRuntime, get_sandbox_runtime
 from app.services.verification.app_runner import AppRunner
 from app.services.verification.fixer import FixDeferredError, Fixer, FixRefusedError
-from app.services.verification.observation import observe, record_not_observed
+from app.services.verification.observation import observe, record_not_observed, record_probes
+from app.services.verification.probes import (
+    Probe,
+    dev_command_port,
+    not_probed,
+    probes_from_rows,
+    probes_to_rows,
+    run_probes,
+)
 from app.services.verification.test_runner import run_tests
 
 logger = structlog.get_logger(__name__)
@@ -75,6 +83,8 @@ class PlanCriteria:
     cwd: str | None = None
     timeout: int | None = None
     max_iterations: int = 1
+    # Plan 11 B6: API probes sent to the running app in the observe step.
+    probes: tuple[Probe, ...] = ()
 
 
 class VerificationRunNotFoundError(Exception):
@@ -107,6 +117,7 @@ def criteria_from_row(row: dict, fallback: PlanCriteria) -> PlanCriteria:
         cwd=row.get("cwd"),
         timeout=row.get("timeout"),
         max_iterations=row.get("max_iterations", 1),
+        probes=probes_from_rows(row.get("probes")),
     )
 
 
@@ -117,6 +128,7 @@ def criteria_to_row(criteria: PlanCriteria) -> dict:
         "cwd": criteria.cwd,
         "timeout": criteria.timeout,
         "max_iterations": criteria.max_iterations,
+        "probes": probes_to_rows(criteria.probes),
     }
 
 
@@ -219,8 +231,7 @@ class VerificationOrchestrator:
                 if status == "fixing":
                     return await self._step_fix(session, workspace, run)
                 if status == "observing":
-                    await self._step_observe(session, workspace, run, criteria)
-                    return Step.DONE
+                    return await self._step_observe(session, workspace, run, criteria)
             return Step.CONTINUE
         except Exception:
             # Crash-safety: a non-provider exception that escapes a step (a DB blip, a
@@ -339,9 +350,20 @@ class VerificationOrchestrator:
             if run.status != "fixing" or run.agent_run_id is not None:
                 await session.commit()
                 return Step.CONTINUE
+            # What sent the run to fixing is its newest evidence: a test, or (Plan 11 B6)
+            # failed API probes, which are recorded after the test that passed.
             failing = await session.scalar(
                 select(VerificationEvidence)
-                .where(VerificationEvidence.run_id == run.id, VerificationEvidence.kind == "test")
+                .where(
+                    VerificationEvidence.run_id == run.id,
+                    or_(
+                        VerificationEvidence.kind == "test",
+                        and_(
+                            VerificationEvidence.kind == "observation",
+                            VerificationEvidence.status == "failed",
+                        ),
+                    ),
+                )
                 .order_by(VerificationEvidence.created_at.desc())
                 .limit(1)
             )
@@ -417,40 +439,55 @@ class VerificationOrchestrator:
         workspace: Workspace,
         run: VerificationRun,
         criteria: PlanCriteria,
-    ) -> None:
-        """Start the app if needed, observe it (best effort), then hand off to the human gate.
+    ) -> Step:
+        """Start the app if needed, probe and observe it (best effort), then hand off to the
+        human gate -- or, when API probes fail with iterations left, to the fix agent.
 
         A failed start is evidence (``observation_failed`` with the reason), never a failed run.
         """
         port = criteria.observe_port
-        if port is not None:
-            extra: dict = {}
-            start = None
-            if self.app_runner is not None:
-                start = await self.app_runner.ensure_app(workspace, run, port)
-                extra["app_started"] = start.started
-                if start.outcome == "ready" and start.started:
-                    extra["app_note"] = (
-                        "Enigma started the dev service on the verified checkout; "
-                        "it is left running there."
-                    )
-                elif start.reason:
-                    extra["app_note"] = start.reason
-                if start.displaced:
-                    extra["app_displaced"] = True
-                    extra["app_note"] = (
-                        f"{extra.get('app_note', '')} A dev service running on another "
-                        "checkout was stopped to start this one."
-                    ).strip()
-            if start is not None and start.outcome == "failed":
-                await record_not_observed(
-                    run,
-                    port,
-                    start.reason or "the dev service did not start",
-                    session=session,
-                    extra_detail=extra,
+        probe_port = port
+        if criteria.probes and probe_port is None:
+            # Plan 11 B6: probes need a port; without one, the app's own (the dev command's).
+            probe_port = await dev_command_port(session, workspace)
+            await session.commit()  # hold no connection while the app starts or is probed
+        app_port = port if port is not None else probe_port
+        extra: dict = {}
+        start = None
+        if app_port is not None and self.app_runner is not None:
+            start = await self.app_runner.ensure_app(workspace, run, app_port)
+            extra["app_started"] = start.started
+            if start.outcome == "ready" and start.started:
+                extra["app_note"] = (
+                    "Enigma started the dev service on the verified checkout; "
+                    "it is left running there."
                 )
-            else:
+            elif start.reason:
+                extra["app_note"] = start.reason
+            if start.displaced:
+                extra["app_displaced"] = True
+                extra["app_note"] = (
+                    f"{extra.get('app_note', '')} A dev service running on another "
+                    "checkout was stopped to start this one."
+                ).strip()
+
+        if start is not None and start.outcome == "failed":
+            # One evidence for the page and the probes alike: nothing was there to look at.
+            if criteria.probes:
+                extra["probes"] = []
+            await record_not_observed(
+                run,
+                app_port,
+                start.reason or "the dev service did not start",
+                session=session,
+                extra_detail=extra,
+            )
+        else:
+            if criteria.probes and await self._probe(
+                session, workspace, run, criteria, probe_port, extra
+            ):
+                return Step.CONTINUE  # handed to the fix agent; the page waits for the re-test
+            if port is not None:
                 await observe(
                     workspace,
                     run,
@@ -464,6 +501,53 @@ class VerificationOrchestrator:
         await self._transition(session, run.id, "review", ("observing",))
         await session.commit()
         logger.info("verification_run_review", run_id=str(run.id))
+        return Step.DONE
+
+    async def _probe(
+        self,
+        session: AsyncSession,
+        workspace: Workspace,
+        run: VerificationRun,
+        criteria: PlanCriteria,
+        port: int | None,
+        extra: dict,
+    ) -> bool:
+        """Run the API probes and record them; ``True`` when the run went to ``fixing``.
+
+        Failed probes are treated like a failed test (Plan 11 B6): with iterations left and a
+        fixer, an agent gets to fix the code. ``observation_failed`` never blocks (spec §6).
+        """
+        if port is None:
+            status, detail = not_probed(None, "no port to probe")
+        else:
+            status, detail = await run_probes(
+                workspace,
+                port,
+                criteria.probes,
+                runtime=self.runtime,
+                transport=self.observe_transport,
+            )
+        await record_probes(run, status, {**detail, **extra}, session=session)
+        retries_left = run.iteration < max(1, criteria.max_iterations) - 1
+        if status != "failed" or not retries_left or self.fixer is None:
+            return False
+        # A refused fix sends the run back here (``fixing -> observing``) without spending an
+        # iteration; the reason it was refused (budget, caps, no author) is still true, so
+        # asking again would loop. A refusal ends fixing for the run.
+        fixes = await session.scalars(
+            select(VerificationEvidence.detail).where(
+                VerificationEvidence.run_id == run.id,
+                VerificationEvidence.kind == "fix",
+                VerificationEvidence.status == "error",
+            )
+        )
+        refused = any("agent_run_id" not in (fix or {}) for fix in fixes)
+        await session.commit()
+        if refused:
+            return False
+        moved = await self._transition(session, run.id, "fixing", ("observing",))
+        await session.commit()
+        return moved
 
     async def create_run(
         self,

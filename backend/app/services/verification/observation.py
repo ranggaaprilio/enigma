@@ -142,6 +142,17 @@ async def record_not_observed(
     )
 
 
+async def record_probes(
+    run: VerificationRun,
+    status: str,
+    detail: dict,
+    *,
+    session: AsyncSession | None = None,
+) -> VerificationEvidence:
+    """Record the outcome of the run's API probes as one observation row (Plan 11 B6)."""
+    return await _record(run, status=status, detail=detail, session=session)
+
+
 async def _store_screenshot(
     runtime: SandboxRuntime,
     workspace: Workspace,

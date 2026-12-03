@@ -158,22 +158,34 @@ Findings from that run:
 
 **Context.** For a backend there is no page to look at. What can be observed is how the running service answers. A probe is one HTTP request plus its expectation; Enigma runs it, not the agent, so the result is evidence.
 
-- [ ] `PlanCriteria.probes: tuple[Probe, ...] = ()`; `Probe(method, path, body=None, headers=None, expect_status, expect_json_contains=None)`. Persisted in `criteria` (`criteria_to_row` / `criteria_from_row`; rows without `probes` load as empty). API schemas for `POST /verification/runs`, the agent-run verify endpoint and Spec Kit's workflow `verification` accept the same list. Limits: 20 probes, path must start with `/`, no dot segments, no absolute URLs, methods `GET POST PUT PATCH DELETE`, body ≤ 16 KiB.
-- [ ] Executor in `services/verification/probes.py`: uses the same route as page observation (`runtime.preview_link(workspace, port)` + its `headers`, `httpx`, bounded timeout per probe). Probes run in order and share nothing but the service's own state (so `POST` then `GET` works).
-- [ ] **Security — the preview shares execd's origin and the request carries execd's token** (see Baseline). Three rules, each with a test:
+- [x] `PlanCriteria.probes: tuple[Probe, ...] = ()`; `Probe(method, path, body=None, headers=None, expect_status, expect_json_contains=None)`. Persisted in `criteria` (`criteria_to_row` / `criteria_from_row`; rows without `probes` load as empty). API schemas for `POST /verification/runs`, the agent-run verify endpoint and Spec Kit's workflow `verification` accept the same list. Limits: 20 probes, path must start with `/`, no dot segments, no absolute URLs, methods `GET POST PUT PATCH DELETE`, body ≤ 16 KiB.
+- [x] Executor in `services/verification/probes.py`: uses the same route as page observation (`runtime.preview_link(workspace, port)` + its `headers`, `httpx`, bounded timeout per probe). Probes run in order and share nothing but the service's own state (so `POST` then `GET` works).
+- [x] **Security — the preview shares execd's origin and the request carries execd's token** (see Baseline). Three rules, each with a test:
   1. Build the URL by **appending** the probe path to the preview link's own path (`…/proxy/<port>` + `/users`). Never `url.join(path)`: joining an absolute path replaces `/proxy/<port>` and the request lands on execd's API with its token.
   2. Validate every probe path with `check_preview_path` (encoded and double-encoded dots, backslashes). Move it out of `app/preview_proxy.py` into a module both can import (e.g. `services/preview_capability.py`); do not copy it.
   3. **Never follow redirects** for probes. A tenant app answering `307` to a path outside `/proxy/<port>` would otherwise have Enigma replay a `POST` with the token against execd. A redirect response is recorded as the probe's result.
-- [ ] Daytona: observation sends `link.headers` only, never `link.token`. Check whether a private Daytona preview answers a probe that way; if not, record `observation_failed` with a clear reason rather than guessing, and note the limitation in the docs.
-- [ ] Port: probes need one. Use `criteria.observe_port`; when it is not set, the enabled `role="dev"` command's `port`. Fill `observe_port` the same way where criteria are **derived** (`spec_link.criteria_for_workflow`, `agent_link`'s criteria for an agent run), which today carry none. With no port at all, probes are recorded `observation_failed` ("no port to probe").
-- [ ] Evidence: one `kind="observation"` row; `detail.probes` = per probe `{method, path, expect_status, status, passed, response_excerpt (≤ 2 KiB), error?}`; row status `passed` when all pass, `failed` when any expectation fails, `observation_failed` when the service could not be reached. No new evidence kind.
-- [ ] Loop semantics: a `failed` probe evidence is treated like a failed test — with iterations left the run goes to `fixing`, and the fix prompt carries the failing probes (method, path, expected vs got; excerpt only). `observation_failed` never blocks (spec §6). With both a page and probes, both run.
-- [ ] Redaction: request headers named `authorization`/`cookie` and any header value from the preview link are never stored.
-- [ ] Tests: schema limits; executor with an `httpx` mock transport (pass, wrong status, JSON mismatch, unreachable); orchestrator transitions for each outcome; PR body builder still excludes probe output.
+- [x] Daytona: observation sends `link.headers` only, never `link.token`. Check whether a private Daytona preview answers a probe that way; if not, record `observation_failed` with a clear reason rather than guessing, and note the limitation in the docs. *(Shipped as the conservative rule: a link that carries a token and no headers is not probed. See `AGENTS.md` gotcha 40 and spec §12.)*
+- [x] Port: probes need one. Use `criteria.observe_port`; when it is not set, the enabled `role="dev"` command's `port`. Fill `observe_port` the same way where criteria are **derived** (`spec_link.criteria_for_workflow`, `agent_link`'s criteria for an agent run), which today carry none. With no port at all, probes are recorded `observation_failed` ("no port to probe").
+- [x] Evidence: one `kind="observation"` row; `detail.probes` = per probe `{method, path, expect_status, status, passed, response_excerpt (≤ 2 KiB), error?}`; row status `passed` when all pass, `failed` when any expectation fails, `observation_failed` when the service could not be reached. No new evidence kind.
+- [x] Loop semantics: a `failed` probe evidence is treated like a failed test — with iterations left the run goes to `fixing`, and the fix prompt carries the failing probes (method, path, expected vs got; excerpt only). `observation_failed` never blocks (spec §6). With both a page and probes, both run.
+- [x] Redaction: request headers named `authorization`/`cookie` and any header value from the preview link are never stored.
+- [x] Tests: schema limits; executor with an `httpx` mock transport (pass, wrong status, JSON mismatch, unreachable); orchestrator transitions for each outcome; PR body builder still excludes probe output.
 
 **Verify.** Invariants; live: a small API with Postgres (from B5) and three probes — create, read back, 404 — all pass; break the handler, see the fix loop run.
 
 **Exit.** A backend-only project gets behavioural evidence from the running service.
+
+**Live E2E (2026-12-04, OpenSandbox 1.2.1, `deepseek-v4.1-flash`).** A blank workspace with a stdlib HTTP API as its `role="dev"` command on port 8000 (no Postgres this time), five probes (create, read back, 404, a header echo, a redirect) and no `observe_port`:
+
+- All five passed through execd's real `/proxy/8000`; Enigma started the app itself (B1) on the dev command's port.
+- execd forwards its own `X-Execd-Access-Token` header to the tenant app; the echo came back as `***` in the evidence, and the probe's `Authorization` value appeared nowhere in the run.
+- The `307` was recorded as the probe's result and not followed.
+- With the handler broken (`POST /notes` → 500) and `max_iterations=2`: probes failed 4/5 → `fixing` → one agent run → re-test → probes 5/5 → `review`.
+
+Findings:
+
+1. **Observe uses a running dev service as found.** A first attempt at the broken case probed the old process (still serving the working code) and passed. In the fix loop it worked only because the agent restarted the app itself. A fix on an app without hot reload can therefore be re-probed against stale code.
+2. Review findings fixed before merge: a refused fix looped `observing ↔ fixing`; a tenant `charset=rot13` crashed the executor; no whole-probe deadline; gzip defeated the read cap; an excerpt could close its fence in the fix prompt; Spec Kit's workflow response returned probe header values.
 
 ## B7 — Frontend: probes, setup, proposed commands
 
