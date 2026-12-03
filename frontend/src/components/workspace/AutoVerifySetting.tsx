@@ -64,7 +64,7 @@ export function AutoVerifySetting({
       </label>
       <p className="mt-2 text-xs text-ink/60">
         Runs the workspace's test command after every completed agent run and lets an agent fix
-        failures.
+        failures. On for new workspaces; it does nothing until the workspace has a test command.
       </p>
       {hasTestCommand === false && (
         <p className="mt-1 text-xs text-muted">

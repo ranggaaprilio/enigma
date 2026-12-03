@@ -80,9 +80,9 @@ Rollback: revert the PR. Every migration here is additive (new nullable columns 
 
 **Context.** Plan 9 shipped auto-verify opt-in. The spec says "works" means observed, so a completed run without evidence should be the exception. Auto-verify already does nothing when a workspace has no criteria, so defaulting it on is safe for workspaces without a test command.
 
-- [ ] Red: creating a workspace without the field stores `auto_verify_agent_runs = True`; an explicit `false` is kept; existing rows are untouched.
-- [ ] `WorkspaceCreateRequest` (`schemas/workspaces.py` ~23–35) has no such field today: add an optional `auto_verify_agent_runs` and set `True` when it is absent where the row is built (`services/workspaces.py` ~231, and the team route). Leave the model default (`models/workspace.py` ~101) at `False` so rows created by any other path, and existing rows, do not change. If a column `server_default` change is wanted, it is a separate expand migration — changing a default is not a tightening, but check `tests/test_migration_safety.py` accepts it.
-- [ ] Frontend: the workspace settings toggle reflects the stored value; copy says it runs only when a test command exists.
+- [x] Red: creating a workspace without the field stores `auto_verify_agent_runs = True`; an explicit `false` is kept; existing rows are untouched.
+- [x] `WorkspaceCreateRequest` (`schemas/workspaces.py` ~23–35) has no such field today: add an optional `auto_verify_agent_runs` and set `True` when it is absent where the row is built (`services/workspaces.py` ~231, and the team route). Leave the model default (`models/workspace.py` ~101) at `False` so rows created by any other path, and existing rows, do not change. If a column `server_default` change is wanted, it is a separate expand migration — changing a default is not a tightening, but check `tests/test_migration_safety.py` accepts it.
+- [x] Frontend: the workspace settings toggle reflects the stored value; copy says it runs only when a test command exists.
 
 **Verify.** Invariants.
 

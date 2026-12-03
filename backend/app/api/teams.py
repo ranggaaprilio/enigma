@@ -404,6 +404,7 @@ async def create_team_workspace(
             source=payload.source,
             template_id=payload.template_id,
             runtime=payload.runtime,
+            auto_verify_agent_runs=payload.auto_verify_agent_runs,
         )
     except WorkspaceRuntimeError as exc:
         raise HTTPException(

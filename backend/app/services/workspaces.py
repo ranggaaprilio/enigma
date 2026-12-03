@@ -199,6 +199,7 @@ class SqlAlchemyWorkspaceService:
         source: str = "repository",
         template_id: UUID | None = None,
         runtime: str | None = None,
+        auto_verify_agent_runs: bool = False,
     ) -> Workspace:
         template: WorkspaceTemplate | None = None
         if source == "repository":
@@ -241,6 +242,7 @@ class SqlAlchemyWorkspaceService:
             snapshot=snapshot,
             workspace_path=self.runtime.settings.sandbox_workspace_path,
             status="creating",
+            auto_verify_agent_runs=auto_verify_agent_runs,
         )
 
         self.session.add(workspace)

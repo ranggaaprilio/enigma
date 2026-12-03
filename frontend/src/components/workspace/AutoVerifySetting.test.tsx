@@ -48,6 +48,7 @@ describe("AutoVerifySetting", () => {
     expect(
       screen.getByText(/runs the workspace's test command after every completed agent run/i),
     ).toBeInTheDocument();
+    expect(screen.getByText(/does nothing until the workspace has a test command/i)).toBeInTheDocument();
 
     await userEvent.click(toggle);
 

@@ -29,6 +29,9 @@ class WorkspaceCreateRequest(BaseModel):
     snapshot: str | None = Field(default=None, max_length=255)
     # None = SANDBOX_RUNTIME_DEFAULT (or the other provider when only it is available).
     runtime: Literal["daytona", "opensandbox"] | None = None
+    # Plan 11 B2: new workspaces verify completed agent runs unless told not to. It does nothing
+    # until the workspace has a role="test" command. The model default stays False.
+    auto_verify_agent_runs: bool = True
 
     @field_validator("name", "default_branch")
     @classmethod
