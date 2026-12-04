@@ -299,64 +299,6 @@ class CommandService:
             user_id=str(user_id),
         )
 
-    async def import_commands(
-        self,
-        workspace_id: UUID,
-        user_id: UUID,
-        items: list[dict],
-    ) -> list[CustomCommand]:
-        """Bulk-create registry entries from detection candidates or a preset.
-
-        Each entry is created exactly as a hand-authored one would be — same validation, same
-        audit trail — so an imported command carries no special status afterwards.
-        """
-        workspace = await self._get_workspace(workspace_id, user_id)
-        sort_order = await self._next_sort_order(workspace.id)
-        created: list[CustomCommand] = []
-        for item in items:
-            item_role = item.get("role", "custom")
-            item_kind = item.get("kind")
-            if item_kind is None:
-                item_kind = "service" if item_role == "dev" else "task"
-            custom_command = CustomCommand(
-                workspace_id=workspace.id,
-                name=item["name"],
-                command=item["command"],
-                description=item.get("description"),
-                icon=item.get("icon"),
-                hotkey=item.get("hotkey"),
-                requires_confirmation=bool(item.get("requires_confirmation", False)),
-                role=item_role,
-                kind=item_kind,
-                cwd=item.get("cwd"),
-                port=item.get("port"),
-                enabled=True,
-                timeout_seconds=item.get("timeout_seconds"),
-                sort_order=sort_order,
-            )
-            sort_order += SORT_ORDER_STEP
-            self.session.add(custom_command)
-            created.append(custom_command)
-        await self.session.flush()
-        await self.session.commit()
-        for custom_command in created:
-            await self.session.refresh(custom_command)
-        await AuditLogService(self.session).record(
-            user_id=user_id,
-            workspace_id=workspace.id,
-            action="custom_command_import",
-            target_type="workspace",
-            target_id=workspace.id,
-            metadata={"count": len(created), "names": [row.name for row in created][:20]},
-        )
-        logger.info(
-            "custom_command_import",
-            workspace_id=str(workspace.id),
-            user_id=str(user_id),
-            count=len(created),
-        )
-        return created
-
     async def reorder_commands(
         self,
         workspace_id: UUID,

@@ -176,13 +176,15 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** `services/run_detection.py` guesses run commands from manifests, `services/run_presets.py` offers canned ones, `services/proxy_detection.py` guesses dev-proxy config; `RunConfigurationTab.tsx` is their UI. Track B's Prepare stage replaces guessing with an agent that actually installs, runs and registers commands. **Do not start this step until B3, B4, B5 and B7 are merged** (B7 ships the "Set up environment" action this step points users to), or a new workspace has no way to get commands at all.
 
-- [ ] Inventory the non-UI callers first: `services/workspace_services.py`, `services/workspace_env.py` and `services/preview_composition.py` (`framework_signature`) import `run_detection` (2026-11-28). For each use, either keep a small local helper or replace it with the registered commands; write the choice in the PR.
-- [ ] Delete `run_detection.py`, `run_presets.py`, `proxy_detection.py`, the detect/import/presets endpoints in `api/commands.py` (`detect_run_commands`, `import_run_commands`, `list_run_presets` and the preset apply route), and `tests/test_run_detection.py`, `tests/test_proxy_detection.py`.
-- [ ] Frontend: delete `RunConfigurationTab.tsx` and its test; remove it from `CustomCommandsPanel.tsx`; remove `detectRunCommands`, `importRunCommands`, `listRunPresets`, `applyRunPreset` from `lib/api.ts`. The empty state of the Commands panel points at "Set up environment" (B7).
+- [x] Inventory the non-UI callers first: `services/workspace_services.py`, `services/workspace_env.py` and `services/preview_composition.py` (`framework_signature`) import `run_detection` (2026-11-28). For each use, either keep a small local helper or replace it with the registered commands; write the choice in the PR.
+- [x] Delete `run_detection.py`, `run_presets.py`, `proxy_detection.py`, the detect/import/presets endpoints in `api/commands.py` (`detect_run_commands`, `import_run_commands`, `list_run_presets` and the preset apply route), and `tests/test_run_detection.py`, `tests/test_proxy_detection.py`.
+- [x] Frontend: delete `RunConfigurationTab.tsx` and its test; remove it from `CustomCommandsPanel.tsx`; remove `detectRunCommands`, `importRunCommands`, `listRunPresets`, `applyRunPreset` from `lib/api.ts`. The empty state of the Commands panel points at "Set up environment" (B7).
 
 **Verify.** Invariants; a fresh workspace reaches a passing verification using only a setup run (Track B exit criteria still hold).
 
 **Exit.** Commands come from the setup agent or from a human typing them; no manifest guessing remains.
+
+**Done (2026-12-04).** Inventory: the non-UI callers used only two pure functions, `infer_port` (`workspace_services.py` ×3, `workspace_env.py`, and `verification/setup_proof.py`, a fourth caller added by B5 after this plan was written) and `framework_signature` (`preview_composition.classify_service`, which B7's Preview auto-select reads). Both moved unchanged, with their table, to `services/command_ports.py`: one shared module rather than a local helper per file, because the callers must agree. `proxy_detection.py` had no caller but `run_detection.py`. `CommandService.import_commands` and the `Detect*`/`Import*`/`RunPreset*` schemas went with the routes. Not in the plan: the Run configuration tab was the only UI for `app_root`, so that field moved to the workspace Settings (`AppRootSetting.tsx`). The live check was not repeated: B7's browser check already took a blank workspace to a passing verification through a setup run only, and this step does not touch that path.
 
 ## A9 — Sidebar and landing say what the product is
 

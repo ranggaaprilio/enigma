@@ -27,6 +27,7 @@ from app.models import (
     WorkspaceService,
 )
 from app.models.workspace_service import WORKSPACE_SERVICE_ACTIVE_STATUSES
+from app.services.command_ports import infer_port
 from app.services.env_file import serialize_env
 from app.services.env_templates import (
     EnvPrepareError,
@@ -36,7 +37,6 @@ from app.services.env_templates import (
     strip_templates,
     substitute,
 )
-from app.services.run_detection import infer_port
 from app.services.run_paths import join_subpath
 from app.services.sandbox import SandboxRuntime
 from app.services.workspaces import WorkspaceSecretCipher

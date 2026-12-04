@@ -90,9 +90,6 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | unde
     if (url.includes("/runs")) {
       return Promise.resolve(jsonResponse([]));
     }
-    if (url.includes("/commands/presets")) {
-      return Promise.resolve(jsonResponse([]));
-    }
     if (url.match(/\/commands$/)) {
       return Promise.resolve(jsonResponse([INSTALL, DEV, TEST]));
     }
@@ -512,6 +509,11 @@ describe("CustomCommandsPanel setup runs (Plan 11 B7)", () => {
       return undefined;
     });
     renderInWorkspace();
+
+    // Plan 10 A8: no manifest guessing and no presets; the setup run is the way in.
+    expect(await screen.findByText(/No commands yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Run configuration/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registry" })).not.toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("button", { name: "Set up environment" }));
 
