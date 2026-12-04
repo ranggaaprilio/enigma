@@ -409,6 +409,12 @@ function RunDetail({
             {isSetup && <SetupPill />}
             Updated {formatTime(run.updated_at)}
           </p>
+          {run.auto_approved_reason && (
+            <p className="mt-1 text-xs text-ink/70">
+              Auto-approved: {run.auto_approved_reason}. An agent asked for this and it only adds
+              to the environment, so Enigma enabled it once it was proven.
+            </p>
+          )}
           {isSetup && (
             <p className="mt-1 text-xs text-ink/70">
               Enigma ran the commands a setup run proposed. Approving enables them.{" "}

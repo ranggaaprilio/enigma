@@ -150,7 +150,11 @@ async def start_spec_verification(
 
 
 async def approve_verification_run(
-    session_maker: async_sessionmaker[AsyncSession], run_id: UUID, user_id: UUID
+    session_maker: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    user_id: UUID,
+    *,
+    auto_approved_reason: str | None = None,
 ) -> bool:
     """Approve a run at the human gate; ``True`` iff it moved ``review -> approved``.
 
@@ -164,6 +168,10 @@ async def approve_verification_run(
             await session.commit()
             return False
         run = await session.get(VerificationRun, run_id)
+        if auto_approved_reason is not None:
+            # Plan 12 C3: Enigma approved it, on ``user_id``'s behalf; the row says why.
+            run.auto_approved_reason = auto_approved_reason
+            session.add(run)
         phase = None
         workflow = None
         if run.spec_workflow_id is not None:

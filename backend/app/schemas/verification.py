@@ -98,6 +98,8 @@ class VerificationRunResponse(BaseModel):
     # Plan 11 B5: "setup" = the proof of a setup run's command proposals.
     kind: Literal["change", "setup"] = "change"
     setup_agent_run_id: UUID | None = None
+    # Plan 12 C3: set when Enigma approved the run without a person ("additive").
+    auto_approved_reason: str | None = None
     created_at: datetime
 
     @field_validator("kind", mode="before")

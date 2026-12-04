@@ -35,10 +35,11 @@ import json
 import shlex
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -51,7 +52,9 @@ from app.models import (
     Workspace,
     WorkspaceService,
 )
+from app.services import agent_requests
 from app.services.agent_roles import agent_role
+from app.services.audit import AuditLogService
 from app.services.command_ports import infer_port
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
@@ -401,23 +404,31 @@ async def start_setup_verification(
         return None
     try:
         async with session_maker() as session:
-            # A newer setup proof supersedes an older one still waiting at the gate. Every setup
-            # proof today is started by a person's setup run; Track C's request-started proofs
-            # must neither supersede a person's pending gate nor be keyed into this rule.
-            superseded = list(
-                await session.scalars(
-                    update(VerificationRun)
-                    .where(
-                        VerificationRun.workspace_id == workspace_id,
-                        VerificationRun.kind == "setup",
-                        VerificationRun.status == "review",
-                        VerificationRun.id != verification.id,
+            # A newer setup proof supersedes an older one still waiting at the gate -- among
+            # the proofs of runs a person started. A proof of a run started by an agent request
+            # (Plan 12 C3) neither supersedes a person's pending gate nor is superseded by one.
+            superseded = []
+            if not await agent_requests.is_handler_run(session, agent_run_id):
+                superseded = list(
+                    await session.scalars(
+                        update(VerificationRun)
+                        .where(
+                            VerificationRun.workspace_id == workspace_id,
+                            VerificationRun.kind == "setup",
+                            VerificationRun.status == "review",
+                            VerificationRun.id != verification.id,
+                            or_(
+                                VerificationRun.setup_agent_run_id.is_(None),
+                                VerificationRun.setup_agent_run_id.not_in(
+                                    agent_requests.handler_run_ids()
+                                ),
+                            ),
+                        )
+                        .values(status="rejected")
+                        .returning(VerificationRun.id)
+                        .execution_options(synchronize_session=False)
                     )
-                    .values(status="rejected")
-                    .returning(VerificationRun.id)
-                    .execution_options(synchronize_session=False)
                 )
-            )
             await session.commit()
         for old_id in superseded:
             await stop_setup_services(session_maker, settings, old_id)
@@ -500,6 +511,176 @@ async def enable_setup_proposals(session: AsyncSession, run: VerificationRun) ->
         proposal.enabled = True
         session.add(proposal)
     return len(proposals)
+
+
+# --- a proof started by an agent request (Plan 12 C3) ------------------------------------------
+
+# Proposals Enigma may enable without a person: support services only. "dev" and "test" mean
+# "the app" and "the suite". "install", "migrate" and "seed" are narrower than the plan's
+# "additive" on purpose (security review): the first enabled ``install`` command is spliced into
+# every service launch, where it runs with the workspace's secrets, so an agent-written one is
+# never enabled on an agent's request alone.
+ADDITIVE_ROLES = ("custom",)
+AUTO_APPROVED_ADDITIVE = "additive"
+
+
+@dataclass(frozen=True)
+class ProofOutcome:
+    """How a request's setup proof ended: the request's status and the answer's text."""
+
+    status: str  # fulfilled | refused | failed
+    result: str
+
+
+async def find_setup_proof(session: AsyncSession, agent_run_id: UUID) -> VerificationRun | None:
+    return await session.scalar(
+        select(VerificationRun)
+        .where(
+            VerificationRun.kind == "setup", VerificationRun.setup_agent_run_id == agent_run_id
+        )
+        .order_by(VerificationRun.created_at.desc())
+        .limit(1)
+    )
+
+
+async def _is_additive(session: AsyncSession, proposals: list[CustomCommand]) -> bool:
+    """Whether enabling ``proposals`` only adds to the environment: every one is a support
+    service, none takes the role and name of an enabled command, and none sits on a port an
+    enabled command uses (it would answer in the app's place)."""
+    if not proposals:
+        return False
+    own_ids = {proposal.id for proposal in proposals}
+    enabled = [
+        command
+        for command in await session.scalars(
+            select(CustomCommand).where(
+                CustomCommand.workspace_id == proposals[0].workspace_id,
+                CustomCommand.enabled.is_(True),
+            )
+        )
+        if command.id not in own_ids
+    ]
+    taken_names = {(command.role, command.name) for command in enabled}
+    taken_ports = {port for command in enabled if (port := _service_port(command))}
+    seen_ports: set[int] = set()
+    for proposal in proposals:
+        port = _service_port(proposal)
+        if (
+            proposal.role not in ADDITIVE_ROLES
+            or (proposal.role, proposal.name) in taken_names
+            or port is None
+            or port in taken_ports
+            or port in seen_ports
+        ):
+            return False
+        seen_ports.add(port)
+    return True
+
+
+async def _proof_summary(session: AsyncSession, run: VerificationRun) -> str:
+    """What the proof showed, from Enigma's own evidence: one status line per proposal. Never
+    the devops agent's account of what it did, and never command output: the answer is read by
+    everyone who can open the workspace and goes into a model's prompt, while output stays on
+    the proof's evidence."""
+    evidence = await session.scalars(
+        select(VerificationEvidence).where(
+            VerificationEvidence.run_id == run.id, VerificationEvidence.kind == "setup"
+        )
+    )
+    by_command = {e.detail.get("command_id"): e for e in evidence}
+    lines: list[str] = []
+    for proposal in await _proposals(session, run.setup_agent_run_id):
+        record = by_command.get(str(proposal.id))
+        status = record.status if record is not None else "not run"
+        where = ""
+        if _is_service(proposal) and _service_port(proposal):
+            where = f" on 127.0.0.1:{_service_port(proposal)}"
+        if _is_service(proposal) and status == "passed":
+            status = "listening"
+        lines.append(f"- {proposal.role} '{proposal.name}'{where}: {status}")
+    return "\n".join(lines) or NO_PROPOSALS
+
+
+async def settle_request_proof(
+    session_maker: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    proof_id: UUID,
+    approver_id: UUID,
+) -> ProofOutcome | None:
+    """Apply the approval rule to the proof of a devops run an agent request started.
+
+    ``None`` while there is nothing to settle yet: the proof is still running, or it waits at
+    the gate for a person. A person decides whenever the proof is not plainly additive (a
+    proposal is the app or the suite, or replaces an enabled command), whenever the request's
+    author is not the workspace owner (only the owner may enable commands), and while a person's
+    own setup proof still waits at the gate (the first environment gate stays a person's).
+    """
+    async with session_maker() as session:
+        run = await session.get(VerificationRun, proof_id)
+        if run is None:
+            return ProofOutcome("failed", "The proof of the environment change is gone.")
+        if run.status in ACTIVE_STATUSES:
+            return None
+        summary = await _proof_summary(session, run)
+        if run.status == "approved":
+            return ProofOutcome("fulfilled", f"Provided and enabled:\n{summary}")
+        if run.status == "rejected":
+            return ProofOutcome("refused", f"The environment change was rejected.\n{summary}")
+        if run.status != "review":
+            return ProofOutcome("failed", f"The proof of the environment change failed.\n{summary}")
+
+        blocker = await setup_approval_blocker(session, run)
+        proposals = await _proposals(session, run.setup_agent_run_id)
+        workspace = await session.get(Workspace, run.workspace_id)
+        owner_asked = workspace is not None and workspace.owner_id == approver_id
+        person_waiting = await session.scalar(
+            select(VerificationRun.id)
+            .where(
+                VerificationRun.workspace_id == run.workspace_id,
+                VerificationRun.kind == "setup",
+                VerificationRun.status == "review",
+                VerificationRun.id != run.id,
+                or_(
+                    VerificationRun.setup_agent_run_id.is_(None),
+                    VerificationRun.setup_agent_run_id.not_in(agent_requests.handler_run_ids()),
+                ),
+            )
+            .limit(1)
+        )
+        additive = blocker is None and await _is_additive(session, proposals)
+
+    if blocker is not None:
+        # Nothing a person could approve: close the gate, stop what the proof started.
+        await reject_setup_verification(session_maker, settings, proof_id)
+        return ProofOutcome("refused", f"{blocker}\n{summary}")
+    if not additive or not owner_asked or person_waiting is not None:
+        return None
+
+    from app.services.verification.spec_link import approve_verification_run
+
+    approved = await approve_verification_run(
+        session_maker, proof_id, approver_id, auto_approved_reason=AUTO_APPROVED_ADDITIVE
+    )
+    if approved:
+        async with session_maker() as session:
+            try:
+                await AuditLogService(session).record(
+                    user_id=approver_id,
+                    workspace_id=run.workspace_id,
+                    action="verification_run_auto_approved",
+                    target_type="verification_run",
+                    target_id=proof_id,
+                    metadata={
+                        # Recorded under the request's author (the owner), decided by Enigma.
+                        "actor": "enigma",
+                        "reason": AUTO_APPROVED_ADDITIVE,
+                        "setup_agent_run_id": str(run.setup_agent_run_id),
+                    },
+                )
+            except Exception:
+                logger.exception("setup_proof_auto_approve_audit_failed", run_id=str(proof_id))
+    # Approved here or by a person at the same moment: the next step reads the row.
+    return None
 
 
 async def promote_setup_app(

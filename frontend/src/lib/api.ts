@@ -2618,6 +2618,8 @@ export type VerificationRunResponse = {
   kind?: "change" | "setup";
   /** The setup (devops) agent run whose proposals a setup proof executes. */
   setup_agent_run_id?: string | null;
+  /** Plan 12 C3: set when Enigma approved the run without a person ("additive"). */
+  auto_approved_reason?: string | null;
   created_at: string;
   updated_at: string;
 };

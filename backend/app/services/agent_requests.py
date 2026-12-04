@@ -1,13 +1,13 @@
 """Requests between agent roles: the record behind ``request_help`` (Plan 12 C2).
 
 This module stores a request and lists them. Nothing here acts on one: the orchestrator that
-routes a request to its role and brings the answer back is C3.
+routes a request to its role and brings the answer back is ``services/agent_orchestration.py``.
 
 Who may ask is decided twice. The asker's **profile** names the roles it may ask
 (``AgentRole.request_targets``) and its **row** carries ``allow_requests``, stamped when the run
-was created. A target must also be **routed**: a role with an orchestrator route. ``ROUTED_ROLES``
-is empty until C3 adds ``devops``, so until then no run is offered the tool and no request can be
-left that nobody would handle (one open request per workspace would otherwise block it for good).
+was created. A target must also be **routed**: a role with an orchestrator route. A request to a
+role nobody handles would hold the workspace's one open slot for good, so the tool is offered only
+for routed targets.
 
 A request's ``need`` is text an LLM wrote after reading the repository: it is stored and shown
 as text, and never reaches an audit entry.
@@ -15,10 +15,11 @@ as text, and never reaches an audit entry.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,8 +33,10 @@ from app.services.notifications import NotificationRuntime, notification_runtime
 
 logger = structlog.get_logger(__name__)
 
-# Roles the orchestrator can route a request to. C3 adds "devops"; C4a "qa"; C7 "architect".
-ROUTED_ROLES: frozenset[str] = frozenset()
+# Roles the orchestrator can route a request to: the keys of its route table
+# (services/agent_orchestration.py ``ROUTES``; a test keeps the two equal). C4a adds "qa",
+# C7 "architect".
+ROUTED_ROLES: frozenset[str] = frozenset({"devops"})
 
 ONE_OPEN_REQUEST_INDEX = "uq_agent_requests_one_open_per_workspace"
 OPEN_REQUEST_MESSAGE = "A request is already open in this workspace; end your turn."
@@ -184,3 +187,60 @@ async def list_requests(
         query.order_by(AgentRequest.created_at.desc(), AgentRequest.id).limit(limit)
     )
     return list(result.scalars().all())
+
+
+def handler_run_ids():
+    """Subquery: every agent run that was started to handle a request."""
+    return select(AgentRequest.handler_run_id).where(AgentRequest.handler_run_id.is_not(None))
+
+
+async def is_handler_run(session: AsyncSession, run_id: UUID) -> bool:
+    """Whether ``run_id`` was started by the orchestrator to handle a request."""
+    found = await session.scalar(
+        select(AgentRequest.id).where(AgentRequest.handler_run_id == run_id).limit(1)
+    )
+    return found is not None
+
+
+async def open_request_handled_by(session: AsyncSession, run_id: UUID) -> UUID | None:
+    """The open request ``run_id`` is the handler of, if any."""
+    return await session.scalar(
+        select(AgentRequest.id)
+        .where(
+            AgentRequest.handler_run_id == run_id,
+            AgentRequest.status.in_(OPEN_AGENT_REQUEST_STATUSES),
+        )
+        .limit(1)
+    )
+
+
+async def pending_request_from(session: AsyncSession, run_id: UUID) -> UUID | None:
+    """The request ``run_id`` left that nobody has picked up yet, if any."""
+    return await session.scalar(
+        select(AgentRequest.id)
+        .where(AgentRequest.from_run_id == run_id, AgentRequest.status == "pending")
+        .limit(1)
+    )
+
+
+async def end_session_requests(session: AsyncSession, session_id: UUID) -> list[UUID]:
+    """Before a conversation is deleted: its open request has nowhere to be answered, so it
+    ends ``failed`` with no answer run. Does not commit. Returns the handler runs that were
+    working on those requests, for the caller to stop after its commit."""
+    now = datetime.now(UTC)
+    handler_ids = await session.scalars(
+        update(AgentRequest)
+        .where(
+            AgentRequest.session_id == session_id,
+            AgentRequest.status.in_(OPEN_AGENT_REQUEST_STATUSES),
+        )
+        .values(
+            status="failed",
+            result="The conversation that asked was deleted.",
+            resolved_at=now,
+            answered_at=now,
+        )
+        .returning(AgentRequest.handler_run_id)
+        .execution_options(synchronize_session=False)
+    )
+    return [handler_id for handler_id in handler_ids if handler_id is not None]

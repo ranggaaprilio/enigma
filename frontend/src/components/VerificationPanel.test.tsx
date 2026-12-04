@@ -750,4 +750,31 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(within(evidence).getByText("Install deps")).toBeInTheDocument();
     expect(within(evidence).getByText("uv sync")).toBeInTheDocument();
   });
+
+  it("says when Enigma approved a setup proof without a person", async () => {
+    const proof = run({
+      kind: "setup",
+      status: "approved",
+      auto_approved_reason: "additive",
+      plan_ref: "Setup proof",
+    });
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([proof]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse({ ...proof, evidence: [] });
+      return undefined;
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/verify`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/verify"
+            element={<VerificationPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Auto-approved: additive/)).toBeInTheDocument();
+  });
 });

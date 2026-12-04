@@ -508,9 +508,15 @@ class AgentService:
         agent_session = await self._get_session(
             workspace_id, session_id, user_id, require_drive=True
         )
+        # Plan 12 C3: an open request of this conversation could never be answered, and it
+        # would hold the workspace's one open slot.
+        handler_ids = await agent_requests.end_session_requests(self.session, agent_session.id)
         # ON DELETE SET NULL detaches the runs; their history/events/file-changes survive.
         await self.session.delete(agent_session)
         await self.session.commit()
+        for handler_id in handler_ids:
+            # Nothing waits for a handler whose request just ended.
+            await self.stop_active_run(handler_id)
 
     async def append_turn(
         self,
@@ -1193,15 +1199,51 @@ class AgentService:
 
         if run.status == "completed":
             await self._after_completed(run)
+        else:
+            # Plan 12 C3: a run that asked and then was stopped or failed. Nobody waits for an
+            # answer, but the request must still be ended or it holds the workspace's open slot.
+            await self._hand_over_request(run.id)
 
     async def _after_completed(self, run: AgentRun) -> None:
-        """What a completed run hands over to (Plan 11 B5). Keep the order: role (a setup run
-        is proven, never auto-verified) -> [Track C: a run that ended with a pending request]
-        -> auto-verify."""
+        """What a completed run hands over to. Keep the order: role (a setup run is proven,
+        never auto-verified) -> a pending request (Plan 12 C3) -> auto-verify."""
         if agent_role(run.role or "developer").registers_commands:
-            await self._start_setup_proof(run.id)
+            # A request's handler is proven by the orchestrator, under its approval rule.
+            if not await self._handles_open_request(run.id):
+                await self._start_setup_proof(run.id)
+            return
+        if await self._hand_over_request(run.id):
+            # The run asked another role and its turn ended: it is not finished work, so it
+            # is not verified. The run that continues the conversation is.
             return
         await self._auto_verify(run.id)
+
+    async def _handles_open_request(self, run_id: UUID) -> bool:
+        try:
+            async with self.session_maker() as session:
+                return await agent_requests.open_request_handled_by(session, run_id) is not None
+        except Exception:
+            logger.exception("agent_request_lookup_failed", agent_run_id=str(run_id))
+            return False
+
+    async def _hand_over_request(self, run_id: UUID) -> bool:
+        """Plan 12 C3: give the request this run left to the orchestrator. Never fails the
+        run; ``True`` when there was one."""
+        # Imported here: the orchestrator imports this module (it starts runs).
+        from app.services import agent_orchestration
+
+        try:
+            async with self.session_maker() as session:
+                request_id = await agent_requests.pending_request_from(session, run_id)
+            if request_id is None:
+                return False
+            agent_orchestration.start_request_driver(
+                request_id, self.settings, self.session_maker
+            )
+        except Exception:
+            logger.exception("agent_request_hand_over_failed", agent_run_id=str(run_id))
+            return False
+        return True
 
     async def _start_setup_proof(self, run_id: UUID) -> None:
         """Plan 11 B5: prove a completed setup run's proposals. Never fails the run."""

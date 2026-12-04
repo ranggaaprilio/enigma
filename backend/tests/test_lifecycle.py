@@ -24,6 +24,11 @@ from app.services.commands import CommandService
 from app.services.runtime import InMemoryRunRegistry
 
 
+async def _no_requests(*_args, **_kwargs) -> list:
+    """The lifespan's request pass would read the shared dev database."""
+    return []
+
+
 @pytest.fixture
 def draining(monkeypatch):
     monkeypatch.setattr(lifecycle, "draining", True)
@@ -254,6 +259,7 @@ async def test_lifespan_reconciles_on_startup_and_drains_in_order_on_shutdown(mo
         return lambda: calls.append("sigterm.restore")
 
     monkeypatch.setattr(main_module, "reconcile_interrupted_runs", reconcile)
+    monkeypatch.setattr(main_module, "reconcile_agent_requests", _no_requests)
     monkeypatch.setattr(main_module, "drain_in_flight_runs", drain)
     monkeypatch.setattr(main_module, "close_all", FakeDaytona().close)
     monkeypatch.setattr(main_module, "engine", FakeEngine())
@@ -317,6 +323,7 @@ async def test_lifespan_still_closes_pools_when_the_drain_fails(monkeypatch):
             closed.append("engine")
 
     monkeypatch.setattr(main_module, "reconcile_interrupted_runs", reconcile)
+    monkeypatch.setattr(main_module, "reconcile_agent_requests", _no_requests)
     monkeypatch.setattr(main_module, "drain_in_flight_runs", broken_drain)
     monkeypatch.setattr(main_module, "close_all", FakeDaytona().close)
     monkeypatch.setattr(main_module, "engine", FakeEngine())
