@@ -14,9 +14,10 @@ from openhands.sdk.tool import (
     ToolExecutor,
     register_tool,
 )
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.services.agent_tools import CommandProposal, WorkspaceTools
+from app.services.verification.probes import MAX_PROBES, Probe
 
 
 class OpenHandsToolStoppedError(Exception):
@@ -180,13 +181,46 @@ class RegisterCommandAction(Action):
 class RequestHelpAction(Action):
     """Plan 12 C2: ask another role for something outside this run's job. The turn ends."""
 
-    role: str = Field(description="The role to ask, e.g. 'devops'.", max_length=16)
+    role: str = Field(description="The role to ask: 'devops' or 'qa'.", max_length=16)
     need: str = Field(
         description=(
             "What you need and why, in plain words, e.g. 'Redis on 6379 for the session "
             "cache'. One need per request."
         ),
         max_length=2000,
+    )
+
+
+class ProposedProbe(BaseModel):
+    """One API probe: an HTTP request Enigma sends to the running app, and what it must answer."""
+
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = Field(description="HTTP method.")
+    path: str = Field(
+        description="Path on the app, starting with '/', with any query string.", max_length=2000
+    )
+    expect_status: int = Field(ge=100, le=599, description="The status the app must answer.")
+    body: dict[str, Any] | None = Field(
+        default=None, description="Optional JSON object sent as the request body."
+    )
+    headers: dict[str, str] | None = Field(
+        default=None, description="Optional request headers the app needs."
+    )
+    expect_json_contains: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional JSON object the response body must contain (a subset match).",
+    )
+
+
+class ProposeProbesAction(Action):
+    """Plan 12 C4a: the checks the running app must pass (the QA role only)."""
+
+    probes: list[ProposedProbe] = Field(
+        description=(
+            "Every probe, in the order to send them. Cover what must fail (bad input, a "
+            "missing resource) as well as what must work."
+        ),
+        min_length=1,
+        max_length=MAX_PROBES,
     )
 
 
@@ -334,6 +368,24 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                 # tool calls of the same batch still run: WorkspaceTools refuses them.
                 if conversation is not None:
                     conversation.state.execution_status = ConversationExecutionStatus.FINISHED
+                return DaytonaToolObservation.from_text(text=text)
+            if self.operation == "propose_probes":
+                assert isinstance(action, ProposeProbesAction)
+                text = bridge.execute(
+                    bridge.tools.propose_probes(
+                        tuple(
+                            Probe(
+                                method=probe.method,
+                                path=probe.path,
+                                expect_status=probe.expect_status,
+                                body=probe.body,
+                                headers=probe.headers,
+                                expect_json_contains=probe.expect_json_contains,
+                            )
+                            for probe in action.probes
+                        )
+                    )
+                )
                 return DaytonaToolObservation.from_text(text=text)
             raise RuntimeError(f"Unsupported Daytona tool operation: {self.operation}")
         except Exception as error:
@@ -626,10 +678,11 @@ class RequestHelpTool(ToolDefinition[RequestHelpAction, DaytonaToolObservation])
         return [
             cls(
                 description=(
-                    "Ask another role for something outside your job, such as a service or a "
-                    "system dependency you cannot install (role 'devops'). The request is "
-                    "recorded and your turn ends at once; you are continued later with the "
-                    "answer. Do not work around the need yourself."
+                    "Ask another role for something outside your job: a service or a system "
+                    "dependency you cannot install (role 'devops'), or independent checks of "
+                    "the behaviour you built, as API probes Enigma runs against the app (role "
+                    "'qa'). The request is recorded and your turn ends at once; you are "
+                    "continued later with the answer. Do not work around the need yourself."
                 ),
                 action_type=RequestHelpAction,
                 observation_type=DaytonaToolObservation,
@@ -645,6 +698,41 @@ class RequestHelpTool(ToolDefinition[RequestHelpAction, DaytonaToolObservation])
         ]
 
 
+class ProposeProbesTool(ToolDefinition[ProposeProbesAction, DaytonaToolObservation]):
+    """Offered only to a role that proposes probes (``qa``); see services/agent_roles.py."""
+
+    name = "propose_probes"
+
+    @classmethod
+    def create(
+        cls,
+        conv_state: Any,
+        bridge_id: str,
+    ) -> Sequence["ProposeProbesTool"]:
+        del conv_state
+        return [
+            cls(
+                description=(
+                    "Record the API probes that prove the behaviour you were asked to check. "
+                    "Enigma sends each one to the running app when the work is verified and "
+                    "compares the status (and, if given, the JSON the answer must contain). "
+                    "Call it once with every probe: the list cannot be changed afterwards, "
+                    "and the agent whose work is checked cannot change it either."
+                ),
+                action_type=ProposeProbesAction,
+                observation_type=DaytonaToolObservation,
+                annotations=ToolAnnotations(
+                    title="propose_probes",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=False,
+                ),
+                executor=DaytonaToolExecutor(bridge_id, "propose_probes"),
+            )
+        ]
+
+
 register_tool(ListFilesTool.name, ListFilesTool)
 register_tool(ReadFileTool.name, ReadFileTool)
 register_tool(WriteFileTool.name, WriteFileTool)
@@ -655,3 +743,4 @@ register_tool(GitStatusTool.name, GitStatusTool)
 register_tool(GitDiffTool.name, GitDiffTool)
 register_tool(RegisterCommandTool.name, RegisterCommandTool)
 register_tool(RequestHelpTool.name, RequestHelpTool)
+register_tool(ProposeProbesTool.name, ProposeProbesTool)

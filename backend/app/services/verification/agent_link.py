@@ -30,6 +30,7 @@ from app.services.verification.orchestrator import (
     VerificationRunAlreadyActiveError,
 )
 from app.services.verification.probes import Probe
+from app.services.verification.proposed_probes import proposed_probes_for
 from app.services.verification.spec_link import DEFAULT_MAX_ITERATIONS, test_command_criteria
 from app.services.worktrees import WorktreeNotFoundError
 
@@ -103,7 +104,16 @@ async def criteria_for_agent_run(
     max_iterations: int | None = None,
     probes: tuple[Probe, ...] = (),
 ) -> PlanCriteria:
-    """The criteria to verify ``run`` with: the given ones, else derived from its context."""
+    """The criteria to verify ``run`` with: the given ones, else derived from its context.
+
+    Plan 12 C4a: when the caller gives no probes, the ones the QA role wrote for the run's
+    conversation are used, with who wrote them. Probes the caller gives win.
+    """
+    probes_source = None
+    if not probes:
+        proposed = await proposed_probes_for(session, run.session_id)
+        if proposed is not None:
+            probes, probes_source = proposed.probes, proposed.source
     try:
         checkout, _branch, _id = await resolve_worktree(session, workspace, run.worktree_id)
     except WorktreeNotFoundError:
@@ -117,13 +127,17 @@ async def criteria_for_agent_run(
             cwd=join_subpath(checkout, workspace.app_root),
             max_iterations=max_iterations or DEFAULT_MAX_ITERATIONS,
             probes=probes,
+            probes_source=probes_source,
         )
     derived = await test_command_criteria(session, workspace, checkout)
     if derived is None:
         raise NoVerificationCriteriaError(NO_CRITERIA)
     overrides = {"observe_port": observe_port, "max_iterations": max_iterations}
     return replace(
-        derived, probes=probes, **{k: v for k, v in overrides.items() if v is not None}
+        derived,
+        probes=probes,
+        probes_source=probes_source,
+        **{k: v for k, v in overrides.items() if v is not None},
     )
 
 

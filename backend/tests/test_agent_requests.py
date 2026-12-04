@@ -101,11 +101,11 @@ async def _count(session, workspace_id) -> int:
 def test_the_routed_roles_are_the_orchestrators_routes():
     from app.services import agent_orchestration
 
-    assert agent_requests.ROUTED_ROLES == frozenset(agent_orchestration.ROUTES) == {"devops"}
+    assert agent_requests.ROUTED_ROLES == frozenset(agent_orchestration.ROUTES)
 
 
-def test_only_the_developer_profile_can_ask_and_only_devops():
-    assert agent_role("developer").request_targets == ("devops",)
+def test_only_the_developer_profile_can_ask():
+    assert agent_role("developer").request_targets == ("devops", "qa")
     assert "request_help" in agent_role("developer").tools
     for name in ("devops", "qa", "reviewer"):
         assert agent_role(name).request_targets == ()

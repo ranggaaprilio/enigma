@@ -26,6 +26,22 @@ export function parseProbeResults(value: unknown): VerificationProbeResult[] | n
   });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SOURCE_ROLES: Record<string, string> = { qa: "QA" };
+
+export type ProbeSource = { label: string; agentRunId: string | null };
+
+/** Who wrote the probes when it was not the person who started the run (`detail.probes_source`,
+ * Plan 12 C4a), or `null`. Only a known role is named, and only a UUID becomes a link. */
+export function parseProbeSource(value: unknown): ProbeSource | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Record<string, unknown>;
+  const label = typeof row.role === "string" ? SOURCE_ROLES[row.role] : undefined;
+  if (!label) return null;
+  const runId = typeof row.agent_run_id === "string" ? row.agent_run_id : "";
+  return { label, agentRunId: UUID_RE.test(runId) ? runId : null };
+}
+
 /** What Enigma asked the running app and what it answered. The excerpt is the tenant app's own
  * text: it is only ever rendered as text. */
 export function ProbeEvidence({ probes }: { probes: VerificationProbeResult[] }) {

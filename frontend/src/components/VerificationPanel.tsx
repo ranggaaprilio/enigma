@@ -21,7 +21,11 @@ import { Link, useInRouterContext } from "react-router";
 import { usePermissions } from "../auth/permissions";
 import { AgentRunLink } from "./AgentRunLink";
 import { ProbeEditor, probesFromDrafts, type ProbeDraft } from "./verification/ProbeEditor";
-import { ProbeEvidence, parseProbeResults } from "./verification/ProbeEvidence";
+import {
+  ProbeEvidence,
+  parseProbeResults,
+  parseProbeSource,
+} from "./verification/ProbeEvidence";
 
 /** Runs in these statuses are still moving; the panel polls the selected one. */
 const ACTIVE_STATUSES: ReadonlySet<VerificationRunStatus> = new Set([
@@ -490,6 +494,7 @@ function EvidenceCard({
   const agentStatus = stringField(d, "agent_status");
   // A row with a `probes` key is the API probes; one without is the page.
   const probes = evidence.kind === "observation" ? parseProbeResults(d.probes) : null;
+  const probeSource = probes ? parseProbeSource(d.probes_source) : null;
   const title = probes
     ? "API probes"
     : evidence.kind === "setup"
@@ -511,6 +516,17 @@ function EvidenceCard({
         {probes && typeof d.passed === "number" && typeof d.total === "number" && (
           <p>
             {d.passed} of {d.total} passed
+          </p>
+        )}
+        {probeSource && (
+          <p className="text-xs text-ink/70">
+            Written by the {probeSource.label} role
+            {probeSource.agentRunId && (
+              <>
+                {" · "}
+                <AgentRunLink runId={probeSource.agentRunId}>its run</AgentRunLink>
+              </>
+            )}
           </p>
         )}
         {probes && probes.length > 0 && <ProbeEvidence probes={probes} />}

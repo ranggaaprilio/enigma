@@ -310,3 +310,30 @@ async def test_a_refused_fix_for_failed_probes_reaches_the_gate_instead_of_loopi
         assert [ev.status for ev in probes] == ["failed", "failed"]
     finally:
         await _cleanup(maker, workspace, user_id)
+
+
+async def test_the_evidence_says_who_wrote_the_probes(maker) -> None:
+    """Plan 12 C4a: probes the QA role wrote carry their source into the evidence."""
+    source = {"role": "qa", "request_id": "req-1", "agent_run_id": "run-1"}
+    workspace, run, user_id = await _seed_with_criteria(
+        maker, "testing", _criteria(probes_source=source)
+    )
+    try:
+        await _orchestrator(maker, App()).drive(run.id)
+
+        probes, pages = _observations(await _evidence(maker, run.id))
+        assert probes[0].detail["probes_source"] == source
+        assert "probes_source" not in pages[0].detail
+    finally:
+        await _cleanup(maker, workspace, user_id)
+
+
+async def test_probes_a_person_gave_have_no_source(maker) -> None:
+    workspace, run, user_id = await _seed_with_criteria(maker, "testing", _criteria())
+    try:
+        await _orchestrator(maker, App()).drive(run.id)
+
+        probes, _ = _observations(await _evidence(maker, run.id))
+        assert "probes_source" not in probes[0].detail
+    finally:
+        await _cleanup(maker, workspace, user_id)

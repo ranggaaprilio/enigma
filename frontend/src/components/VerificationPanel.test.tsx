@@ -638,6 +638,57 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(screen.getByText("New verification run").closest("details")).toHaveAttribute("open");
   });
 
+  it("says who wrote the probes and links to that run", async () => {
+    const qaRun = "9b2f6c1e-4a3d-4e8f-9c0a-1b2c3d4e5f60";
+    const written = {
+      ...PROBES,
+      detail: {
+        ...PROBES.detail,
+        probes_source: { role: "qa", request_id: "r", agent_run_id: qaRun },
+      },
+    };
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [written] }));
+      return undefined;
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/verify`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/verify"
+            element={<VerificationPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Written by the QA role/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "its run" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${qaRun}`,
+    );
+  });
+
+  it.each([
+    ["an unknown role", { role: "<b>root</b>", agent_run_id: "x" }],
+    ["no source", undefined],
+    ["a malformed source", "qa"],
+  ])("names no author for %s", async (_name, source) => {
+    const evidence = { ...PROBES, detail: { ...PROBES.detail, probes_source: source } };
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [evidence] }));
+      return undefined;
+    });
+
+    render(<VerificationPanel workspace={workspace} />);
+
+    await screen.findByRole("table", { name: "API probes" });
+    expect(screen.queryByText(/Written by/)).toBeNull();
+  });
+
   it("renders API probes as a table with what the app answered", async () => {
     stubFetch((url) => {
       if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);

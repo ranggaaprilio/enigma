@@ -60,7 +60,9 @@ BASE_TOOL_NAMES = (
 REGISTER_COMMAND = "register_command"
 # Plan 12 C2: leave a request for another role; the turn ends.
 REQUEST_HELP = "request_help"
-ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND, REQUEST_HELP)
+# Plan 12 C4a: the QA role writes the API probes a conversation's work is verified with.
+PROPOSE_PROBES = "propose_probes"
+ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND, REQUEST_HELP, PROPOSE_PROBES)
 
 # Advisory first words for a setup run (see the module docstring): never a boundary.
 SETUP_ADVISORY_REFUSED = frozenset(
@@ -95,6 +97,9 @@ QA_PREAMBLE = """You are the QA role. You check behaviour; you do not change the
 - Read the code and the task to learn what the change must do, then decide how to check it.
 - You can list, read and search files and run commands such as the test suite.
 - You cannot write or patch files. Do not change files through a command either.
+- When you are asked to write checks, record them with the propose_probes tool: each probe is
+  one HTTP request Enigma sends to the running app, with the status it must answer. Call it
+  once, with every probe; the list cannot be changed afterwards.
 - Report what you checked, what passed and what failed, with the command and its output.
 
 Task:"""
@@ -135,6 +140,11 @@ class AgentRole:
         """Plan 11 B4: proposes commands (disabled until a setup proof is approved)."""
         return REGISTER_COMMAND in self.tools
 
+    @property
+    def proposes_probes(self) -> bool:
+        """Plan 12 C4a: writes the probes a conversation's work is verified with."""
+        return PROPOSE_PROBES in self.tools
+
 
 _ROLES: dict[str, AgentRole] = {
     "developer": AgentRole(
@@ -144,8 +154,8 @@ _ROLES: dict[str, AgentRole] = {
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
         tools=(*BASE_TOOL_NAMES, REQUEST_HELP),
         auto_verify=True,
-        # C4a adds "qa", C7 adds "architect".
-        request_targets=("devops",),
+        # C7 adds "architect".
+        request_targets=("devops", "qa"),
     ),
     "devops": AgentRole(
         name="devops",
@@ -155,13 +165,12 @@ _ROLES: dict[str, AgentRole] = {
         tools=(*BASE_TOOL_NAMES, REGISTER_COMMAND),
         requires_tools=True,
     ),
-    # propose_probes joins in C4a.
     "qa": AgentRole(
         name="qa",
         raw_shell=False,
         preamble=QA_PREAMBLE,
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
-        tools=("list_files", "read_file", "run_command", "search_code"),
+        tools=("list_files", "read_file", "run_command", "search_code", PROPOSE_PROBES),
         system_only=True,
         requires_tools=True,
     ),

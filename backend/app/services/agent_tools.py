@@ -132,6 +132,10 @@ CommandRegistrar = Callable[[CommandProposal], Awaitable[str]]
 HelpRequester = Callable[[str, str], Awaitable[str]]
 REQUEST_OPEN_MESSAGE = "A request is open; end your turn."
 
+# Plan 12 C4a: the same shape for propose_probes. It stores the probes (``Probe`` objects from
+# services/verification/probes.py) on the conversation the run was asked to write checks for.
+ProbeProposer = Callable[[tuple], Awaitable[str]]
+
 
 class WorkspaceTools:
     def __init__(
@@ -148,6 +152,7 @@ class WorkspaceTools:
         command_registrar: CommandRegistrar | None = None,
         allowed_tools: frozenset[str] | None = None,
         help_requester: HelpRequester | None = None,
+        probe_proposer: ProbeProposer | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -179,6 +184,8 @@ class WorkspaceTools:
         # refused, so an agent that keeps going cannot act while it is supposed to wait.
         self.help_requester = help_requester
         self.request_open = False
+        # Plan 12 C4a: set only for a role that proposes probes (services/agent_roles.py).
+        self.probe_proposer = probe_proposer
 
     def _require_tool(self, name: str) -> None:
         if self.request_open:
@@ -544,6 +551,12 @@ class WorkspaceTools:
         text = await self.help_requester(role, need)
         self.request_open = True
         return text
+
+    async def propose_probes(self, probes: tuple) -> str:
+        self._require_tool("propose_probes")
+        if self.probe_proposer is None:
+            raise WorkspaceToolError("propose_probes is not available to this run")
+        return await self.probe_proposer(tuple(probes))
 
     def _setup_command(self, command: str) -> str:
         """A setup run's command, executed as the raw string (Plan 11 B3).
