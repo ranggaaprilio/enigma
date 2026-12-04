@@ -39,6 +39,8 @@ class FakeWorkspaceTools:
         self.command_registrar = None
         # Plan 12 C1: no role tool set = every workspace tool.
         self.allowed_tools = None
+        # Plan 12 C2: no requester = request_help is not offered.
+        self.help_requester = None
         self.list_calls: list[tuple[str | None, int]] = []
         self.command_calls: list[str] = []
 

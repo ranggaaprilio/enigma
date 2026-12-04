@@ -15,17 +15,19 @@ from app.core.metrics import agent_runs_created_total
 from app.core.middleware import websocket_context
 from app.core.security import verify_session_token
 from app.db.session import async_session_maker, get_db_session
-from app.models import AgentEvent, AgentFileChange, AgentRun, User
+from app.models import AgentEvent, AgentFileChange, AgentRequest, AgentRun, User
 from app.schemas.agents import (
     AgentEventResponse,
     AgentFileChangeListResponse,
     AgentFileChangeResponse,
+    AgentRequestResponse,
     AgentRunCreateRequest,
     AgentRunDetailResponse,
     AgentRunResponse,
     AgentRunRole,
     SetupRunCreateRequest,
 )
+from app.services import agent_requests
 from app.services.access import WorkspaceAccessDeniedError, can_drive, require_workspace_access
 from app.services.agents import (
     ACTIVE_RUN_STATUSES,
@@ -83,6 +85,7 @@ class AgentServiceProtocol(Protocol):
         worktree_id: UUID | None = None,
         *,
         role: str = "developer",
+        allow_requests: bool = False,
     ) -> AgentRun: ...
 
     async def list_runs(
@@ -196,7 +199,14 @@ async def create_agent_run(
     worktree_service: WorktreeService = WORKTREE_SERVICE_DEP,
 ) -> AgentRun:
     return await _start_run(
-        workspace_id, payload.prompt, payload.worktree_id, current_user, service, worktree_service
+        workspace_id,
+        payload.prompt,
+        payload.worktree_id,
+        current_user,
+        service,
+        worktree_service,
+        # Plan 12 C2: a person's run may ask another role (the tool also needs a conversation).
+        allow_requests=True,
     )
 
 
@@ -249,6 +259,7 @@ async def _start_run(
     worktree_service: WorktreeService,
     *,
     role: str = "developer",
+    allow_requests: bool = False,
 ) -> AgentRun:
     try:
         working_dir: str | None = None
@@ -264,6 +275,7 @@ async def _start_run(
             working_dir=working_dir,
             worktree_id=worktree_id,
             role=role,
+            allow_requests=allow_requests,
         )
         agent_runs_created_total.inc()
         return run
@@ -299,6 +311,29 @@ async def _start_run(
         ) from None
     except AgentRoleRefusedError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
+
+
+@router.get("/requests", response_model=list[AgentRequestResponse])
+async def list_agent_requests(
+    workspace_id: UUID,
+    session_id: UUID | None = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    current_user: User = CURRENT_USER_DEP,
+    session: AsyncSession = DB_SESSION_DEP,
+) -> list[AgentRequest]:
+    """Plan 12 C2: what one role asked of another in this workspace, newest first. Anyone who
+    can open the workspace can read them; the list is the source of truth behind the
+    ``agent_request`` hints on the notification stream."""
+    try:
+        await require_workspace_access(session, workspace_id, current_user.id)
+    except WorkspaceNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace not found",
+        ) from None
+    return await agent_requests.list_requests(
+        session, workspace_id, session_id=session_id, limit=limit
+    )
 
 
 @router.get("/runs", response_model=list[AgentRunResponse])

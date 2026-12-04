@@ -3,6 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -145,6 +146,11 @@ class AgentRun(Base):
     # commands run raw in the sandbox shell. The run task reads it from the row.
     role: Mapped[str] = mapped_column(
         String(16), nullable=False, default="developer", server_default="developer"
+    )
+    # Plan 12 C2: whether this run may leave a request for another role (request_help). Decided
+    # when the run is created, by who starts it; it can only withhold a tool the profile grants.
+    allow_requests: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     # The six queue/ownership columns of Epics 02 and 04 are unmapped since Plan 13 step D2;
     # Track A's contract migration drops them.

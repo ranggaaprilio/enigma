@@ -192,6 +192,8 @@ class Settings(BaseSettings):
     # is kept. ~4 chars/token, so 24k chars ≈ 6k tokens.
     agent_session_context_char_budget: int = 24_000
     agent_session_context_per_turn_char_cap: int = 8_000
+    # Plan 12 C2: how many requests to other roles one conversation may leave (request_help).
+    agent_requests_per_session: int = Field(default=5, ge=0)
     # Optional per-provider/model pricing overrides (USD per 1M tokens), merged over the
     # defaults in app.core.pricing. Accepts a JSON string via the MODEL_PRICING_OVERRIDES env
     # var, e.g. {"openai": {"gpt-4.1-mini": {"input_per_1m": 0.4, "output_per_1m": 1.6}}}.

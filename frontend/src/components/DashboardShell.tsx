@@ -219,7 +219,10 @@ export function NotificationBell({
     },
     onMessage: (event) => {
       try {
-        const notification = JSON.parse(event.data) as NotificationResponse;
+        const notification = JSON.parse(event.data) as NotificationResponse & { hint?: string };
+        // A hint says "something changed, refetch it" (e.g. an agent request); it is not a
+        // notification and has none of its fields.
+        if (notification.hint) return;
         setNotifications((current) => [
           notification,
           ...current.filter((item) => item.id !== notification.id),

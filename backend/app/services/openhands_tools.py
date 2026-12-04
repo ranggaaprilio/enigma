@@ -5,6 +5,7 @@ from concurrent.futures import Future
 from typing import Any, Literal
 from uuid import uuid4
 
+from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.tool import (
     Action,
     Observation,
@@ -176,6 +177,19 @@ class RegisterCommandAction(Action):
     )
 
 
+class RequestHelpAction(Action):
+    """Plan 12 C2: ask another role for something outside this run's job. The turn ends."""
+
+    role: str = Field(description="The role to ask, e.g. 'devops'.", max_length=16)
+    need: str = Field(
+        description=(
+            "What you need and why, in plain words, e.g. 'Redis on 6379 for the session "
+            "cache'. One need per request."
+        ),
+        max_length=2000,
+    )
+
+
 class DaytonaToolObservation(Observation):
     path: str | None = None
     exit_code: int | None = None
@@ -199,7 +213,6 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
         action: Action,
         conversation: Any | None = None,
     ) -> DaytonaToolObservation:
-        del conversation
         bridge = get_daytona_bridge(self.bridge_id)
         try:
             if self.operation == "list_files":
@@ -309,6 +322,18 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                         )
                     )
                 )
+                return DaytonaToolObservation.from_text(text=text)
+            if self.operation == "request_help":
+                assert isinstance(action, RequestHelpAction)
+                text = bridge.execute(bridge.tools.request_help(action.role, action.need))
+                # The request is recorded: end the conversation as *finished*, so the run
+                # completes (only a completed run reaches the hand-over) instead of being
+                # stopped. The SDK finishes only on its own FinishTool or a text reply, and
+                # ``pause()`` would deadlock here (the step holds the state lock) and yields
+                # ``paused``; a tool may set the state while the step holds that lock. Other
+                # tool calls of the same batch still run: WorkspaceTools refuses them.
+                if conversation is not None:
+                    conversation.state.execution_status = ConversationExecutionStatus.FINISHED
                 return DaytonaToolObservation.from_text(text=text)
             raise RuntimeError(f"Unsupported Daytona tool operation: {self.operation}")
         except Exception as error:
@@ -586,6 +611,40 @@ class RegisterCommandTool(ToolDefinition[RegisterCommandAction, DaytonaToolObser
         ]
 
 
+class RequestHelpTool(ToolDefinition[RequestHelpAction, DaytonaToolObservation]):
+    """Offered only to a run that may ask (services/agent_requests.py ``may_ask``)."""
+
+    name = "request_help"
+
+    @classmethod
+    def create(
+        cls,
+        conv_state: Any,
+        bridge_id: str,
+    ) -> Sequence["RequestHelpTool"]:
+        del conv_state
+        return [
+            cls(
+                description=(
+                    "Ask another role for something outside your job, such as a service or a "
+                    "system dependency you cannot install (role 'devops'). The request is "
+                    "recorded and your turn ends at once; you are continued later with the "
+                    "answer. Do not work around the need yourself."
+                ),
+                action_type=RequestHelpAction,
+                observation_type=DaytonaToolObservation,
+                annotations=ToolAnnotations(
+                    title="request_help",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=False,
+                ),
+                executor=DaytonaToolExecutor(bridge_id, "request_help"),
+            )
+        ]
+
+
 register_tool(ListFilesTool.name, ListFilesTool)
 register_tool(ReadFileTool.name, ReadFileTool)
 register_tool(WriteFileTool.name, WriteFileTool)
@@ -595,3 +654,4 @@ register_tool(SearchCodeTool.name, SearchCodeTool)
 register_tool(GitStatusTool.name, GitStatusTool)
 register_tool(GitDiffTool.name, GitDiffTool)
 register_tool(RegisterCommandTool.name, RegisterCommandTool)
+register_tool(RequestHelpTool.name, RequestHelpTool)

@@ -16,7 +16,7 @@ from openhands.sdk.event import (
 from openhands.sdk.llm.message import TextContent
 
 from app.services.agent_providers import AgentProvider, ProviderEvent
-from app.services.agent_roles import ALL_TOOL_NAMES, REGISTER_COMMAND
+from app.services.agent_roles import ALL_TOOL_NAMES, REGISTER_COMMAND, REQUEST_HELP
 from app.services.agent_tools import WorkspaceTools
 from app.services.openhands_tools import (
     DaytonaToolBridge,
@@ -65,12 +65,14 @@ def sanitize_metadata(value: Any, key: str | None = None) -> Any:
 
 def agent_tool_specs(tools: WorkspaceTools, bridge_id: str) -> list[Tool]:
     """The run's tool list: the tools its role's profile names (Plan 12 C1; every workspace tool
-    when the tools carry no set), and ``register_command`` only with a registrar (Plan 11 B4)."""
+    when the tools carry no set). ``register_command`` needs a registrar (Plan 11 B4) and
+    ``request_help`` a requester (Plan 12 C2): each is set only for a run that may use it."""
     allowed = tools.allowed_tools if tools.allowed_tools is not None else frozenset(ALL_TOOL_NAMES)
+    callbacks = {REGISTER_COMMAND: tools.command_registrar, REQUEST_HELP: tools.help_requester}
     names = [
         name
         for name in ALL_TOOL_NAMES
-        if name in allowed and (name != REGISTER_COMMAND or tools.command_registrar is not None)
+        if name in allowed and (name not in callbacks or callbacks[name] is not None)
     ]
     return [Tool(name=name, params={"bridge_id": bridge_id}) for name in names]
 
