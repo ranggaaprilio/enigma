@@ -202,16 +202,18 @@ Rollback for every step except A10: revert the PR. Nothing is dropped from the d
 
 **Context.** A1–A8 left tables no code reads. Dropping them is a contract step: it ships only after a release containing the code removal is live everywhere (AGENTS.md gotcha 25).
 
-- [ ] Confirm the release with A2, A4, A6, A7 is deployed; if any is not merged, leave its table out of this migration.
-- [ ] One migration `NNNN_drop_cut_feature_tables.py` (`revision` = filename stem) with a `# contract: <why>` comment line (the guard looks for the marker anywhere in the file, `tests/test_migration_safety.py` `CONTRACT_MARKER`; write one line per dropped object anyway, for the reader): drop `comments`, `editor_sessions`, `workspace_preview_aliases`, `service_diagnostics`, and the two `workspaces` columns (editor alias, `preview_alias_enabled`). If Track D step D2 has been live for a release, the same migration drops the queue columns it orphaned: `enqueued_at`, `claimed_at`, `worker_id`, `lease_expires_at` on `agent_runs` and `command_runs` (and any partial index on them). This step is the only contract migration across all tracks. `downgrade()` recreates the empty tables/columns.
-- [ ] `tests/test_migration_safety.py` passes **because of the markers**, not because the guard was edited.
-- [ ] `AGENTS.md`: migration count and head.
+- [x] Confirm the release with A2, A4, A6, A7 is deployed; if any is not merged, leave its table out of this migration.
+- [x] One migration `NNNN_drop_cut_feature_tables.py` (`revision` = filename stem) with a `# contract: <why>` comment line (the guard looks for the marker anywhere in the file, `tests/test_migration_safety.py` `CONTRACT_MARKER`; write one line per dropped object anyway, for the reader): drop `comments`, `editor_sessions`, `workspace_preview_aliases`, `service_diagnostics`, and the two `workspaces` columns (editor alias, `preview_alias_enabled`). If Track D step D2 has been live for a release, the same migration drops the queue columns it orphaned: `enqueued_at`, `claimed_at`, `worker_id`, `lease_expires_at` on `agent_runs` and `command_runs` (and any partial index on them). This step is the only contract migration across all tracks. `downgrade()` recreates the empty tables/columns.
+- [x] `tests/test_migration_safety.py` passes **because of the markers**, not because the guard was edited.
+- [x] `AGENTS.md`: migration count and head.
 
 **Verify.** `uv run alembic upgrade head` on a copy of real data (`./scripts/backup_db.sh`, then the `./scripts/restore_db.sh <dump> --drop-after` pattern), `uv run alembic downgrade -1`, upgrade again; invariants.
 
 **Rollback.** `downgrade` restores structure, not data. Take a `./scripts/backup_db.sh` dump before deploying.
 
 **Exit.** No orphan tables; schema matches the models.
+
+**Done (2026-12-04), `0049_drop_cut_feature_tables`.** Deviations from the text above: (1) **No release contains the cuts**: the only tag is `v0.1.0`, cut before A1. The step ran anyway because there is no deployment besides local development, so no older replica can still read these objects; an installation that does run an older build must deploy the code from `main` first and this migration afterwards. (2) **Six queue columns, not four**: `heartbeat_at` and `attempt` were orphaned by D2 as well and are dropped with the others on `agent_runs` and `command_runs`; no index covered any of them. (3) `uq_workspaces_editor_alias` goes with its column. Verified on a restored copy of the dev database: upgrade, downgrade, upgrade; row counts of kept tables unchanged; after the downgrade the schema equals the one before, apart from column order. `tests/test_schema_matches_models.py` is new and is what the exit criterion now rests on.
 
 ---
 
