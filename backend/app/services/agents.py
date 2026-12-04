@@ -67,7 +67,12 @@ class AgentConfigurationError(Exception):
     pass
 
 
-class SetupRunRefusedError(Exception):
+class AgentRoleRefusedError(Exception):
+    """A run of this role cannot start: the role has no profile, only Enigma may start it, or
+    this configuration cannot run it (HTTP 409)."""
+
+
+class SetupRunRefusedError(AgentRoleRefusedError):
     """A setup (``role="devops"``) run cannot start under this configuration (HTTP 409)."""
 
 
@@ -247,9 +252,20 @@ class AgentService:
         session_id: UUID | None = None,
         *,
         role: str = "developer",
+        started_by_system: bool = False,
     ) -> AgentRun:
         lifecycle.ensure_accepting_work()
-        run_role = agent_role(role)
+        # Plan 12 C1: a role is what its profile says. No profile (an unknown name, or the
+        # reserved ``architect`` before C7) and a system-only role asked for by a caller are
+        # refused before anything is read, spent or written.
+        try:
+            run_role = agent_role(role)
+        except ValueError as error:
+            raise AgentRoleRefusedError(str(error)) from None
+        if run_role.system_only and not started_by_system:
+            raise AgentRoleRefusedError(
+                f"A {run_role.name} run is started by Enigma, not on request."
+            )
         workspace = await self._get_workspace(workspace_id, user_id, require_drive=True)
         # Plan 11 B3: the operator can turn setup runs off; an allowlist is the operator's closed
         # command set, which a setup run's raw shell commands would void. Both are refused
@@ -287,9 +303,12 @@ class AgentService:
             provider = await provider_for_run(self.session, self.settings)
             # Plan 11 B4: only the OpenHands provider has the tools (register_command) a setup
             # run needs; mock and openai would run it without them.
-            if run_role.registers_commands and provider.provider_name != "openhands":
-                raise SetupRunRefusedError(
-                    "Setup runs need the OpenHands provider (an OpenAI-compatible LLM "
+            # Plan 12 C1: the same holds for every role that is useless without its tools.
+            if run_role.requires_tools and provider.provider_name != "openhands":
+                refusal = SetupRunRefusedError if run_role.raw_shell else AgentRoleRefusedError
+                label = "Setup runs need" if run_role.raw_shell else f"A {run_role.name} run needs"
+                raise refusal(
+                    f"{label} the OpenHands provider (an OpenAI-compatible LLM "
                     "configured under Settings); this installation resolves "
                     f"'{provider.provider_name}'."
                 )
@@ -902,6 +921,7 @@ class AgentService:
                         if run_role.registers_commands
                         else None
                     ),
+                    allowed_tools=frozenset(run_role.tools),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -1141,7 +1161,7 @@ class AgentService:
         """What a completed run hands over to (Plan 11 B5). Keep the order: role (a setup run
         is proven, never auto-verified) -> [Track C: a run that ended with a pending request]
         -> auto-verify."""
-        if run.role == "devops":
+        if agent_role(run.role or "developer").registers_commands:
             await self._start_setup_proof(run.id)
             return
         await self._auto_verify(run.id)

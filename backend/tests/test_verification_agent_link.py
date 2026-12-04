@@ -272,3 +272,19 @@ async def test_runs_can_be_filtered_by_their_source_agent_run(db_session, monkey
     assert resp.json()[0]["source_agent_run_id"] == str(agent_run.id)
     ids = (await session.scalars(select(VerificationRun.id))).all()
     assert other.id in ids
+
+
+@pytest.mark.parametrize("role", ["devops", "qa", "reviewer"])
+async def test_only_a_developer_run_can_be_verified(db_session, monkeypatch, role):
+    # Plan 12 C1: the role's profile decides (services/agent_roles.py ``auto_verify``).
+    session, user, workspace, started = await _setup(db_session, monkeypatch)
+    await _test_command(session, workspace)
+    agent_run = await _agent_run(session, workspace, user)
+    agent_run.role = role
+    await session.flush()
+
+    resp = await _verify(workspace.id, agent_run.id)
+
+    assert resp.status_code == 409, resp.text
+    assert role in resp.json()["detail"]
+    assert started == []

@@ -381,7 +381,7 @@ export type AgentEventResponse = {
 };
 
 /** `devops` is a setup run (Plan 11 B3): it prepares the environment and proposes commands. */
-export type AgentRunRole = "developer" | "devops";
+export type AgentRunRole = "developer" | "devops" | "qa" | "reviewer" | "architect";
 
 export type AgentRunResponse = {
   id: string;

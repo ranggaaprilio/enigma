@@ -88,18 +88,20 @@ Rollback: revert the PR. Migrations are additive.
 
 **Context.** B3 created `agent_runs.role` (`developer`, `devops`) and `services/agent_roles.py`. This step adds the `qa` and `reviewer` profiles. Nothing starts them yet.
 
-- [ ] Migration: widen the `agent_runs.role` CHECK (`ck_agent_runs_role`, named by B3) **once, for the whole track**, to `developer|devops|qa|reviewer|architect` (`# contract:` marker; widening only). `architect` gets its value here and its profile in C7, so C7 needs no migration of its own; until C7, `create_run` refuses it.
-- [ ] Profiles in `services/agent_roles.py`: each is a prompt preamble, a command policy and a tool set.
+- [x] Migration: widen the `agent_runs.role` CHECK (`ck_agent_runs_role`, named by B3) **once, for the whole track**, to `developer|devops|qa|reviewer|architect` (`# contract:` marker; widening only). `architect` gets its value here and its profile in C7, so C7 needs no migration of its own; until C7, `create_run` refuses it.
+- [x] Profiles in `services/agent_roles.py`: each is a prompt preamble, a command policy and a tool set.
   - `qa`: read-only file tools, `run_command` under the **standard** policy, plus `propose_probes` (C4a). No write, no patch.
   - `reviewer`: read-only file tools, git status and git diff, plus `report_finding` (C5). No write, no patch, no `run_command`.
-- [ ] Enforce the tool set where the tool list is built per run (B4's plumbing in `services/openhands_provider.py`): a tool not in the profile is not offered. Test each role's exact tool list; test that `qa` and `reviewer` cannot write a file.
-- [ ] Profile flag `auto_verify` (true for `developer` only). `verifiable_agent_run` in `services/verification/agent_link.py` refuses a run whose profile has it off. Without this, B2's default would start a verification for every QA, reviewer or architect run, and that verification would make the developer's continuation skip as `workspace_busy`.
-- [ ] These roles need tools, so `create_run` refuses them on a provider that has none (`mock`, `openai`), as B4 does for `devops`. A reviewer that "completes" with no tools would read as a clean review.
-- [ ] `create_run` refuses `qa`/`reviewer`/`architect` from the public agent-run endpoint (they are started by the system only), and refuses any role that has no profile.
+- [x] Enforce the tool set where the tool list is built per run (B4's plumbing in `services/openhands_provider.py`): a tool not in the profile is not offered. Test each role's exact tool list; test that `qa` and `reviewer` cannot write a file.
+- [x] Profile flag `auto_verify` (true for `developer` only). `verifiable_agent_run` in `services/verification/agent_link.py` refuses a run whose profile has it off. Without this, B2's default would start a verification for every QA, reviewer or architect run, and that verification would make the developer's continuation skip as `workspace_busy`.
+- [x] These roles need tools, so `create_run` refuses them on a provider that has none (`mock`, `openai`), as B4 does for `devops`. A reviewer that "completes" with no tools would read as a clean review.
+- [x] `create_run` refuses `qa`/`reviewer`/`architect` from the public agent-run endpoint (they are started by the system only), and refuses any role that has no profile.
 
 **Verify.** Invariants.
 
 **Exit.** Four roles exist with distinct, tested permissions (the fifth, `architect`, has its column value reserved); behaviour of `developer` and `devops` runs is unchanged.
+
+**Done (2026-12-04), `0050_agent_run_roles`.** Notes for the later steps: (1) the tool set is a `tools` tuple on the profile, enforced where the list is built **and** in `WorkspaceTools` (`allowed_tools`); a new tool (C2, C4a, C5, C7) is added to `ALL_TOOL_NAMES` and to the profiles that get it. (2) `propose_probes` and `report_finding` are **not** in the `qa`/`reviewer` tool sets yet: the tools do not exist until C4a and C5. (3) `qa` has no git tools (the plan names read-only file tools and `run_command` only). (4) **The tool set is not a sandbox boundary** (security review): `qa`'s `run_command` can do what a developer's can (write files through `cp`/an interpreter, run git through `env`, reach the public network, run repository code; raw shell when `AGENT_COMMAND_DENY_DANGEROUS` is off), and the `reviewer`'s git tools run `git` under a `.git/config` an earlier run could have written, while `read_file` follows a repository symlink and `search_code`'s `path_glob` can re-include `.git`. C4a and C5 must not branch on "read-only": check the diff after the run, and C5 should call git with `-c core.fsmonitor=false` and `--no-ext-diff --no-textconv`. None of this is fixed in C1 (the tools are the developer's, unchanged). (5) The system starts a `system_only` role with `create_run(..., started_by_system=True)`; C3 and C5 are the first callers. (6) The profile flag `auto_verify` also gates the **manual** verify trigger, so a `devops` run can no longer be verified by hand (it has its setup proof). (7) The three `role ==` checks outside the profile (`_after_completed`, `setup_proof`, `agent_link`) now read the profile.
 
 ## C2 — Requests: `request_help` and its record
 

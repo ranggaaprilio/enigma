@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.models import AgentRun, SpecPhase, VerificationEvidence, VerificationRun, Workspace
+from app.services.agent_roles import agent_role
 from app.services.run_paths import join_subpath, resolve_worktree
 from app.services.verification.execution import build_orchestrator, start_verification_run
 from app.services.verification.orchestrator import (
@@ -62,6 +63,10 @@ async def verifiable_agent_run(
         raise AgentRunNotFoundError
     if run.status != "completed":
         raise AgentRunNotVerifiableError("Only a completed agent run can be verified.")
+    # Plan 12 C1: only a role whose profile says so is verified (the developer). A setup run has
+    # its own proof; a QA or reviewer run changes nothing to verify.
+    if not agent_role(run.role or "developer").auto_verify:
+        raise AgentRunNotVerifiableError(f"A {run.role} run is not verified.")
     if await is_fix_run(session, run.id):
         raise AgentRunNotVerifiableError(
             "This is a fix run of a verification; verify the run that started it."
@@ -170,8 +175,9 @@ async def auto_verify_agent_run(
         run = await session.get(AgentRun, run_id)
         if run is None or run.status != "completed":
             return None
-        # Plan 11 B3: a setup run is proven by B5's setup proof, not the test command.
-        if run.role != "developer":
+        # Plan 11 B3 / Plan 12 C1: only a role whose profile says so (the developer). A setup
+        # run is proven by B5's setup proof, not the test command.
+        if not agent_role(run.role or "developer").auto_verify:
             return None
         workspace = await session.get(Workspace, run.workspace_id)
         if workspace is None or not workspace.auto_verify_agent_runs:

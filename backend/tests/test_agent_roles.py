@@ -19,9 +19,19 @@ from app.main import app
 from app.models import AgentRun
 from app.services import agents as agents_service_module
 from app.services.agent_providers import MockAgentProvider
-from app.services.agent_roles import SETUP_ADVISORY_REFUSED, agent_role
-from app.services.agent_tools import DANGEROUS_COMMANDS, DANGEROUS_TOKENS, DangerousCommandError
-from app.services.agents import AgentRuntime, AgentService, SetupRunRefusedError
+from app.services.agent_roles import AGENT_ROLE_NAMES, SETUP_ADVISORY_REFUSED, agent_role
+from app.services.agent_tools import (
+    DANGEROUS_COMMANDS,
+    DANGEROUS_TOKENS,
+    DangerousCommandError,
+    WorkspaceToolError,
+)
+from app.services.agents import (
+    AgentRoleRefusedError,
+    AgentRuntime,
+    AgentService,
+    SetupRunRefusedError,
+)
 from app.services.runtime import InMemoryEventBus
 from tests.run_fixtures import db_session, hold_runs, inline_settings, seed  # noqa: F401
 from tests.test_agent_editing_tools import make_tools
@@ -307,3 +317,218 @@ async def test_the_setup_route_is_rate_limited_like_agent_runs():
 
 async def _no_proof(self, run_id) -> None:
     return None
+
+
+# --- Plan 12 C1: qa and reviewer --------------------------------------------------------------
+
+BASE_TOOLS = [
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_command",
+    "apply_patch",
+    "search_code",
+    "git_status",
+    "git_diff",
+]
+ROLE_TOOLS = {
+    "developer": BASE_TOOLS,
+    "devops": [*BASE_TOOLS, "register_command"],
+    "qa": ["list_files", "read_file", "run_command", "search_code"],
+    "reviewer": ["list_files", "read_file", "search_code", "git_status", "git_diff"],
+}
+
+
+def _role_tools(role_name: str):
+    role = agent_role(role_name)
+    tools, runtime = make_tools()
+    tools.allowed_tools = frozenset(role.tools)
+    if role.registers_commands:
+        tools.command_registrar = lambda proposal: asyncio.sleep(0, "ok")
+    return tools, runtime
+
+
+@pytest.mark.parametrize("role_name", sorted(ROLE_TOOLS))
+def test_each_role_is_offered_exactly_its_tools(role_name):
+    # Imported here: importing the OpenHands SDK runs load_dotenv() (AGENTS.md gotcha 14).
+    from app.services.openhands_provider import agent_tool_specs
+
+    tools, _ = _role_tools(role_name)
+
+    assert [spec.name for spec in agent_tool_specs(tools, "bridge")] == ROLE_TOOLS[role_name]
+
+
+@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+async def test_a_read_only_role_cannot_write_or_patch_a_file(role_name):
+    tools, runtime = _role_tools(role_name)
+
+    with pytest.raises(WorkspaceToolError, match="write_file is not available"):
+        await tools.write_file("src/app.py", "x = 1\n")
+    with pytest.raises(WorkspaceToolError, match="apply_patch is not available"):
+        await tools.apply_patch("src/app.py", "<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE")
+    assert runtime.fake_fs.uploads == []
+
+
+async def test_a_reviewer_cannot_run_a_command():
+    tools, runtime = _role_tools("reviewer")
+
+    with pytest.raises(WorkspaceToolError, match="run_command is not available"):
+        await tools.run_command("pytest")
+    assert runtime.exec_calls == []
+
+
+async def test_qa_runs_commands_under_the_standard_policy():
+    role = agent_role("qa")
+    tools, _ = _role_tools("qa")
+
+    assert role.raw_shell is False
+    settings = inline_settings()
+    assert role.command_timeout(settings) == settings.agent_command_timeout_seconds
+    with pytest.raises(DangerousCommandError):
+        await tools.run_command("git push")
+
+
+def test_only_the_developer_is_verified_automatically():
+    assert agent_role("developer").auto_verify is True
+    for name in ("devops", "qa", "reviewer"):
+        assert agent_role(name).auto_verify is False
+
+
+def test_qa_and_reviewer_have_instructions_and_are_started_by_the_system_only():
+    for name in ("qa", "reviewer"):
+        role = agent_role(name)
+        assert role.preamble
+        assert role.system_only is True
+        assert role.requires_tools is True
+    assert agent_role("developer").system_only is False
+    assert agent_role("devops").system_only is False
+
+
+def test_architect_is_a_reserved_name_without_a_profile():
+    assert "architect" in AGENT_ROLE_NAMES
+    with pytest.raises(ValueError):
+        agent_role("architect")
+
+
+def test_the_model_check_accepts_every_role_name():
+    [check] = [
+        constraint
+        for constraint in AgentRun.__table__.constraints
+        if constraint.name == "ck_agent_runs_role"
+    ]
+    for name in AGENT_ROLE_NAMES:
+        assert f"'{name}'" in str(check.sqltext)
+
+
+def _count_runs(session, workspace_id):
+    return session.scalar(
+        select(func.count()).select_from(AgentRun).where(AgentRun.workspace_id == workspace_id)
+    )
+
+
+@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+async def test_a_system_role_is_refused_unless_the_system_starts_it(
+    db_session,  # noqa: F811
+    monkeypatch,
+    role_name,
+):
+    hold_runs(monkeypatch)
+
+    async def _provider(_session, _settings):
+        return _OpenHandsNamed()
+
+    monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    service = _service(session, session_maker)
+
+    with pytest.raises(AgentRoleRefusedError, match="started by Enigma"):
+        await service.create_run(workspace.id, user.id, "check it", role=role_name)
+    assert await _count_runs(session, workspace.id) == 0
+
+    run = await service.create_run(
+        workspace.id, user.id, "check it", role=role_name, started_by_system=True
+    )
+    stored = await session.get(AgentRun, run.id)
+    await session.refresh(stored)
+    assert stored.role == role_name
+
+
+@pytest.mark.parametrize("role_name", ["architect", "root"])
+async def test_a_role_without_a_profile_is_refused(db_session, monkeypatch, role_name):  # noqa: F811
+    hold_runs(monkeypatch)
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    service = _service(session, session_maker)
+
+    with pytest.raises(AgentRoleRefusedError):
+        await service.create_run(
+            workspace.id, user.id, "design it", role=role_name, started_by_system=True
+        )
+    assert await _count_runs(session, workspace.id) == 0
+
+
+@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+async def test_a_role_that_needs_tools_is_refused_on_a_provider_without_them(
+    db_session,  # noqa: F811
+    monkeypatch,
+    role_name,
+):
+    hold_runs(monkeypatch)
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    service = _service(session, session_maker)  # resolves the mock provider
+
+    with pytest.raises(AgentRoleRefusedError, match="OpenHands"):
+        await service.create_run(
+            workspace.id, user.id, "check it", role=role_name, started_by_system=True
+        )
+    assert await _count_runs(session, workspace.id) == 0
+
+
+async def test_the_run_task_gives_a_reviewer_its_tools_and_instructions(
+    db_session,  # noqa: F811
+    monkeypatch,
+):
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    run = AgentRun(
+        workspace_id=workspace.id,
+        user_id=user.id,
+        prompt="review the change",
+        status="thinking",
+        provider="mock",
+        model="mock-agent",
+        role="reviewer",
+    )
+    session.add(run)
+    await session.commit()
+    provider = _Recording()
+
+    async def _provider(_session, _settings):
+        return provider
+
+    async def _fail(self, run_id) -> None:
+        raise AssertionError("a reviewer run is neither proven nor verified")
+
+    monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
+    monkeypatch.setattr(AgentService, "_start_setup_proof", _fail)
+    service = _service(session, session_maker)
+
+    await service._execute_run(run.id, asyncio.Event())
+
+    [prompt] = provider.prompts
+    [tools] = provider.tools
+    assert prompt.startswith(agent_role("reviewer").preamble or "")
+    assert prompt.endswith("review the change")
+    assert tools.allowed_tools == frozenset(ROLE_TOOLS["reviewer"])
+    assert tools.setup_mode is False
+    assert tools.command_registrar is None
+
+
+def test_the_api_names_every_role_the_column_accepts():
+    from typing import get_args
+
+    from app.schemas.agents import AgentRunRole
+
+    assert get_args(AgentRunRole) == AGENT_ROLE_NAMES
