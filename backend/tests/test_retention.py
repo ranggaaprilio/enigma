@@ -428,6 +428,7 @@ async def _lifespan_retention(monkeypatch) -> list[str]:
     monkeypatch.setattr(main_module, "get_settings", lambda: settings)
     monkeypatch.setattr("app.services.retention.run_retention", fake_loop)
     monkeypatch.setattr(main_module, "reconcile_interrupted_runs", noop)
+    monkeypatch.setattr(main_module, "reconcile_agent_requests", noop)
     monkeypatch.setattr(main_module, "drain_in_flight_runs", noop)
     monkeypatch.setattr(main_module, "close_all", Closable().close)
     monkeypatch.setattr(main_module, "engine", Closable())

@@ -24,6 +24,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import Settings
 from app.models import AgentEvent, AgentRun, CommandRun, SpecPhase, SpecWorkflow, VerificationRun
 from app.services.agents import ACTIVE_RUN_STATUSES, AgentRuntime, agent_runtime, event_payload
 from app.services.commands import CommandRuntime, command_runtime, command_status_frame
@@ -161,3 +162,16 @@ async def reconcile_interrupted_runs(
             verification_runs=len(result.verification_run_ids),
         )
     return result
+
+
+async def reconcile_agent_requests(
+    session_maker: async_sessionmaker[AsyncSession], settings: Settings
+) -> list[UUID]:
+    """Startup, after ``reconcile_interrupted_runs`` (Plan 12 C3): requests between agent
+    roles are driven by in-process tasks too. Every request still open, or ended but not
+    answered, is driven again; a handler run the sweep above just ended makes its request
+    ``failed``, and the asker is answered with that."""
+    # Imported here: the orchestrator imports the agent service, as this module does.
+    from app.services.agent_orchestration import resume_open_requests
+
+    return await resume_open_requests(session_maker, settings)

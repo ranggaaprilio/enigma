@@ -98,8 +98,10 @@ async def _count(session, workspace_id) -> int:
 # --- who may ask ------------------------------------------------------------------------------
 
 
-def test_no_role_is_routed_until_the_orchestrator_exists():
-    assert agent_requests.ROUTED_ROLES == frozenset()
+def test_the_routed_roles_are_the_orchestrators_routes():
+    from app.services import agent_orchestration
+
+    assert agent_requests.ROUTED_ROLES == frozenset(agent_orchestration.ROUTES) == {"devops"}
 
 
 def test_only_the_developer_profile_can_ask_and_only_devops():
@@ -132,7 +134,8 @@ async def test_who_is_offered_the_tool(
     assert agent_requests.may_ask(run) is expected
 
 
-async def test_nobody_is_offered_the_tool_while_nothing_is_routed(db_session):
+async def test_nobody_is_offered_the_tool_while_nothing_is_routed(db_session, monkeypatch):
+    monkeypatch.setattr(agent_requests, "ROUTED_ROLES", frozenset())
     session, _ = db_session
     _, workspace, run = await _asking_run(session)
 
@@ -563,10 +566,6 @@ class _Asking(MockAgentProvider):
         yield ProviderEvent("output_text", "done", {"tokens_used": 2})
 
 
-async def _no_auto_verify(self, run_id) -> None:
-    return None
-
-
 @pytest.mark.parametrize("allow_requests", [True, False])
 async def test_a_run_that_asks_ends_completed_with_one_pending_request(
     db_session, monkeypatch, routed, allow_requests
@@ -581,13 +580,28 @@ async def test_a_run_that_asks_ends_completed_with_one_pending_request(
         return provider
 
     monkeypatch.setattr(agents_service_module, "provider_for_run", _provider)
-    monkeypatch.setattr(AgentService, "_auto_verify", _no_auto_verify)
+    verified, driven = [], []
+
+    async def _auto_verify(self, run_id) -> None:
+        verified.append(run_id)
+
+    from app.services import agent_orchestration
+
+    monkeypatch.setattr(AgentService, "_auto_verify", _auto_verify)
+    monkeypatch.setattr(
+        agent_orchestration,
+        "start_request_driver",
+        lambda request_id, _settings, _maker: driven.append(request_id),
+    )
     service = _service(session, session_maker)
 
     await service._execute_run(run.id, asyncio.Event())
 
     await session.refresh(run)
     assert run.status == "completed"
+    # Plan 12 C3: a run that asked is handed to the orchestrator and is not verified (it is
+    # not finished work); a run that did not ask is verified as before.
+    assert (len(driven), verified) == ((1, []) if allow_requests else (0, [run.id]))
     [tools] = provider.tools
     requests = (
         await session.scalars(

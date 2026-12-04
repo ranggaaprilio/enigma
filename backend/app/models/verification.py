@@ -104,6 +104,8 @@ class VerificationRun(Base):
         nullable=True,
         index=True,
     )
+    # Plan 12 C3: why Enigma approved the run without a person ("additive"); NULL otherwise.
+    auto_approved_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

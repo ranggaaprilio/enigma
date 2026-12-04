@@ -28,7 +28,7 @@ from app.core.tracing import UNTRACED_URLS, configure_tracing, shutdown_tracing
 from app.db.session import async_session_maker, engine
 from app.services.capacity import RunCapacityExceededError, run_capacity_exceeded_handler
 from app.services.fleet_metrics import start_fleet_sampler
-from app.services.reconciliation import reconcile_interrupted_runs
+from app.services.reconciliation import reconcile_agent_requests, reconcile_interrupted_runs
 from app.services.retention import start_retention
 from app.services.runtime import run_registry
 from app.services.sandbox import close_all
@@ -72,6 +72,8 @@ async def lifespan(_app: FastAPI):
     # them out before serving so their workspaces are not blocked. Fails startup if Postgres
     # is unreachable, which /ready would report as not ready anyway.
     await reconcile_interrupted_runs(async_session_maker)
+    # Plan 12 C3: requests between agent roles lost their drivers with the old process too.
+    await reconcile_agent_requests(async_session_maker, settings)
     # Retention (Epic 05) and OpenSandbox upkeep (Plan 7a Task 5) run where runs do: here.
     retention = start_retention(async_session_maker, settings)
     opensandbox_upkeep = start_opensandbox_maintenance(async_session_maker, settings)
