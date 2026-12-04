@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import suppress
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
@@ -23,17 +23,18 @@ from app.schemas.agents import (
     AgentRunCreateRequest,
     AgentRunDetailResponse,
     AgentRunResponse,
+    AgentRunRole,
     SetupRunCreateRequest,
 )
 from app.services.access import WorkspaceAccessDeniedError, can_drive, require_workspace_access
 from app.services.agents import (
     ACTIVE_RUN_STATUSES,
     AgentConfigurationError,
+    AgentRoleRefusedError,
     AgentRunAlreadyActiveError,
     AgentRunNotFoundError,
     AgentRunNotInWorkspaceError,
     AgentService,
-    SetupRunRefusedError,
     agent_runtime,
     event_payload,
 )
@@ -296,7 +297,7 @@ async def _start_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(error),
         ) from None
-    except SetupRunRefusedError as error:
+    except AgentRoleRefusedError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
 
 
@@ -305,7 +306,7 @@ async def list_agent_runs(
     workspace_id: UUID,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    role: Literal["developer", "devops"] | None = Query(None),
+    role: AgentRunRole | None = Query(None),
     current_user: User = CURRENT_USER_DEP,
     service: AgentServiceProtocol = AGENT_SERVICE_DEP,
 ) -> list[AgentRun]:

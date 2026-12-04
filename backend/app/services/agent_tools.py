@@ -141,6 +141,7 @@ class WorkspaceTools:
         deny_dangerous: bool = True,
         setup_mode: bool = False,
         command_registrar: CommandRegistrar | None = None,
+        allowed_tools: frozenset[str] | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -163,6 +164,14 @@ class WorkspaceTools:
         self.setup_mode = setup_mode
         # Plan 11 B4: set only for a role that registers commands (services/agent_roles.py).
         self.command_registrar = command_registrar
+        # Plan 12 C1: the run's role's tool set (services/agent_roles.py). ``None`` = every tool
+        # (callers outside an agent run). Checked here as well as where the tool list is built,
+        # so a tool the role lacks is refused even if a provider offers it.
+        self.allowed_tools = allowed_tools
+
+    def _require_tool(self, name: str) -> None:
+        if self.allowed_tools is not None and name not in self.allowed_tools:
+            raise WorkspaceToolError(f"{name} is not available to this run")
 
     def resolve_path(self, path: str | None = None) -> str:
         candidate = (path or "").strip().strip("/")
@@ -174,6 +183,7 @@ class WorkspaceTools:
         return self.root if not candidate else f"{self.root}/{pure.as_posix()}"
 
     async def list_files(self, path: str | None = None, limit: int = 200) -> list[str]:
+        self._require_tool("list_files")
         fs = await self.runtime.fs(self.workspace)
         root = self.resolve_path(path)
         bounded_limit = max(1, min(limit, 200))
@@ -224,6 +234,7 @@ class WorkspaceTools:
         return bool(value() if callable(value) else value)
 
     async def read_file(self, path: str, max_chars: int = 20_000) -> str:
+        self._require_tool("read_file")
         fs = await self.runtime.fs(self.workspace)
         try:
             content = await fs.download_file(self.resolve_path(path))
@@ -242,6 +253,7 @@ class WorkspaceTools:
         return (content or b"").decode("utf-8", errors="replace")
 
     async def write_file(self, path: str, content: str) -> str:
+        self._require_tool("write_file")
         fs = await self.runtime.fs(self.workspace)
         remote = self.resolve_path(path)
         parent = str(PurePosixPath(remote).parent)
@@ -250,6 +262,7 @@ class WorkspaceTools:
         return PurePosixPath(path).as_posix()
 
     async def apply_patch(self, path: str, patch: str) -> PatchResult:
+        self._require_tool("apply_patch")
         # Apply one or more SEARCH/REPLACE blocks against an existing file. Each
         # SEARCH section must match the current content exactly and uniquely;
         # otherwise we fail loudly without writing anything (no destructive
@@ -324,6 +337,7 @@ class WorkspaceTools:
         path_glob: str | None = None,
         max_results: int = 200,
     ) -> SearchResult:
+        self._require_tool("search_code")
         # ripgrep-style search scoped to the workspace root. Runs via
         # runtime.exec directly (the query may contain regex characters that
         # run_command's DANGEROUS_TOKENS check would reject). Falls back to grep
@@ -429,6 +443,7 @@ class WorkspaceTools:
         return SearchResult(matches=matches, truncated=truncated)
 
     async def git_status(self) -> GitStatusResult:
+        self._require_tool("git_status")
         porcelain = await self.runtime.exec(
             self.workspace,
             "git status --porcelain",
@@ -454,6 +469,7 @@ class WorkspaceTools:
         )
 
     async def git_diff(self, path: str | None = None) -> str:
+        self._require_tool("git_diff")
         args = ["diff", "--"]
         if path is not None:
             try:
@@ -474,6 +490,7 @@ class WorkspaceTools:
         return capped
 
     async def run_command(self, command: str) -> CommandResult:
+        self._require_tool("run_command")
         if self.setup_mode:
             executable = self._setup_command(command)
         elif not self.allowlist_enabled and not self.deny_dangerous:
@@ -502,6 +519,7 @@ class WorkspaceTools:
         )
 
     async def register_command(self, proposal: CommandProposal) -> str:
+        self._require_tool("register_command")
         if self.command_registrar is None:
             raise WorkspaceToolError("register_command is only available in a setup run")
         return await self.command_registrar(proposal)

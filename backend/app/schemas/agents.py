@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.pricing import estimate_cost
 
 AgentRunStatus = Literal["thinking", "executing", "completed", "error", "stopped"]
+# Every value agent_runs.role accepts (services/agent_roles.py AGENT_ROLE_NAMES).
+AgentRunRole = Literal["developer", "devops", "qa", "reviewer", "architect"]
 AgentEventType = Literal["status", "output_text", "tool_call", "tool_result", "error"]
 AgentFileChangeStatus = Literal["created", "modified", "deleted", "renamed"]
 AgentSessionStatus = Literal["active", "archived"]
@@ -57,7 +59,7 @@ class AgentRunResponse(BaseModel):
     session_id: UUID | None = None
     prompt: str
     # Plan 11 B3: "devops" = a setup run. Track C's floor view reads it.
-    role: Literal["developer", "devops"] = "developer"
+    role: AgentRunRole = "developer"
 
     @field_validator("role", mode="before")
     @classmethod

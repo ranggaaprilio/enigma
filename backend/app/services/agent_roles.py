@@ -13,7 +13,27 @@ best-effort, first-word refusal for a fast, clear error; it is advisory, never a
 passwordless ``sudo``, so there the "no sudo" instruction is a convention and Daytona's own
 isolation is the boundary.
 
-Track C step C1 adds roles here and nowhere else.
+Plan 12 C1 adds ``qa`` and ``reviewer``: each profile now also names the role's **tool set**
+(the only tools the run is offered, and the only ones its executor accepts), whether a completed
+run is verified (``auto_verify``, the developer only), whether only Enigma may start it
+(``system_only``) and whether it is useless without tools (``requires_tools``). ``architect`` is a
+reserved name (the column accepts it) whose profile arrives in C7; until then it has none and
+``create_run`` refuses it. A role's permissions come from its profile and nowhere else.
+
+**The tool set is what a role is offered, not what it can do to the sandbox.** Nothing may rely
+on "qa (or the reviewer) cannot change code" until these are closed:
+
+- ``qa`` has ``run_command`` under the *standard* policy, which checks the first word against a
+  denylist and refuses shell operators. Everything else passes: ``cp``, ``sed -i`` or an
+  interpreter writes files; ``env git ...`` runs git; an interpreter reaches the public
+  network; a test suite runs the repository's own code. With ``AGENT_COMMAND_DENY_DANGEROUS``
+  off (and no allowlist) it is the raw shell. So qa can do what a developer run's commands can.
+- ``reviewer`` has no ``run_command``, but ``git_status`` / ``git_diff`` run ``git`` in a
+  repository whose ``.git/config`` an earlier run could have written (``core.fsmonitor``,
+  ``diff.external``), and ``read_file`` resolves paths lexically, so a symlink in the
+  repository is followed. Repository content alone cannot set the former; the latter it can.
+
+A step that needs the code unchanged after a qa or reviewer run must check the diff itself.
 """
 
 from __future__ import annotations
@@ -23,7 +43,22 @@ from dataclasses import dataclass
 
 from app.core.config import Settings
 
-AGENT_ROLE_NAMES = ("developer", "devops")
+# Every value ``agent_runs.role`` accepts (``ck_agent_runs_role``). A name is not a profile.
+AGENT_ROLE_NAMES = ("developer", "devops", "qa", "reviewer", "architect")
+
+# The workspace tools, in the order a run is offered them.
+BASE_TOOL_NAMES = (
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_command",
+    "apply_patch",
+    "search_code",
+    "git_status",
+    "git_diff",
+)
+REGISTER_COMMAND = "register_command"
+ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND)
 
 # Advisory first words for a setup run (see the module docstring): never a boundary.
 SETUP_ADVISORY_REFUSED = frozenset(
@@ -53,6 +88,25 @@ SETUP_PREAMBLE = """You are preparing this repository's development environment 
 
 Task:"""
 
+QA_PREAMBLE = """You are the QA role. You check behaviour; you do not change the code.
+
+- Read the code and the task to learn what the change must do, then decide how to check it.
+- You can list, read and search files and run commands such as the test suite.
+- You cannot write or patch files. Do not change files through a command either.
+- Report what you checked, what passed and what failed, with the command and its output.
+
+Task:"""
+
+REVIEWER_PREAMBLE = """You are the reviewer role. You read a change and report what is wrong.
+
+- Read the diff (git_status, git_diff) and the code around it before judging.
+- You can list, read and search files. You cannot write files or run commands.
+- Report concrete problems only: the file, the line, what breaks and when. If you found
+  nothing, say what you checked.
+- Do not restate the change and do not praise it.
+
+Task:"""
+
 
 @dataclass(frozen=True)
 class AgentRole:
@@ -62,8 +116,19 @@ class AgentRole:
     # Prepended to the prompt when the run executes; never stored on the row.
     preamble: str | None
     command_timeout: Callable[[Settings], int]
-    # Plan 11 B4: offered the register_command tool (proposals are disabled until B5/a person).
-    registers_commands: bool = False
+    # The tools the run is offered and its executor accepts (Plan 12 C1).
+    tools: tuple[str, ...] = BASE_TOOL_NAMES
+    # A completed run may be verified (auto-verify and the manual trigger): the developer only.
+    auto_verify: bool = False
+    # Only Enigma starts it (``create_run(started_by_system=True)``), never a request's caller.
+    system_only: bool = False
+    # A run without tools would "complete" having done nothing: refused on mock and openai.
+    requires_tools: bool = False
+
+    @property
+    def registers_commands(self) -> bool:
+        """Plan 11 B4: proposes commands (disabled until a setup proof is approved)."""
+        return REGISTER_COMMAND in self.tools
 
 
 _ROLES: dict[str, AgentRole] = {
@@ -72,13 +137,35 @@ _ROLES: dict[str, AgentRole] = {
         raw_shell=False,
         preamble=None,
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
+        auto_verify=True,
     ),
     "devops": AgentRole(
         name="devops",
         raw_shell=True,
         preamble=SETUP_PREAMBLE,
         command_timeout=lambda settings: settings.agent_setup_command_timeout_seconds,
-        registers_commands=True,
+        tools=ALL_TOOL_NAMES,
+        requires_tools=True,
+    ),
+    # propose_probes joins in C4a.
+    "qa": AgentRole(
+        name="qa",
+        raw_shell=False,
+        preamble=QA_PREAMBLE,
+        command_timeout=lambda settings: settings.agent_command_timeout_seconds,
+        tools=("list_files", "read_file", "run_command", "search_code"),
+        system_only=True,
+        requires_tools=True,
+    ),
+    # report_finding joins in C5.
+    "reviewer": AgentRole(
+        name="reviewer",
+        raw_shell=False,
+        preamble=REVIEWER_PREAMBLE,
+        command_timeout=lambda settings: settings.agent_command_timeout_seconds,
+        tools=("list_files", "read_file", "search_code", "git_status", "git_diff"),
+        system_only=True,
+        requires_tools=True,
     ),
 }
 

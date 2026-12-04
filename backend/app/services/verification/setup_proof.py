@@ -51,6 +51,7 @@ from app.models import (
     Workspace,
     WorkspaceService,
 )
+from app.services.agent_roles import agent_role
 from app.services.command_ports import infer_port
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
@@ -377,7 +378,11 @@ async def start_setup_verification(
     """
     async with session_maker() as session:
         run = await session.get(AgentRun, agent_run_id)
-        if run is None or run.status != "completed" or run.role != "devops":
+        if (
+            run is None
+            or run.status != "completed"
+            or not agent_role(run.role or "developer").registers_commands
+        ):
             return None
         workspace_id, user_id = run.workspace_id, run.user_id
         plan_ref = f"Setup: {run.prompt.strip()}"[:PLAN_REF_MAX_CHARS]

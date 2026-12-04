@@ -75,7 +75,10 @@ class AgentRun(Base):
             name="ck_agent_runs_status",
         ),
         # Plan 11 B3; Track C widens it by this name.
-        CheckConstraint("role in ('developer', 'devops')", name="ck_agent_runs_role"),
+        CheckConstraint(
+            "role in ('developer', 'devops', 'qa', 'reviewer', 'architect')",
+            name="ck_agent_runs_role",
+        ),
         Index("ix_agent_runs_workspace_id", "workspace_id"),
         Index("ix_agent_runs_user_id", "user_id"),
         Index("ix_agent_runs_status", "status"),
