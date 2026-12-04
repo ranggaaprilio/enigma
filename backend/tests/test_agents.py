@@ -76,7 +76,9 @@ class FakeAgentService:
         worktree_id: UUID | None = None,
         *,
         role: str = "developer",
+        allow_requests: bool = False,
     ) -> AgentRun:
+        self.allow_requests = allow_requests
         self._ensure_workspace(workspace_id, user_id)
         if role == "devops" and self.refuse_setup:
             from app.services.agents import SetupRunRefusedError

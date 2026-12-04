@@ -21,6 +21,7 @@ from app.core.middleware import current_request_id
 from app.core.pricing import estimate_cost
 from app.core.tracing import current_traceparent
 from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, Workspace
+from app.services import agent_requests
 from app.services.access import require_workspace_access
 from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenAIResponsesProvider
 from app.services.agent_roles import agent_role
@@ -253,6 +254,7 @@ class AgentService:
         *,
         role: str = "developer",
         started_by_system: bool = False,
+        allow_requests: bool = False,
     ) -> AgentRun:
         lifecycle.ensure_accepting_work()
         # Plan 12 C1: a role is what its profile says. No profile (an unknown name, or the
@@ -323,6 +325,10 @@ class AgentService:
                 model=provider.model_name,
                 working_dir=working_dir,
                 role=run_role.name,
+                # Plan 12 C2: who may ask another role is decided here, by who starts the run
+                # (a person's run may; a Spec Kit phase run and a fix run are linked to their
+                # phase or verification only after this returns, so nothing later can tell).
+                allow_requests=allow_requests,
                 request_id=current_request_id(),
                 traceparent=current_traceparent(),
             )
@@ -529,6 +535,8 @@ class AgentService:
             working_dir=working_dir,
             worktree_id=worktree_id,
             session_id=session_id,
+            # A person's turn in a conversation: an answer can come back to it (Plan 12 C2).
+            allow_requests=True,
         )
 
     async def list_runs(
@@ -922,6 +930,9 @@ class AgentService:
                         else None
                     ),
                     allowed_tools=frozenset(run_role.tools),
+                    help_requester=(
+                        self._help_requester(run.id) if agent_requests.may_ask(run) else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -1092,6 +1103,32 @@ class AgentService:
             )
 
         return register
+
+    def _help_requester(self, run_id: UUID):
+        """Plan 12 C2: the ``request_help`` callback a run's tools carry. A fresh session per
+        call, never one held for the run's lifetime. Returns the text the agent sees."""
+
+        async def request(role: str, need: str) -> str:
+            async with self.session_maker() as session:
+                try:
+                    await agent_requests.create_request(
+                        session, self.settings, run_id=run_id, to_role=role, need=need
+                    )
+                except agent_requests.AgentRequestError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("agent_request_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The request could not be recorded; carry on without it and say what "
+                        "is missing in your summary."
+                    ) from None
+            return (
+                f"Request recorded for the {role} role. Your turn ends now; you will be "
+                "continued with the answer."
+            )
+
+        return request
 
     async def _record_run_finished(
         self,

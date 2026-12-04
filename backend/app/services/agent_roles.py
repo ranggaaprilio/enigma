@@ -58,7 +58,9 @@ BASE_TOOL_NAMES = (
     "git_diff",
 )
 REGISTER_COMMAND = "register_command"
-ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND)
+# Plan 12 C2: leave a request for another role; the turn ends.
+REQUEST_HELP = "request_help"
+ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND, REQUEST_HELP)
 
 # Advisory first words for a setup run (see the module docstring): never a boundary.
 SETUP_ADVISORY_REFUSED = frozenset(
@@ -124,6 +126,9 @@ class AgentRole:
     system_only: bool = False
     # A run without tools would "complete" having done nothing: refused on mock and openai.
     requires_tools: bool = False
+    # Plan 12 C2: the roles a run of this role may ask through request_help. A target must
+    # also be routed (services/agent_requests.py ROUTED_ROLES) before the tool is offered.
+    request_targets: tuple[str, ...] = ()
 
     @property
     def registers_commands(self) -> bool:
@@ -137,14 +142,17 @@ _ROLES: dict[str, AgentRole] = {
         raw_shell=False,
         preamble=None,
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
+        tools=(*BASE_TOOL_NAMES, REQUEST_HELP),
         auto_verify=True,
+        # C4a adds "qa", C7 adds "architect".
+        request_targets=("devops",),
     ),
     "devops": AgentRole(
         name="devops",
         raw_shell=True,
         preamble=SETUP_PREAMBLE,
         command_timeout=lambda settings: settings.agent_setup_command_timeout_seconds,
-        tools=ALL_TOOL_NAMES,
+        tools=(*BASE_TOOL_NAMES, REGISTER_COMMAND),
         requires_tools=True,
     ),
     # propose_probes joins in C4a.

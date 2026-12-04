@@ -101,6 +101,31 @@ class AgentRunResponse(BaseModel):
         return self
 
 
+AgentRequestStatus = Literal["pending", "running", "fulfilled", "refused", "failed"]
+
+
+class AgentRequestResponse(BaseModel):
+    """Plan 12 C2: what one role asked of another. ``need`` and ``result`` are text an agent
+    wrote: render them as text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    workspace_id: UUID
+    session_id: UUID | None
+    from_run_id: UUID | None
+    from_role: str
+    to_role: str
+    need: str
+    status: AgentRequestStatus
+    result: str | None
+    handler_run_id: UUID | None
+    answer_run_id: UUID | None
+    created_at: datetime
+    resolved_at: datetime | None
+    answered_at: datetime | None
+
+
 class AgentFileChangeResponse(BaseModel):
     id: UUID
     path: str

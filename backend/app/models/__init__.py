@@ -1,5 +1,6 @@
 """SQLAlchemy model imports live here as domains are added."""
 from app.models.agent import AgentEvent, AgentFileChange, AgentRun, AgentSession
+from app.models.agent_request import AgentRequest
 from app.models.budget import UsageBudget
 from app.models.command import CommandRun, CustomCommand
 from app.models.notification import AuditLog, Notification
@@ -24,6 +25,7 @@ from app.models.worktree import PullRequest, WorkspaceWorktree
 __all__ = [
     "AgentEvent",
     "AgentFileChange",
+    "AgentRequest",
     "AgentRun",
     "AgentSession",
     "AuditLog",

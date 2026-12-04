@@ -127,6 +127,11 @@ class CommandProposal:
 # proposal (opening its own session per call) and returns the text the agent sees.
 CommandRegistrar = Callable[[CommandProposal], Awaitable[str]]
 
+# Plan 12 C2: the same shape for request_help. It records one request for (role, need), opening
+# its own session, and returns the text the agent sees.
+HelpRequester = Callable[[str, str], Awaitable[str]]
+REQUEST_OPEN_MESSAGE = "A request is open; end your turn."
+
 
 class WorkspaceTools:
     def __init__(
@@ -142,6 +147,7 @@ class WorkspaceTools:
         setup_mode: bool = False,
         command_registrar: CommandRegistrar | None = None,
         allowed_tools: frozenset[str] | None = None,
+        help_requester: HelpRequester | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -168,8 +174,15 @@ class WorkspaceTools:
         # (callers outside an agent run). Checked here as well as where the tool list is built,
         # so a tool the role lacks is refused even if a provider offers it.
         self.allowed_tools = allowed_tools
+        # Plan 12 C2: set only for a run that may ask another role (services/agent_requests.py
+        # ``may_ask``). Once a request is recorded the run is waiting: every later tool call is
+        # refused, so an agent that keeps going cannot act while it is supposed to wait.
+        self.help_requester = help_requester
+        self.request_open = False
 
     def _require_tool(self, name: str) -> None:
+        if self.request_open:
+            raise WorkspaceToolError(REQUEST_OPEN_MESSAGE)
         if self.allowed_tools is not None and name not in self.allowed_tools:
             raise WorkspaceToolError(f"{name} is not available to this run")
 
@@ -523,6 +536,14 @@ class WorkspaceTools:
         if self.command_registrar is None:
             raise WorkspaceToolError("register_command is only available in a setup run")
         return await self.command_registrar(proposal)
+
+    async def request_help(self, role: str, need: str) -> str:
+        self._require_tool("request_help")
+        if self.help_requester is None:
+            raise WorkspaceToolError("request_help is not available to this run")
+        text = await self.help_requester(role, need)
+        self.request_open = True
+        return text
 
     def _setup_command(self, command: str) -> str:
         """A setup run's command, executed as the raw string (Plan 11 B3).
