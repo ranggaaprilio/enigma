@@ -163,16 +163,26 @@ Rollback: revert the PR. Migrations are additive.
 
 **Context.** Track B lets a run carry API probes, but whoever writes the code could also write an easy exam. The QA role writes the probes separately. This step covers ordinary developer sessions; the Spec Kit gate is C4b.
 
-- [ ] Tool `propose_probes(probes)` in the `qa` profile: validates with B6's probe schema and limits and stores them on the asker's session — new nullable JSON column `agent_sessions.proposed_criteria` (`{"probes": [...]}`), written through a narrow callback. One call per QA run; a QA run that ends without it ends the request `failed`.
-- [ ] Add `qa` to `request_help`'s allowed targets (C2) and to the routing table (C3). The handler prompt points at the code and, when the session's worktree belongs to a Spec Kit workflow, at its spec artifacts. The answer the developer receives lists the probes.
-- [ ] Using them: where criteria for an agent run are derived (`agent_link`, the function B6 already taught to fill `observe_port`), merge the session's `proposed_criteria.probes` into the criteria. A verify request that names its own probes in the body wins over the session's.
-- [ ] Frozen: no tool lets a `developer` or fix run write `proposed_criteria`; assert it in a test. A later QA request in the same session replaces the list (and is visible as a new request row).
-- [ ] The human sees who wrote the probes: the evidence card (B7) labels probes that came from a QA run, with a link to the request.
-- [ ] Tests: schema reuse; routing; merge and precedence; the frozen rule; a QA run without `propose_probes`.
+- [x] Tool `propose_probes(probes)` in the `qa` profile: validates with B6's probe schema and limits and stores them on the asker's session — new nullable JSON column `agent_sessions.proposed_criteria` (`{"probes": [...]}`), written through a narrow callback. One call per QA run; a QA run that ends without it ends the request `failed`.
+- [x] Add `qa` to `request_help`'s allowed targets (C2) and to the routing table (C3). The handler prompt points at the code and, when the session's worktree belongs to a Spec Kit workflow, at its spec artifacts. The answer the developer receives lists the probes.
+- [x] Using them: where criteria for an agent run are derived (`agent_link`, the function B6 already taught to fill `observe_port`), merge the session's `proposed_criteria.probes` into the criteria. A verify request that names its own probes in the body wins over the session's.
+- [x] Frozen: no tool lets a `developer` or fix run write `proposed_criteria`; assert it in a test. A later QA request in the same session replaces the list (and is visible as a new request row).
+- [x] The human sees who wrote the probes: the evidence card (B7) labels probes that came from a QA run, with a link to the request.
+- [x] Tests: schema reuse; routing; merge and precedence; the frozen rule; a QA run without `propose_probes`.
 
 **Verify.** Invariants; live: a backend task where QA's probes catch a handler the developer's own tests missed.
 
 **Exit.** In an ordinary session, behavioural criteria can come from a role that did not write the code, and the human sees that at the gate.
+
+**Done** (2026-12-04, `feat/roles-c4a-qa`; AGENTS.md gotcha 46). Notes for the next steps:
+
+1. `ROUTES` is now `dict[str, Route]` with `Route(settle, prompt)`; the prompt builder is async `(session, request, asker)`. C7 adds an entry, the role to `ROUTED_ROLES` and to `request_targets`.
+2. The stored shape is `{"probes", "request_id", "agent_run_id", "role"}`, wider than the plan's `{"probes": [...]}`: the evidence needs to say who wrote the probes, and `settle_qa` needs to know which run did.
+3. Who may write is decided inside `record_proposed_probes` from the rows (active run, profile has the tool, handler of an open request to its own role), not by the caller. C4b's callback for a workflow must keep that shape: a second writer function for `spec_workflows.qa_probes`, never a flag on this one.
+4. The evidence links to the **QA run**, not to a request page: there is no request UI until C6. `detail.probes_source` keeps the request id for it.
+5. Added beyond the plan, from review: the answer warns when the workspace has no test command (the probes would never be sent) and when the QA run changed files; notes are placed before the probe list and described paths are bounded, so the result's 4 000-character cut cannot hide a note.
+6. Not done here: probes-only criteria (a workspace without a test command), an expiry for the list, and listing QA runs in the Agent tab.
+7. Live: the scenario in gotcha 46 (QA's probes caught two cases the developer's test missed; fixed by the loop's fix run; 9 of 9).
 
 ## C4b — QA gate before Spec Kit `implement`
 
