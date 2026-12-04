@@ -21,7 +21,7 @@ from typing import Literal
 from uuid import UUID
 
 from app.core.config import Settings
-from app.services.run_detection import framework_signature
+from app.services.command_ports import framework_signature
 from app.services.workspace_services import WorkspaceServiceManager
 
 _WEB_SIGNATURES = frozenset({"vite", "next", "react-scripts", "nuxt", "remix", "ng serve"})
@@ -45,10 +45,10 @@ ServiceClass = Literal["web", "api", "other"]
 
 
 def classify_service(*, command: str | None, port: int | None) -> ServiceClass:
-    """web/api/other, from `run_detection.framework_signature` first (one source of truth for
-    "what does this command run", shared with proxy-config attribution) and port only as a
-    tiebreak. Port 8080 is deliberately ambiguous on its own -- both a plain web server and
-    Spring Boot/Tomcat use it, and the latter already has its own signature."""
+    """web/api/other, from `command_ports.framework_signature` first (one source of truth for
+    "what does this command run") and port only as a tiebreak. Port 8080 is deliberately
+    ambiguous on its own -- both a plain web server and Spring Boot/Tomcat use it, and the latter
+    already has its own signature."""
     if command:
         signature = framework_signature(command)
         if signature in _WEB_SIGNATURES:

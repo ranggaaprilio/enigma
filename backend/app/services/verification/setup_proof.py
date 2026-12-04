@@ -51,9 +51,9 @@ from app.models import (
     Workspace,
     WorkspaceService,
 )
+from app.services.command_ports import infer_port
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
-from app.services.run_detection import infer_port
 from app.services.run_paths import join_subpath, validate_relative_subpath
 from app.services.sandbox import (
     CommandTimeoutError,

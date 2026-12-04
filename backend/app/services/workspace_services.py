@@ -30,9 +30,9 @@ from app.core.config import Settings
 from app.models import CustomCommand, PreviewSession, Workspace, WorkspaceService, WorkspaceWorktree
 from app.models.workspace_service import WORKSPACE_SERVICE_ACTIVE_STATUSES
 from app.services.audit import AuditLogService
+from app.services.command_ports import infer_port
 from app.services.git_providers import redact_secrets
 from app.services.preview import COMMON_PREVIEW_PORTS, PreviewService
-from app.services.run_detection import infer_port
 from app.services.run_paths import join_subpath, resolve_worktree, validate_relative_subpath
 from app.services.sandbox import (
     RuntimeFileSystem,

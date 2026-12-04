@@ -157,32 +157,6 @@ class FakeCommandService:
             raise CustomCommandNotFoundError
         del self.commands[command_id]
 
-    async def import_commands(
-        self,
-        workspace_id: UUID,
-        user_id: UUID,
-        items: list[dict],
-    ) -> list[CustomCommand]:
-        self._ensure_workspace(workspace_id, user_id)
-        created = []
-        for item in items:
-            created.append(
-                await self.create_command(
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    name=item["name"],
-                    command=item["command"],
-                    description=None,
-                    icon=None,
-                    hotkey=None,
-                    requires_confirmation=False,
-                    role=item.get("role", "custom"),
-                    cwd=item.get("cwd"),
-                    port=item.get("port"),
-                )
-            )
-        return created
-
     async def reorder_commands(
         self,
         workspace_id: UUID,
@@ -917,68 +891,26 @@ def test_workspace_update_normalizes_app_root():
     assert WorkspaceUpdateRequest(app_root="").app_root is None
 
 
-async def test_import_commands_creates_registry_entries(command_context):
+async def test_static_detection_routes_are_gone(command_context):
+    """Plan 10 A8: commands come from a setup run or from a person, never from a manifest
+    guess or a preset."""
     _user, workspace, _service = command_context
-
+    base = f"/workspaces/{workspace.id}/commands"
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await login(client)
+        detect = await client.post(f"{base}/detect")
         imported = await client.post(
-            f"/workspaces/{workspace.id}/commands/import",
-            json={
-                "items": [
-                    {
-                        "name": "dev:api",
-                        "command": "uvicorn app.main:app --port 8000",
-                        "role": "dev",
-                        "cwd": "backend",
-                        "port": 8000,
-                    },
-                    {"name": "migrate", "command": "alembic upgrade head", "role": "migrate"},
-                ]
-            },
+            f"{base}/import", json={"items": [{"name": "x", "command": "echo x"}]}
         )
+        presets = await client.get(f"{base}/presets")
+        applied = await client.post(f"{base}/presets/vite+fastapi/apply")
 
-    assert imported.status_code == 201
-    body = imported.json()
-    assert [row["name"] for row in body] == ["dev:api", "migrate"]
-    assert body[0]["cwd"] == "backend"
-    assert body[0]["port"] == 8000
-    assert body[1]["role"] == "migrate"
-
-
-async def test_import_rejects_an_escaping_cwd(command_context):
-    _user, workspace, _service = command_context
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        await login(client)
-        response = await client.post(
-            f"/workspaces/{workspace.id}/commands/import",
-            json={"items": [{"name": "bad", "command": "echo hi", "cwd": "../../etc"}]},
-        )
-
-    assert response.status_code == 422
-
-
-async def test_list_and_apply_a_run_preset(command_context):
-    _user, workspace, _service = command_context
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        await login(client)
-        listed = await client.get(f"/workspaces/{workspace.id}/commands/presets")
-        applied = await client.post(
-            f"/workspaces/{workspace.id}/commands/presets/vite+fastapi/apply"
-        )
-        missing = await client.post(f"/workspaces/{workspace.id}/commands/presets/nope/apply")
-
-    assert listed.status_code == 200
-    assert "vite+fastapi" in {preset["slug"] for preset in listed.json()}
-
-    assert applied.status_code == 201
-    names = [row["name"] for row in applied.json()]
-    assert "dev:web" in names and "dev:api" in names
-    assert {row["port"] for row in applied.json() if row["port"]} == {5173, 8000}
-
-    assert missing.status_code == 404
+    # `/commands/{command_id}` still exists for PATCH and DELETE, so the fixed names answer 405
+    # (or 404 for the deeper path), never a success.
+    assert detect.status_code in (404, 405)
+    assert imported.status_code in (404, 405)
+    assert presets.status_code in (404, 405)
+    assert applied.status_code in (404, 405)
 
 
 def test_redactable_env_values_skip_short_values_under_plain_keys():

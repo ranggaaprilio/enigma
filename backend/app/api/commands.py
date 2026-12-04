@@ -19,10 +19,6 @@ from app.schemas.commands import (
     CustomCommandCreateRequest,
     CustomCommandResponse,
     CustomCommandUpdateRequest,
-    DetectCommandsResponse,
-    DetectedCommandResponse,
-    ImportCommandsRequest,
-    RunPresetResponse,
 )
 from app.schemas.workspaces import DeleteResponse
 from app.services.commands import (
@@ -36,8 +32,6 @@ from app.services.commands import (
     command_status_frame,
 )
 from app.services.rate_limit import RedisRateLimiter
-from app.services.run_detection import RunDetectionService, RunDetectionUnavailableError
-from app.services.run_presets import RUN_PRESETS, UnknownPresetError, get_preset
 from app.services.workspaces import WorkspaceNotFoundError
 from app.services.worktrees import WorktreeNotFoundError
 
@@ -110,13 +104,6 @@ class CommandServiceProtocol(Protocol):
         workspace_id: UUID,
         user_id: UUID,
         order: dict[UUID, int],
-    ) -> list[CustomCommand]: ...
-
-    async def import_commands(
-        self,
-        workspace_id: UUID,
-        user_id: UUID,
-        items: list[dict],
     ) -> list[CustomCommand]: ...
 
     async def create_run(
@@ -200,93 +187,6 @@ async def list_custom_commands(
 ) -> list[CustomCommand]:
     try:
         return await service.list_commands(workspace_id, current_user.id)
-    except WorkspaceNotFoundError:
-        raise workspace_not_found() from None
-
-
-@router.post("/commands/detect", response_model=DetectCommandsResponse)
-async def detect_run_commands(
-    workspace_id: UUID,
-    worktree_id: UUID | None = None,
-    current_user: User = CURRENT_USER_DEP,
-    session: AsyncSession = DB_SESSION_DEP,
-    settings: Settings = SETTINGS_DEP,
-) -> DetectCommandsResponse:
-    """Propose registry entries from the repository's manifests.
-
-    Read-only: nothing is persisted, and no repository code is executed. The user picks which
-    candidates to keep and posts them back to ``/commands/import``.
-    """
-    service = RunDetectionService(session=session, settings=settings)
-    try:
-        candidates = await service.detect(workspace_id, current_user.id, worktree_id)
-    except WorkspaceNotFoundError:
-        raise workspace_not_found() from None
-    except WorktreeNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Worktree not found"
-        ) from None
-    except RunDetectionUnavailableError as error:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(error)
-        ) from None
-    return DetectCommandsResponse(
-        candidates=[DetectedCommandResponse(**vars(candidate)) for candidate in candidates]
-    )
-
-
-@router.post(
-    "/commands/import",
-    response_model=list[CustomCommandResponse],
-    status_code=status.HTTP_201_CREATED,
-)
-async def import_run_commands(
-    workspace_id: UUID,
-    payload: ImportCommandsRequest,
-    current_user: User = CURRENT_USER_DEP,
-    service: CommandServiceProtocol = COMMAND_SERVICE_DEP,
-) -> list[CustomCommand]:
-    try:
-        return await service.import_commands(
-            workspace_id=workspace_id,
-            user_id=current_user.id,
-            items=[item.model_dump() for item in payload.items],
-        )
-    except WorkspaceNotFoundError:
-        raise workspace_not_found() from None
-
-
-@router.get("/commands/presets", response_model=list[RunPresetResponse])
-async def list_run_presets(
-    workspace_id: UUID,
-    current_user: User = CURRENT_USER_DEP,
-) -> list[RunPresetResponse]:
-    return [RunPresetResponse(**preset.as_dict()) for preset in RUN_PRESETS]
-
-
-@router.post(
-    "/commands/presets/{slug}/apply",
-    response_model=list[CustomCommandResponse],
-    status_code=status.HTTP_201_CREATED,
-)
-async def apply_run_preset(
-    workspace_id: UUID,
-    slug: str,
-    current_user: User = CURRENT_USER_DEP,
-    service: CommandServiceProtocol = COMMAND_SERVICE_DEP,
-) -> list[CustomCommand]:
-    try:
-        preset = get_preset(slug)
-    except UnknownPresetError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Preset not found"
-        ) from None
-    try:
-        return await service.import_commands(
-            workspace_id=workspace_id,
-            user_id=current_user.id,
-            items=preset.as_dict()["commands"],
-        )
     except WorkspaceNotFoundError:
         raise workspace_not_found() from None
 

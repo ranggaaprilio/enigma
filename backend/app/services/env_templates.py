@@ -1,7 +1,7 @@
 """Epic 13: ``${ENIGMA_*}`` template substitution in environment values.
 
-Pure -- no DB, no sandbox -- mirroring ``run_detection.candidates_from_manifests``'s shape so
-the interesting logic (addressing, error messages, escaping) is testable without a database.
+Pure -- no DB, no sandbox -- so the interesting logic (addressing, error messages, escaping)
+is testable without a database.
 The DB-touching half (``build_template_context``) lives in ``workspace_env.py``, which owns the
 one seam (``prepare_launch_env``) that actually resolves templates -- deliberately NOT
 ``resolve()``, which `terminal.py` and `commands.py` also call and which has no way to surface
