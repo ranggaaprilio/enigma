@@ -939,6 +939,9 @@ class AgentService:
                     help_requester=(
                         self._help_requester(run.id) if agent_requests.may_ask(run) else None
                     ),
+                    probe_proposer=(
+                        self._probe_proposer(run.id) if run_role.proposes_probes else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -1135,6 +1138,33 @@ class AgentService:
             )
 
         return request
+
+    def _probe_proposer(self, run_id: UUID):
+        """Plan 12 C4a: the ``propose_probes`` callback a QA run's tools carry. A fresh session
+        per call. Who may write is decided from the rows by ``record_proposed_probes``."""
+        from app.services.verification import proposed_probes
+
+        async def propose(probes: tuple) -> str:
+            async with self.session_maker() as session:
+                try:
+                    count = await proposed_probes.record_proposed_probes(
+                        session, run_id=run_id, probes=probes
+                    )
+                except proposed_probes.ProposedProbesError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("agent_probes_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The probes could not be recorded; report what you would have checked "
+                        "in your summary."
+                    ) from None
+            return (
+                f"Recorded {count} probes. Enigma sends them to the running app when the work "
+                "is verified; they cannot be changed. Finish with a short summary."
+            )
+
+        return propose
 
     async def _record_run_finished(
         self,

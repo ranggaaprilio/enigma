@@ -85,6 +85,9 @@ class PlanCriteria:
     max_iterations: int = 1
     # Plan 11 B6: API probes sent to the running app in the observe step.
     probes: tuple[Probe, ...] = ()
+    # Plan 12 C4a: who wrote the probes when it was not the person who started the run
+    # (``role``, ``request_id``, ``agent_run_id``); recorded with the probes evidence.
+    probes_source: dict | None = None
 
 
 class VerificationRunNotFoundError(Exception):
@@ -118,11 +121,12 @@ def criteria_from_row(row: dict, fallback: PlanCriteria) -> PlanCriteria:
         timeout=row.get("timeout"),
         max_iterations=row.get("max_iterations", 1),
         probes=probes_from_rows(row.get("probes")),
+        probes_source=source if isinstance(source := row.get("probes_source"), dict) else None,
     )
 
 
 def criteria_to_row(criteria: PlanCriteria) -> dict:
-    return {
+    row = {
         "test_command": criteria.test_command,
         "observe_port": criteria.observe_port,
         "cwd": criteria.cwd,
@@ -130,6 +134,9 @@ def criteria_to_row(criteria: PlanCriteria) -> dict:
         "max_iterations": criteria.max_iterations,
         "probes": probes_to_rows(criteria.probes),
     }
+    if criteria.probes_source:
+        row["probes_source"] = criteria.probes_source
+    return row
 
 
 class VerificationOrchestrator:
@@ -534,7 +541,8 @@ class VerificationOrchestrator:
                 runtime=self.runtime,
                 transport=self.observe_transport,
             )
-        await record_probes(run, status, {**detail, **extra}, session=session)
+        source = {"probes_source": criteria.probes_source} if criteria.probes_source else {}
+        await record_probes(run, status, {**detail, **extra, **source}, session=session)
         retries_left = run.iteration < max(1, criteria.max_iterations) - 1
         if status != "failed" or not retries_left or self.fixer is None:
             return False

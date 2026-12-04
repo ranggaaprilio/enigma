@@ -41,6 +41,8 @@ class FakeWorkspaceTools:
         self.allowed_tools = None
         # Plan 12 C2: no requester = request_help is not offered.
         self.help_requester = None
+        # Plan 12 C4a: no proposer = propose_probes is not offered.
+        self.probe_proposer = None
         self.list_calls: list[tuple[str | None, int]] = []
         self.command_calls: list[str] = []
 

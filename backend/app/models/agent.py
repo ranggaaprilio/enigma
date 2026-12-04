@@ -51,6 +51,11 @@ class AgentSession(Base):
     )
     title: Mapped[str | None] = mapped_column(String(200), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    # Plan 12 C4a: the checks another role wrote for this conversation's work
+    # (services/verification/proposed_probes.py): ``{"probes", "request_id", "agent_run_id",
+    # "role"}``. Written only by a QA run answering a request; never returned by the API
+    # (a probe can carry headers).
+    proposed_criteria: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
