@@ -27,7 +27,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.models import CustomCommand, PreviewSession, Workspace, WorkspaceService, WorkspaceWorktree
+from app.models import (
+    CustomCommand,
+    PreviewSession,
+    VerificationRun,
+    Workspace,
+    WorkspaceService,
+    WorkspaceWorktree,
+)
 from app.models.workspace_service import WORKSPACE_SERVICE_ACTIVE_STATUSES
 from app.services.audit import AuditLogService
 from app.services.command_ports import infer_port
@@ -703,6 +710,11 @@ class WorkspaceServiceManager:
         # secrets, whichever caller relaunches it (a proof row is desired, so ensure_running
         # may). The built-in mise row (command None) keeps them.
         include_workspace_env = include_workspace_env and (command is None or command.enabled)
+        # Plan 12 C3: a command Enigma enabled without a person (an agent's request, proven
+        # without secrets) never gets them either. Its text was written by an agent that read
+        # the repository, and no person approved it.
+        if include_workspace_env and command is not None:
+            include_workspace_env = not await self._enabled_without_a_person(command)
         checkout, branch, resolved_worktree_id = await resolve_worktree(
             self.session, workspace, worktree_id
         )
@@ -1136,6 +1148,21 @@ class WorkspaceServiceManager:
             )
         )
         return list(result.scalars().all())
+
+    async def _enabled_without_a_person(self, command: CustomCommand) -> bool:
+        """Whether ``command`` is a proposal whose setup proof Enigma approved itself."""
+        if command.proposed_by_agent_run_id is None:
+            return False
+        found = await self.session.scalar(
+            select(VerificationRun.id)
+            .where(
+                VerificationRun.kind == "setup",
+                VerificationRun.setup_agent_run_id == command.proposed_by_agent_run_id,
+                VerificationRun.auto_approved_reason.is_not(None),
+            )
+            .limit(1)
+        )
+        return found is not None
 
     async def _command_for(self, row: WorkspaceService) -> CustomCommand | None:
         if row.custom_command_id is None:

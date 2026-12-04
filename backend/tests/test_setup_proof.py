@@ -790,6 +790,58 @@ async def test_a_disabled_command_never_launches_with_workspace_secrets(world, m
     assert flags == [False]
 
 
+@pytest.mark.parametrize(("reason", "gets_secrets"), [("additive", False), (None, True)])
+async def test_a_command_enigma_approved_never_launches_with_workspace_secrets(
+    world, monkeypatch, reason, gets_secrets
+):
+    """Plan 12 C3: a command enabled without a person was proven without the workspace's
+    secrets and never gets them; one a person approved at the gate does."""
+    from app.models import WorkspaceService
+    from app.services import workspace_services as services_module
+    from app.services.workspace_services import WorkspaceServiceManager
+    from tests.sandbox.fakes import FakeFileSystem
+
+    w = world
+    proposal = await _propose(w, "redis", "redis-server", "custom", "service", 6379, enabled=True)
+    flags: list = []
+
+    async def fake_prepare(*_args, include_workspace_env=True, **_kwargs):
+        flags.append(include_workspace_env)
+        return {"ENIGMA_WORKSPACE_ID": "x"}
+
+    monkeypatch.setattr(services_module, "prepare_launch_env", fake_prepare)
+    runtime = FakeSandboxRuntime(
+        filesystem=FakeFileSystem(folders={"workspace/.git"}),
+        exec_handler=lambda command: RuntimeCommandResult(exit_code=0, stdout="", stderr=""),
+    )
+    async with w.maker() as session:
+        session.add(
+            VerificationRun(
+                workspace_id=w.workspace.id,
+                plan_ref="Setup: redis",
+                status="approved",
+                criteria={},
+                kind="setup",
+                setup_agent_run_id=w.agent_run.id,
+                auto_approved_reason=reason,
+            )
+        )
+        row = WorkspaceService(
+            id=uuid4(),
+            workspace_id=w.workspace.id,
+            custom_command_id=proposal.id,
+            status="stopped",
+            desired=True,
+        )
+        session.add(row)
+        await session.commit()
+        workspace = await session.get(Workspace, w.workspace.id)
+        manager = WorkspaceServiceManager(session, SETTINGS, runtime)
+        await manager._launch(workspace, row, w.user.id, worktree_id=None, is_primary=False)
+
+    assert flags == [gets_secrets]
+
+
 async def test_launch_env_without_secrets_skips_the_env_file(world, monkeypatch):
     from app.services import workspace_env as workspace_env_module
 

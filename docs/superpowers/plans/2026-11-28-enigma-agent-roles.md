@@ -157,6 +157,7 @@ Rollback: revert the PR. Migrations are additive.
 (8) **`ROUTES` is the routing table** (`{"devops": settle_devops}`); C4a and C7 add a role by adding a settle function there, the role to `ROUTED_ROLES`, and the target to the asker's `request_targets`.
 (9) **Not done here:** an expiry for a request that waits for a person (it holds the workspace's one open request until someone decides); re-running the approval rule inside the approval's own transaction; intent-before-start for the handler and answer runs (a crash between `create_run` and the UPDATE that records the id can start a second one after the restart); the clean slate still stops whatever listens on a proposed port before anyone approves. The request and its proof are linked through `handler_run_id` → `verification_runs.setup_agent_run_id`; showing that link is C6.
 (10) **Live E2E passed** on a local OpenSandbox workspace: developer prompt needing Redis → request → devops run (about one minute) → proof showed Redis listening → auto-approved → the developer was continued and `cache_check.py` printed `+PONG`. No human action between the ask and the answer.
+(11) **An auto-approved command never launches with the workspace env** (push security review, 2026-12-04): `_launch` withholds it from a command whose proof carries `auto_approved_reason`, so agent-written text nobody approved never sees a secret; and a port on an existing service row (the built-in app service) counts as taken in the additive check.
 
 ## C4a — QA role, by request
 

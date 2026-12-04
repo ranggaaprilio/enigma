@@ -790,6 +790,26 @@ async def test_a_service_on_a_port_an_enabled_command_uses_waits_for_a_person(
     await _assert_waits_for_a_person(session, session_maker, proof, owner, command)
 
 
+async def test_a_service_on_the_port_of_an_existing_service_waits_for_a_person(
+    db_session, no_sandbox
+):
+    """The built-in app service has no command: its port is on its service row."""
+    from app.models import WorkspaceService
+
+    session, session_maker = db_session
+    owner, workspace, handler, proof, _ = await _proof_world(session)
+    command = await _proposal(session, workspace, handler, proof, name="cache")
+    session.add(
+        WorkspaceService(
+            id=uuid4(), workspace_id=workspace.id, custom_command_id=None, port=6379,
+            status="stopped", desired=False,
+        )
+    )
+    await session.commit()
+
+    await _assert_waits_for_a_person(session, session_maker, proof, owner, command)
+
+
 async def test_only_the_owners_request_is_approved_without_a_person(db_session, no_sandbox):
     session, session_maker = db_session
     _, workspace, handler, proof, member = await _proof_world(session, owner_asks=False)

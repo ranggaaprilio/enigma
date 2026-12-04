@@ -546,7 +546,7 @@ async def find_setup_proof(session: AsyncSession, agent_run_id: UUID) -> Verific
 async def _is_additive(session: AsyncSession, proposals: list[CustomCommand]) -> bool:
     """Whether enabling ``proposals`` only adds to the environment: every one is a support
     service, none takes the role and name of an enabled command, and none sits on a port an
-    enabled command uses (it would answer in the app's place)."""
+    enabled command or an existing service uses (it would answer in the app's place)."""
     if not proposals:
         return False
     own_ids = {proposal.id for proposal in proposals}
@@ -562,6 +562,17 @@ async def _is_additive(session: AsyncSession, proposals: list[CustomCommand]) ->
     ]
     taken_names = {(command.role, command.name) for command in enabled}
     taken_ports = {port for command in enabled if (port := _service_port(command))}
+    # A service without a command (the built-in app service) keeps its port on its row.
+    taken_ports |= {
+        row.port
+        for row in await session.scalars(
+            select(WorkspaceService).where(
+                WorkspaceService.workspace_id == proposals[0].workspace_id,
+                WorkspaceService.port.is_not(None),
+            )
+        )
+        if row.custom_command_id not in own_ids
+    }
     seen_ports: set[int] = set()
     for proposal in proposals:
         port = _service_port(proposal)
