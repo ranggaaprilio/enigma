@@ -24,7 +24,6 @@ import {
   runCustomCommand,
   updateCustomCommand,
   reorderCustomCommands,
-  updateWorkspace,
   type CommandRole,
   type CommandRunResponse,
   type CommandRunStreamMessage,
@@ -37,7 +36,6 @@ import { useRetryCountdown } from "../lib/useRetryCountdown";
 import { usePermissions } from "../auth/permissions";
 import { useActiveWorktree } from "../lib/activeWorktree";
 import { AgentRunLink } from "./AgentRunLink";
-import { RunConfigurationTab } from "./RunConfigurationTab";
 import { SetupEnvironmentAction } from "./SetupEnvironmentAction";
 import { hotkeyMatches, normalizeHotkey } from "../lib/hotkeys";
 import { StatusPill } from "./ui/StatusPill";
@@ -124,9 +122,7 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
   // Lets the hotkey listener call the latest `requestRun` without re-binding on every render.
   const requestRunRef = useRef<(command: CustomCommandResponse) => void>(() => {});
 
-  const [tab, setTab] = useState<"registry" | "configuration">("registry");
   const [activeWorktree] = useActiveWorktree(workspace.id);
-  const [appRoot, setAppRoot] = useState(workspace.app_root ?? "");
 
   const { can } = usePermissions();
   const canRunCommand = can("command.run");
@@ -322,19 +318,6 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
     }
   }
 
-  async function saveAppRoot(value: string) {
-    setError(null);
-    try {
-      const updated = await updateWorkspace(workspace.id, { app_root: value.trim() || "" });
-      setAppRoot(updated.app_root ?? "");
-    } catch (caughtError) {
-      setError(
-        caughtError instanceof ApiError ? caughtError.message : "Unable to save the app root.",
-      );
-      throw caughtError;
-    }
-  }
-
   function requestRun(command: CustomCommandResponse) {
     if (retryWaiting) return; // rate limited / at capacity; the countdown re-enables it
     if (command.requires_confirmation) {
@@ -484,40 +467,19 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
           </p>
           <h3 className="mt-1 text-base font-semibold">{workspace.name}</h3>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-line bg-panel p-0.5">
-            {(
-              [
-                ["registry", "Registry"],
-                ["configuration", "Run configuration"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                className={`rounded px-3 py-1.5 text-sm font-semibold capitalize transition ${
-                  tab === id ? "bg-white text-ink shadow-soft" : "text-ink/60 hover:text-ink"
-                }`}
-                type="button"
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {canManageCommand && tab === "registry" && (
-            <button
-              className="flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white transition hover:bg-primary-active"
-              type="button"
-              onClick={openCreateModal}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              New command
-            </button>
-          )}
-        </div>
+        {canManageCommand && (
+          <button
+            className="flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white transition hover:bg-primary-active"
+            type="button"
+            onClick={openCreateModal}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New command
+          </button>
+        )}
       </div>
 
-      {activeWorktree && tab === "registry" && (
+      {activeWorktree && (
         <p className="mb-4 rounded-md border border-line bg-panel px-3 py-2 text-xs text-ink/70">
           Commands run on <span className="font-semibold">{activeWorktree.branch}</span>.
         </p>
@@ -529,31 +491,12 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
         </div>
       )}
 
-      {tab === "configuration" && (
-        <RunConfigurationTab
-          workspace={workspace}
-          appRoot={appRoot}
-          canManage={canManageCommand}
-          worktreeId={activeWorktree?.id ?? null}
-          onSaveAppRoot={saveAppRoot}
-          onCommandsImported={(created) => {
-            setCommands((current) => [...current, ...created]);
-            setTab("registry");
-          }}
-        />
-      )}
-
-      <div
-        className={`grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)] ${
-          tab === "registry" ? "" : "hidden"
-        }`}
-      >
+      <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
         <div className="space-y-4">
           {commands.length === 0 && (
             <div className="rounded-md border border-dashed border-line bg-white p-4 text-sm text-ink/60">
-              No commands yet. Use <span className="font-semibold">Run configuration</span> to
-              detect them from your repository, or let the agent install what the repository
-              needs and propose them.
+              No commands yet. Let the agent install what the repository needs and propose
+              them, or add one by hand with <span className="font-semibold">New command</span>.
               <div className="mt-3">
                 <SetupEnvironmentAction workspaceId={workspace.id} />
               </div>

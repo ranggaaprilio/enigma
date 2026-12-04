@@ -13,6 +13,7 @@ import { SetupEnvironmentAction } from "../components/SetupEnvironmentAction";
 import { SpecPanel } from "../components/SpecPanel";
 import { TerminalPanel } from "../components/TerminalPanel";
 import { VerificationPanel } from "../components/VerificationPanel";
+import { AppRootSetting } from "../components/workspace/AppRootSetting";
 import { AutoVerifySetting } from "../components/workspace/AutoVerifySetting";
 import { WorktreesPanel } from "../components/WorktreesPanel";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
@@ -694,6 +695,7 @@ function WorkspaceSettings({
       <section className="mt-4 grid gap-4">
         <WorkspaceMetadataForm workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />
         <AutoVerifySetting workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />
+        <AppRootSetting workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />
       </section>
       <EnvVarEditor
         workspace={workspace}

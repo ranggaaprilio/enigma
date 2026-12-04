@@ -576,45 +576,6 @@ export type CommandRunCreatePayload = {
   worktree_id?: string | null;
 };
 
-/** A detection *proposal*. Nothing is persisted until the user imports it. */
-export type DetectedCommand = {
-  name: string;
-  command: string;
-  role: CommandRole;
-  cwd: string | null;
-  port: number | null;
-  /** The manifest this was derived from, so the UI can explain the suggestion. */
-  source_file: string;
-  reason: string;
-};
-
-export type DetectCommandsResponse = {
-  candidates: DetectedCommand[];
-};
-
-export type ImportCommandItem = {
-  name: string;
-  command: string;
-  role?: CommandRole;
-  // Omit to let the server default it from role (a `dev`-role candidate becomes `service`).
-  kind?: CommandKind;
-  cwd?: string | null;
-  port?: number | null;
-};
-
-export type RunPresetResponse = {
-  slug: string;
-  name: string;
-  description: string;
-  commands: {
-    name: string;
-    command: string;
-    role: CommandRole;
-    cwd: string | null;
-    port: number | null;
-  }[];
-};
-
 export type CommandRunStreamMessage =
   | { type: "output"; content: string }
   | { type: "status"; status: CommandRunStatus; exit_code: number | null; reason?: string };
@@ -1703,47 +1664,6 @@ export function reorderCustomCommands(
     method: "POST",
     body: JSON.stringify(payload),
   });
-}
-
-/** Read-only: proposes entries from the repo's manifests without persisting anything. */
-export function detectRunCommands(
-  workspaceId: string,
-  worktreeId?: string | null,
-): Promise<DetectCommandsResponse> {
-  const query = worktreeId ? `?worktree_id=${encodeURIComponent(worktreeId)}` : "";
-  return requestJson<DetectCommandsResponse>(
-    `/workspaces/${workspaceId}/commands/detect${query}`,
-    { method: "POST" },
-  );
-}
-
-export function importRunCommands(
-  workspaceId: string,
-  items: ImportCommandItem[],
-): Promise<CustomCommandResponse[]> {
-  return requestJson<CustomCommandResponse[]>(`/workspaces/${workspaceId}/commands/import`, {
-    method: "POST",
-    body: JSON.stringify({ items }),
-  });
-}
-
-export function listRunPresets(
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<RunPresetResponse[]> {
-  return requestJson<RunPresetResponse[]>(`/workspaces/${workspaceId}/commands/presets`, {
-    signal,
-  });
-}
-
-export function applyRunPreset(
-  workspaceId: string,
-  slug: string,
-): Promise<CustomCommandResponse[]> {
-  return requestJson<CustomCommandResponse[]>(
-    `/workspaces/${workspaceId}/commands/presets/${encodeURIComponent(slug)}/apply`,
-    { method: "POST" },
-  );
 }
 
 export function listCustomCommandRuns(
