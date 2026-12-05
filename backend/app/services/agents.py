@@ -942,6 +942,9 @@ class AgentService:
                     probe_proposer=(
                         self._probe_proposer(run.id) if run_role.proposes_probes else None
                     ),
+                    finding_reporter=(
+                        self._finding_reporter(run.id) if run_role.reports_findings else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -1172,6 +1175,34 @@ class AgentService:
             )
 
         return propose
+
+    def _finding_reporter(self, run_id: UUID):
+        """Plan 12 C5: the ``report_finding`` callback a reviewer run's tools carry. A fresh
+        session per call; who may write is decided from the rows by ``reviewer.record_finding``."""
+        from app.services.verification import reviewer
+
+        async def report(severity: str, file: str, line: int | None, summary: str) -> str:
+            async with self.session_maker() as session:
+                try:
+                    count = await reviewer.record_finding(
+                        session,
+                        run_id=run_id,
+                        severity=severity,
+                        file=file,
+                        line=line,
+                        summary=summary,
+                    )
+                except reviewer.FindingError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("agent_finding_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The finding could not be recorded; describe it in your summary."
+                    ) from None
+            return f"Recorded finding {count} of at most {reviewer.MAX_FINDINGS}."
+
+        return report
 
     async def _record_run_finished(
         self,

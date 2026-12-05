@@ -7,9 +7,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.services.verification.probes import MAX_PROBES, Probe, validate_probe
 
 VerificationRunStatus = Literal[
-    "planning", "testing", "fixing", "observing", "review", "approved", "rejected", "error"
+    "planning",
+    "testing",
+    "fixing",
+    "observing",
+    "reviewing",
+    "review",
+    "approved",
+    "rejected",
+    "error",
 ]
-VerificationEvidenceKind = Literal["test", "observation", "screenshot", "fix", "setup"]
+VerificationEvidenceKind = Literal["test", "observation", "screenshot", "fix", "setup", "review"]
 VerificationEvidenceStatus = Literal["passed", "failed", "observation_failed", "error"]
 
 
@@ -98,6 +106,8 @@ class VerificationRunResponse(BaseModel):
     # Plan 11 B5: "setup" = the proof of a setup run's command proposals.
     kind: Literal["change", "setup"] = "change"
     setup_agent_run_id: UUID | None = None
+    # Plan 12 C5: the reviewer run of the round in progress (set while ``reviewing``).
+    reviewer_run_id: UUID | None = None
     # Plan 12 C3: set when Enigma approved the run without a person ("additive").
     auto_approved_reason: str | None = None
     created_at: datetime

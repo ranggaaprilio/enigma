@@ -100,6 +100,13 @@ class Workspace(Base):
         default=False,
         server_default=text("false"),
     )
+    # Plan 12 C5: a reviewer run reads each verified change before the human gate.
+    review_before_gate: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     # Which worktree the current dev server was launched in (NULL = base clone).
     dev_worktree_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

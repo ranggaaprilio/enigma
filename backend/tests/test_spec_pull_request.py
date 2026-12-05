@@ -98,6 +98,35 @@ def test_body_counts_api_probes_and_never_carries_their_output() -> None:
     assert "/secret-path" not in body
 
 
+def test_body_counts_review_findings_and_never_carries_their_text() -> None:
+    findings = [
+        {"severity": "blocking", "file": "secret/path.py", "line": 3, "summary": SECRET_OUTPUT},
+        {"severity": "advisory", "file": "a.py", "line": None, "summary": "A nit."},
+        {"severity": "advisory", "file": "b.py", "line": 1, "summary": "Another."},
+    ]
+    run = _run(
+        ("test", "passed", {"exit_code": 0}, T0),
+        ("review", "passed", {"findings": []}, T0),
+        ("review", "failed", {"findings": findings}, T1),
+    )
+    body = build_pr_body(
+        _workflow(), repo_url="https://github.com/acme/shop", spec_excerpt=None, run=run,
+        approved_at=None,
+    )
+    assert "| Review findings | 1 blocking, 2 advisory |" in body
+    assert SECRET_OUTPUT not in body
+    assert "secret/path.py" not in body
+    assert "A nit." not in body
+
+    refused = _run(("review", "error", {"error": "the budget is used up", "findings": []}, T0))
+    body = build_pr_body(
+        _workflow(), repo_url="https://github.com/acme/shop", spec_excerpt=None, run=refused,
+        approved_at=None,
+    )
+    assert "| Review findings | not reviewed |" in body
+    assert "budget" not in body
+
+
 def test_body_says_when_a_workflow_was_not_verified() -> None:
     body = build_pr_body(
         _workflow(),

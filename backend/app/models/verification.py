@@ -24,6 +24,7 @@ VERIFICATION_RUN_STATUSES = (
     "testing",
     "fixing",
     "observing",
+    "reviewing",
     "review",
     "approved",
     "rejected",
@@ -31,7 +32,7 @@ VERIFICATION_RUN_STATUSES = (
 )
 # What a piece of evidence is: an automated test result, a human/agent observation, a
 # screenshot captured during the run, or an agent fix attempt between test iterations.
-VERIFICATION_EVIDENCE_KINDS = ("test", "observation", "screenshot", "fix", "setup")
+VERIFICATION_EVIDENCE_KINDS = ("test", "observation", "screenshot", "fix", "setup", "review")
 # Plan 11 B5: what a run verifies -- a code change, or a setup run's command proposals.
 VERIFICATION_RUN_KINDS = ("change", "setup")
 VERIFICATION_EVIDENCE_STATUSES = ("passed", "failed", "observation_failed", "error")
@@ -99,6 +100,18 @@ class VerificationRun(Base):
         ForeignKey(
             "agent_runs.id",
             name="fk_verification_runs_setup_agent_run_id_agent_runs",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
+    # Plan 12 C5: the reviewer agent run of the current ``reviewing`` round. Its own column:
+    # ``agent_run_id`` is the fix run, and ``_step_fix`` reads it as "the fix already started".
+    reviewer_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "agent_runs.id",
+            name="fk_verification_runs_reviewer_run_id_agent_runs",
             ondelete="SET NULL",
         ),
         nullable=True,

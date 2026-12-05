@@ -23,6 +23,7 @@ from app.services.verification.orchestrator import (
     PlanCriteria,
     VerificationOrchestrator,
 )
+from app.services.verification.reviewer import AgentReviewer
 
 logger = structlog.get_logger(__name__)
 
@@ -45,6 +46,11 @@ def build_orchestrator(
     orchestrator.app_runner = ServiceAppRunner(
         settings=settings,
         session_maker=orchestrator.session_maker,
+        runtime=orchestrator.runtime,
+    )
+    orchestrator.reviewer = AgentReviewer(
+        session_maker=orchestrator.session_maker,
+        settings=settings,
         runtime=orchestrator.runtime,
     )
     # Imported here: setup_proof starts runs through this module.

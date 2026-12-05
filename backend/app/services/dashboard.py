@@ -22,7 +22,7 @@ _TITLE_CHARS = 120
 # Team roles that can decide a verification gate (services/access.py ``can_drive``).
 _DRIVING_TEAM_ROLES = ("lead", "member")
 # A linked verification run in one of these is (or will become) implement's gate.
-_GATING_RUN_STATUSES = ("planning", "testing", "fixing", "observing", "review")
+_GATING_RUN_STATUSES = ("planning", "testing", "fixing", "observing", "reviewing", "review")
 
 
 def _title(text: str) -> str:

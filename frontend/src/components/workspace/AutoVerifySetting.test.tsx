@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomCommandResponse, WorkspaceResponse } from "../../lib/api";
 import { AutoVerifySetting } from "./AutoVerifySetting";
 import { QaGateSetting } from "./QaGateSetting";
+import { ReviewGateSetting } from "./ReviewGateSetting";
 
 const WS = "ws-1";
 
@@ -124,5 +125,22 @@ describe("QaGateSetting", () => {
 
     expect(await screen.findByText("Not allowed")).toBeInTheDocument();
     expect(toggle).not.toBeChecked();
+  });
+});
+
+describe("ReviewGateSetting", () => {
+  it("saves the reviewer toggle and reflects the saved state", async () => {
+    const fetchMock = stubFetch([], { ...workspace, review_before_gate: true });
+    const onWorkspaceChanged = vi.fn();
+    render(<ReviewGateSetting workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />);
+
+    const toggle = screen.getByRole("checkbox", { name: /review each change before the gate/i });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+
+    await waitFor(() => expect(onWorkspaceChanged).toHaveBeenCalled());
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ review_before_gate: true });
+    expect(toggle).toBeChecked();
   });
 });

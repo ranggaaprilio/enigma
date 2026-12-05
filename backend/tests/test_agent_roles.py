@@ -335,6 +335,7 @@ ROLE_TOOLS = {
     "developer": BASE_TOOLS,
     "devops": [*BASE_TOOLS, "register_command"],
     "qa": ["list_files", "read_file", "run_command", "search_code"],
+    # report_finding is offered only with its callback (tests/test_review_gate.py).
     "reviewer": ["list_files", "read_file", "search_code", "git_status", "git_diff"],
 }
 
@@ -521,7 +522,8 @@ async def test_the_run_task_gives_a_reviewer_its_tools_and_instructions(
     [tools] = provider.tools
     assert prompt.startswith(agent_role("reviewer").preamble or "")
     assert prompt.endswith("review the change")
-    assert tools.allowed_tools == frozenset(ROLE_TOOLS["reviewer"])
+    assert tools.allowed_tools == frozenset([*ROLE_TOOLS["reviewer"], "report_finding"])
+    assert tools.finding_reporter is not None  # Plan 12 C5
     assert tools.setup_mode is False
     assert tools.command_registrar is None
 

@@ -12,6 +12,7 @@ export const ACTIVE_STATUSES: ReadonlySet<VerificationRunStatus> = new Set([
   "testing",
   "fixing",
   "observing",
+  "reviewing",
 ]);
 const POLL_MS = 3_000;
 /** The API's maximum page; older verifications simply show no chip. */

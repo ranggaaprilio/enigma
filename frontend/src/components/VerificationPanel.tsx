@@ -26,6 +26,11 @@ import {
   parseProbeResults,
   parseProbeSource,
 } from "./verification/ProbeEvidence";
+import {
+  ReviewFindings,
+  parseReviewFindings,
+  reviewerRunId,
+} from "./verification/ReviewFindings";
 
 /** Runs in these statuses are still moving; the panel polls the selected one. */
 const ACTIVE_STATUSES: ReadonlySet<VerificationRunStatus> = new Set([
@@ -33,6 +38,7 @@ const ACTIVE_STATUSES: ReadonlySet<VerificationRunStatus> = new Set([
   "testing",
   "fixing",
   "observing",
+  "reviewing",
 ]);
 const POLL_MS = 3_000;
 
@@ -419,6 +425,14 @@ function RunDetail({
               to the environment, so Enigma enabled it once it was proven.
             </p>
           )}
+          {run.status === "reviewing" && (
+            <p className="mt-1 text-xs text-ink/70">
+              The reviewer role is reading the change.{" "}
+              {reviewerRunId(run.reviewer_run_id) && (
+                <AgentRunLink runId={run.reviewer_run_id as string}>Open its run</AgentRunLink>
+              )}
+            </p>
+          )}
           {isSetup && (
             <p className="mt-1 text-xs text-ink/70">
               Enigma ran the commands a setup run proposed. Approving enables them.{" "}
@@ -495,6 +509,8 @@ function EvidenceCard({
   // A row with a `probes` key is the API probes; one without is the page.
   const probes = evidence.kind === "observation" ? parseProbeResults(d.probes) : null;
   const probeSource = probes ? parseProbeSource(d.probes_source) : null;
+  const isReview = evidence.kind === "review";
+  const reviewRunId = isReview ? reviewerRunId(d.agent_run_id) : null;
   const title = probes
     ? "API probes"
     : evidence.kind === "setup"
@@ -530,6 +546,28 @@ function EvidenceCard({
           </p>
         )}
         {probes && probes.length > 0 && <ProbeEvidence probes={probes} />}
+        {isReview && (
+          <>
+            <p className="text-ink/70">
+              Read by the reviewer role before this gate
+              {reviewRunId && (
+                <>
+                  {" · "}
+                  <AgentRunLink runId={reviewRunId}>its run</AgentRunLink>
+                </>
+              )}
+            </p>
+            {evidence.status !== "error" && (
+              <ReviewFindings findings={parseReviewFindings(d.findings)} />
+            )}
+            {typeof d.changed_files === "number" && d.changed_files > 0 && (
+              <p className="text-danger">
+                The reviewer run also changed {d.changed_files} files, which it was not asked
+                to do. Check the diff.
+              </p>
+            )}
+          </>
+        )}
         {stringField(d, "app_note") && <p className="text-ink/55">{stringField(d, "app_note")}</p>}
         {stringField(d, "command") && (
           <code
@@ -639,6 +677,7 @@ const RUN_TONE: Record<VerificationRunStatus, string> = {
   testing: "bg-line text-warn",
   fixing: "bg-line text-warn",
   observing: "bg-line text-warn",
+  reviewing: "bg-line text-warn",
   review: "bg-white text-primary ring-1 ring-primary/40",
   approved: "bg-line text-signal",
   rejected: "bg-[#fff5f2] text-danger",

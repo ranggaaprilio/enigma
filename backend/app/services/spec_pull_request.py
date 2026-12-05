@@ -116,6 +116,18 @@ def _verification(run, approved_at: datetime | None) -> list[str]:
         detail = probes.detail or {}
         counts = f" ({int(detail.get('passed', 0))}/{int(detail.get('total', 0))})"
         rows.append(f"| API probes | {probes.status}{counts if detail.get('total') else ''} |")
+    review = _last(evidence, "review")
+    if review is not None:
+        # Counts only: a finding is text a model wrote and never goes into a PR body.
+        findings = [
+            item for item in (review.detail or {}).get("findings") or [] if isinstance(item, dict)
+        ]
+        blocking = sum(1 for item in findings if item.get("severity") == "blocking")
+        rows.append(
+            f"| Review findings | {blocking} blocking, {len(findings) - blocking} advisory |"
+            if review.status != "error"
+            else "| Review findings | not reviewed |"
+        )
     if approved_at is not None:
         rows.append(f"| Evidence approved | {approved_at.date().isoformat()} |")
     return rows
