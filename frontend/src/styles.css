@@ -107,3 +107,18 @@ pre,
     animation: none;
   }
 }
+
+/* Plan 12 C6: React Flow, restyled to design.md (warm canvas, hairlines, no shadows). */
+.floor-canvas .react-flow {
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+}
+
+.floor-canvas .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.floor-canvas .react-flow__node {
+  cursor: default;
+}

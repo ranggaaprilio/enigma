@@ -1572,6 +1572,72 @@ export function getAgentSession(
   );
 }
 
+export type AgentRequestStatus = "pending" | "running" | "fulfilled" | "refused" | "failed";
+
+/** Plan 12 C2: what one role asked of another. `need` and `result` are text an agent wrote:
+ * render them as text. */
+export type AgentRequestResponse = {
+  id: string;
+  workspace_id: string;
+  session_id: string | null;
+  from_run_id: string | null;
+  from_role: string;
+  to_role: string;
+  need: string;
+  status: AgentRequestStatus;
+  result: string | null;
+  handler_run_id: string | null;
+  answer_run_id: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  answered_at: string | null;
+};
+
+export type AgentFloorRun = {
+  id: string;
+  role: AgentRunRole;
+  status: AgentRunStatus;
+  started_at: string;
+  completed_at: string | null;
+};
+
+/** A marker: what kind of evidence exists and how it ended, never its content. */
+export type AgentFloorEvidence = {
+  kind: string;
+  status: string;
+  agent_run_id: string | null;
+};
+
+export type AgentFloorVerification = {
+  id: string;
+  status: VerificationRunStatus;
+  source_agent_run_id: string | null;
+  reviewer_run_id: string | null;
+  evidence: AgentFloorEvidence[];
+};
+
+/** Plan 12 C6: everything the floor view draws for one conversation. `verification` is null
+ * for a viewer (verification reads need drive rights). */
+export type AgentFloorResponse = {
+  session_id: string;
+  runs: AgentFloorRun[];
+  requests: AgentRequestResponse[];
+  verification: AgentFloorVerification | null;
+  probes_count: number;
+};
+
+export function getAgentFloor(
+  workspaceId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<AgentFloorResponse> {
+  const params = new URLSearchParams({ session_id: sessionId });
+  return requestJson<AgentFloorResponse>(
+    `/workspaces/${workspaceId}/agent/floor?${params.toString()}`,
+    { signal },
+  );
+}
+
 export function updateAgentSession(
   workspaceId: string,
   sessionId: string,

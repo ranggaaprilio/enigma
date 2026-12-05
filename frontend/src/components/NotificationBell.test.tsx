@@ -12,6 +12,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
   isServerReady: async () => true,
 }));
 
+import { onAgentRequestHint } from "../lib/agentRequestHint";
 import { NotificationBell } from "./DashboardShell";
 
 class MockWebSocket {
@@ -110,5 +111,32 @@ describe("NotificationBell", () => {
     await act(async () => {}); // let the refetch's merge land
 
     expect(screen.getByRole("button", { name: "Notifications" })).not.toHaveTextContent("1");
+  });
+
+  it("passes an agent-request hint on, and announces every (re)connect (Plan 12 C6)", async () => {
+    listNotifications.mockResolvedValue([]);
+    const heard = vi.fn();
+    const stop = onAgentRequestHint(heard);
+    render(<NotificationBell />);
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+
+    // Hints sent while the stream was down are lost, so an open says "refetch" too.
+    act(() => MockWebSocket.instances[0].onopen?.());
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      MockWebSocket.instances[0].onmessage?.({
+        data: JSON.stringify({ hint: "agent_request", workspace_id: "w1", request_id: "r1" }),
+      } as MessageEvent),
+    );
+    expect(heard).toHaveBeenCalledTimes(2);
+    // A hint is not a notification.
+    expect(screen.getByRole("button", { name: "Notifications" })).not.toHaveTextContent("1");
+
+    act(() => MockWebSocket.instances[0].close());
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(2), { timeout: 3000 });
+    act(() => MockWebSocket.instances[1].onopen?.());
+    expect(heard).toHaveBeenCalledTimes(3);
+    stop();
   });
 });
