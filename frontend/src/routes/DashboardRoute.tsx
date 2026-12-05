@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useOutletContext, useParams, useSearchParams } from "react-router";
 
 import { useAuth, WorkspaceRoleContext } from "../auth/context";
@@ -92,6 +92,7 @@ type DashboardViewId =
   | "spec"
   | "agent"
   | "verify"
+  | "floor"
   | "audit";
 type PreviewStatusSnapshot = {
   /** Count of currently-running services (Epic 11); a single legacy dev server counts as 1. */
@@ -286,6 +287,28 @@ function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
   );
 }
 
+// React Flow is only needed here: its own chunk, loaded when the Floor view opens.
+const FloorPanel = lazy(() =>
+  import("../components/FloorPanel").then((module) => ({ default: module.FloorPanel })),
+);
+
+/** Plan 12 C6: the floor of one conversation, `?session=<id>` or the newest one. */
+function FloorView({ workspace }: { workspace: WorkspaceResponse }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get("session");
+  const sessionId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
+  return (
+    <Suspense fallback={<Spinner />}>
+      <FloorPanel
+        key={workspace.id}
+        workspaceId={workspace.id}
+        sessionId={sessionId}
+        onSelectSession={(next) => setSearchParams({ session: next })}
+      />
+    </Suspense>
+  );
+}
+
 /** The Agent tab, opened on `?run=<id>` when a link names a run (a setup run has no session). */
 function AgentView({ workspace }: { workspace: WorkspaceResponse }) {
   const [searchParams] = useSearchParams();
@@ -375,6 +398,10 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
 
   if (view === "agent") {
     return <AgentView workspace={workspace} />;
+  }
+
+  if (view === "floor") {
+    return <FloorView workspace={workspace} />;
   }
 
   if (view === "verify") {

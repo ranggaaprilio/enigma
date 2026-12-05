@@ -126,6 +126,57 @@ class AgentRequestResponse(BaseModel):
     answered_at: datetime | None
 
 
+class AgentFloorRunResponse(BaseModel):
+    """Plan 12 C6: one run on the floor. No prompt: the floor shows who works, not the text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    role: AgentRunRole = "developer"
+    status: AgentRunStatus
+    started_at: datetime
+    completed_at: datetime | None
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _default_role(cls, value: object) -> object:
+        return value or "developer"
+
+
+class AgentFloorEvidenceResponse(BaseModel):
+    """A marker: what kind of evidence exists and how it ended, never its content."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    status: str
+    agent_run_id: UUID | None
+
+
+class AgentFloorVerificationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: str
+    source_agent_run_id: UUID | None
+    reviewer_run_id: UUID | None
+    evidence: list[AgentFloorEvidenceResponse]
+
+
+class AgentFloorResponse(BaseModel):
+    """Plan 12 C6: everything the floor view draws for one conversation. ``verification`` is
+    null for a caller without drive rights; ``probes_count`` counts the QA role's probes, which
+    are never returned (a probe can carry headers)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    session_id: UUID
+    runs: list[AgentFloorRunResponse]
+    requests: list[AgentRequestResponse]
+    verification: AgentFloorVerificationResponse | None
+    probes_count: int
+
+
 class AgentFileChangeResponse(BaseModel):
     id: UUID
     path: str

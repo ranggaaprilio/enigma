@@ -19,6 +19,7 @@ import {
   type WorkspaceResponse,
   type WorkspaceStatus,
 } from "../lib/api";
+import { announceAgentRequestHint } from "../lib/agentRequestHint";
 import { runtimeErrorHint } from "../lib/runtime";
 import { useOnlineStatus } from "../lib/useOnlineStatus";
 import {
@@ -207,6 +208,8 @@ export function NotificationBell({
     // During a deploy this stays "reconnecting" (the banner) until the new instance is ready.
     readinessCheck: isServerReady,
     onOpen: () => {
+      // Hints sent while the stream was down are lost: whoever listens refetches now.
+      announceAgentRequestHint();
       // The stream only pushes what is created while it is connected, so every open (a
       // reconnect possibly lands on another replica) backfills the gap from the list endpoint.
       listNotifications()
@@ -222,7 +225,10 @@ export function NotificationBell({
         const notification = JSON.parse(event.data) as NotificationResponse & { hint?: string };
         // A hint says "something changed, refetch it" (e.g. an agent request); it is not a
         // notification and has none of its fields.
-        if (notification.hint) return;
+        if (notification.hint) {
+          if (notification.hint === "agent_request") announceAgentRequestHint();
+          return;
+        }
         setNotifications((current) => [
           notification,
           ...current.filter((item) => item.id !== notification.id),

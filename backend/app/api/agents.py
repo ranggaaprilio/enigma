@@ -20,6 +20,7 @@ from app.schemas.agents import (
     AgentEventResponse,
     AgentFileChangeListResponse,
     AgentFileChangeResponse,
+    AgentFloorResponse,
     AgentRequestResponse,
     AgentRunCreateRequest,
     AgentRunDetailResponse,
@@ -27,7 +28,7 @@ from app.schemas.agents import (
     AgentRunRole,
     SetupRunCreateRequest,
 )
-from app.services import agent_requests
+from app.services import agent_floor, agent_requests
 from app.services.access import WorkspaceAccessDeniedError, can_drive, require_workspace_access
 from app.services.agents import (
     ACTIVE_RUN_STATUSES,
@@ -334,6 +335,34 @@ async def list_agent_requests(
     return await agent_requests.list_requests(
         session, workspace_id, session_id=session_id, limit=limit
     )
+
+
+@router.get("/floor", response_model=AgentFloorResponse)
+async def get_agent_floor(
+    workspace_id: UUID,
+    session_id: UUID = Query(...),
+    current_user: User = CURRENT_USER_DEP,
+    session: AsyncSession = DB_SESSION_DEP,
+) -> agent_floor.Floor:
+    """Plan 12 C6: one conversation's runs, requests and latest verification, for the floor
+    view. Anyone who can open the workspace can read it; the verification part needs the drive
+    right every other verification read needs."""
+    try:
+        _, role = await require_workspace_access(session, workspace_id, current_user.id)
+    except WorkspaceNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace not found",
+        ) from None
+    try:
+        return await agent_floor.read_floor(
+            session, workspace_id, session_id, include_verification=can_drive(role)
+        )
+    except agent_floor.FloorSessionNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found",
+        ) from None
 
 
 @router.get("/runs", response_model=list[AgentRunResponse])
