@@ -7,8 +7,14 @@ import {
   type VerificationProbeMethod,
 } from "../../lib/api";
 
-/** One editor row. The status stays a string while it is being typed. */
-export type ProbeDraft = { method: VerificationProbeMethod; path: string; expectStatus: string };
+/** One editor row. The status stays a string while it is being typed. `index` is kept for a
+ * caller that edits an existing list (the Spec Kit QA card); rows added here have none. */
+export type ProbeDraft = {
+  method: VerificationProbeMethod;
+  path: string;
+  expectStatus: string;
+  index?: number;
+};
 
 export function probesFromDrafts(drafts: ProbeDraft[]): VerificationProbe[] {
   return drafts.map((draft) => ({
@@ -26,9 +32,11 @@ const fieldClass =
 export function ProbeEditor({
   probes,
   onChange,
+  legend = "API probes (optional)",
 }: {
   probes: ProbeDraft[];
   onChange: (probes: ProbeDraft[]) => void;
+  legend?: string;
 }) {
   function update(index: number, patch: Partial<ProbeDraft>) {
     onChange(probes.map((probe, i) => (i === index ? { ...probe, ...patch } : probe)));
@@ -36,7 +44,7 @@ export function ProbeEditor({
 
   return (
     <fieldset className="space-y-2">
-      <legend className="text-xs font-semibold text-ink/70">API probes (optional)</legend>
+      <legend className="text-xs font-semibold text-ink/70">{legend}</legend>
       <p className="text-xs text-ink/55">
         Requests Enigma sends to the running app, on the observe port or the dev command's port.
       </p>

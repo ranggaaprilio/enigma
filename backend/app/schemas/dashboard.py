@@ -48,8 +48,9 @@ class DashboardSummaryResponse(BaseModel):
 class ReviewQueueItem(BaseModel):
     """One gate waiting for the caller's decision (Plan 11 B8)."""
 
-    type: Literal["verification_run", "spec_phase"]
-    # The verification run's id, or the spec phase row's id.
+    type: Literal["verification_run", "spec_phase", "spec_qa"]
+    # The verification run's id, the spec phase row's id, or (spec_qa: QA probes waiting for
+    # approval before implement, Plan 12 C4b) the workflow's id.
     id: UUID
     workspace_id: UUID
     workspace_name: str

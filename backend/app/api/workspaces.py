@@ -1454,6 +1454,8 @@ async def update_workspace(
             update_values["env_file_path"] = payload.env_file_path
         if payload.auto_verify_agent_runs is not None:
             update_values["auto_verify_agent_runs"] = payload.auto_verify_agent_runs
+        if payload.qa_before_implement is not None:
+            update_values["qa_before_implement"] = payload.qa_before_implement
         workspace = await service.update(**update_values)
     except WorkspaceNotFoundError:
         raise not_found() from None

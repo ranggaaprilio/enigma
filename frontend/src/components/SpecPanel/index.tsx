@@ -45,6 +45,7 @@ import { useRetryCountdown } from "../../lib/useRetryCountdown";
 import { ToolCard, pairToolEvents } from "../AgentTab/ToolCard";
 import { VerificationRunView } from "../VerificationPanel";
 import { ConfirmModal } from "../ui/ConfirmModal";
+import { QaGateCard, qaGateSatisfied, qaGateVisible } from "./QaGateCard";
 
 const PHASE_ORDER: SpecPhaseName[] = [
   "constitution",
@@ -182,6 +183,7 @@ export function SpecPanel({
           <WorkflowDetail
             key={selected.id}
             workspaceId={workspaceId}
+            qaBeforeImplement={workspace.qa_before_implement ?? false}
             initialWorkflow={selected}
             onWorkflowUpdated={(updated) =>
               setWorkflows((current) =>
@@ -292,10 +294,13 @@ function CreateWorkflowForm({
 
 function WorkflowDetail({
   workspaceId,
+  qaBeforeImplement,
   initialWorkflow,
   onWorkflowUpdated,
 }: {
   workspaceId: string;
+  /** The workspace option (Plan 12 C4b): implement waits for approved QA probes. */
+  qaBeforeImplement: boolean;
   initialWorkflow: SpecWorkflowResponse;
   onWorkflowUpdated: (workflow: SpecWorkflowResponse) => void;
 }) {
@@ -317,11 +322,12 @@ function WorkflowDetail({
 
   // Poll while the workflow has a phase running so the finalizer's transition to
   // awaiting_review/completed is reflected without a manual refresh.
+  // The QA run has no phase: its gate is polled the same way while it is running.
   useEffect(() => {
-    if (!ACTIVE_WORKFLOW_STATUSES.has(workflow.status)) return;
+    if (!ACTIVE_WORKFLOW_STATUSES.has(workflow.status) && workflow.qa_status !== "running") return;
     const timer = setInterval(() => void refresh(), 3000);
     return () => clearInterval(timer);
-  }, [workflow.status, refresh]);
+  }, [workflow.status, workflow.qa_status, refresh]);
 
   const phaseByName = (name: SpecPhaseName): SpecPhaseResponse | undefined =>
     workflow.phases.find((phase) => phase.phase === name);
@@ -392,6 +398,8 @@ function WorkflowDetail({
   }
 
   const activePhaseRow = phaseByName(activePhase);
+  const phasesApproved = isApproved("plan") && isApproved("tasks");
+  const qaSatisfied = qaGateSatisfied(qaBeforeImplement, workflow);
 
   return (
     <div className="flex flex-col gap-4">
@@ -447,6 +455,18 @@ function WorkflowDetail({
         </div>
       )}
 
+      {qaGateVisible(qaBeforeImplement, workflow) && (
+        <QaGateCard
+          workspaceId={workspaceId}
+          workflow={workflow}
+          tasksApproved={isApproved("tasks")}
+          onChanged={(updated) => {
+            setWorkflow(updated);
+            onWorkflowUpdated(updated);
+          }}
+        />
+      )}
+
       {activePhaseRow && (
         <PhaseDetail
           workspaceId={workspaceId}
@@ -455,7 +475,10 @@ function WorkflowDetail({
           busy={busyPhase === activePhase}
           canRun={canRun(activePhase)}
           retryNotice={retryNotice}
-          implementUnlocked={isApproved("plan") && isApproved("tasks")}
+          implementUnlocked={phasesApproved && qaSatisfied}
+          implementLockReason={
+            phasesApproved ? "Approve the QA probes first" : "Approve the plan and tasks phases first"
+          }
           onRun={() => handleRun(activePhase)}
           onApprove={() => handleApprove(activePhase)}
           onRequestChanges={(notes) => handleRequestChanges(activePhase, notes)}
@@ -539,6 +562,7 @@ function PhaseDetail({
   canRun,
   retryNotice,
   implementUnlocked,
+  implementLockReason,
   onRun,
   onApprove,
   onRequestChanges,
@@ -553,6 +577,7 @@ function PhaseDetail({
   /** Set while a rate limit / capacity refusal counts down; explains the disabled Run. */
   retryNotice: string | null;
   implementUnlocked: boolean;
+  implementLockReason: string;
   onRun: () => void;
   onApprove: () => void;
   onRequestChanges: (notes: string) => void;
@@ -688,7 +713,7 @@ function PhaseDetail({
               disabled={runDisabled}
               title={
                 isImplement && !implementUnlocked
-                  ? "Approve the plan and tasks phases first"
+                  ? implementLockReason
                   : (retryNotice ?? undefined)
               }
               className="inline-flex items-center gap-1.5 rounded-md bg-ink px-3 py-1.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"

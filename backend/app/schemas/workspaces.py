@@ -78,6 +78,8 @@ class WorkspaceUpdateRequest(BaseModel):
     env_file_path: str | None = Field(default=None, max_length=512)
     # Plan 9: verify every completed agent run (needs a role="test" command to do anything).
     auto_verify_agent_runs: bool | None = None
+    # Plan 12 C4b: Spec Kit's implement waits for QA probes a person approved.
+    qa_before_implement: bool | None = None
 
     @field_validator("app_root")
     @classmethod
@@ -136,6 +138,7 @@ class WorkspaceResponse(BaseModel):
     app_root: str | None = None
     env_file_path: str | None = None
     auto_verify_agent_runs: bool = False
+    qa_before_implement: bool = False
     status: WorkspaceStatus
     created_at: datetime
     updated_at: datetime
@@ -150,7 +153,7 @@ class WorkspaceResponse(BaseModel):
     def default_runtime(cls, value: str | None) -> str:
         return value or "daytona"
 
-    @field_validator("auto_verify_agent_runs", mode="before")
+    @field_validator("auto_verify_agent_runs", "qa_before_implement", mode="before")
     @classmethod
     def default_auto_verify(cls, value: bool | None) -> bool:
         # A row not yet flushed has no column default applied.

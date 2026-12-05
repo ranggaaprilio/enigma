@@ -20,6 +20,7 @@ from app.schemas.specs import (
     SpecPhaseName,
     SpecPhaseResponse,
     SpecPullRequestSummary,
+    SpecQaApproveRequest,
     SpecWorkflowCreateRequest,
     SpecWorkflowResponse,
 )
@@ -36,6 +37,13 @@ from app.services.repositories import (
     RepositoryTokenError,
 )
 from app.services.sandbox import SandboxRuntimeError
+from app.services.spec_qa import (
+    InvalidQaProbesError,
+    SpecQaImplementedError,
+    SpecQaNotProposedError,
+    SpecQaRunningError,
+    SpecQaStaleError,
+)
 from app.services.speckit import (
     InvalidArtifactPathError,
     InvalidSpecPhaseError,
@@ -108,6 +116,15 @@ def _map_spec_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
     if isinstance(error, SpecGateError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    if isinstance(
+        error,
+        (SpecQaNotProposedError, SpecQaRunningError, SpecQaStaleError, SpecQaImplementedError),
+    ):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    if isinstance(error, InvalidQaProbesError):
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        )
     if isinstance(error, SpecPhaseNotReviewableError):
         return HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -385,3 +402,44 @@ async def request_spec_changes(
     except Exception as error:  # noqa: BLE001
         raise _map_spec_error(error) from None
     return SpecPhaseResponse.model_validate(result)
+
+
+@router.post("/workflows/{workflow_id}/qa/approve", response_model=SpecWorkflowResponse)
+async def approve_spec_qa(
+    workspace_id: UUID,
+    workflow_id: UUID,
+    payload: SpecQaApproveRequest,
+    current_user: User = CURRENT_USER_DEP,
+    service: SpecKitService = SPECKIT_SERVICE_DEP,
+) -> SpecWorkflowResponse:
+    """Approve the QA probes a workflow waits on before ``implement`` (owner only). The body
+    may carry the list as the owner edited it; it passes the same probe validation."""
+    edits = (
+        [probe.model_dump() for probe in payload.probes] if payload.probes is not None else None
+    )
+    try:
+        workflow = await service.approve_qa(
+            workspace_id, workflow_id, current_user.id, edits, payload.agent_run_id
+        )
+    except Exception as error:  # noqa: BLE001
+        raise _map_spec_error(error) from None
+    return SpecWorkflowResponse.model_validate(workflow)
+
+
+@router.post(
+    "/workflows/{workflow_id}/qa/retry",
+    dependencies=[SPEC_RUN_RATE_LIMIT_DEP],
+    response_model=SpecWorkflowResponse,
+)
+async def retry_spec_qa(
+    workspace_id: UUID,
+    workflow_id: UUID,
+    current_user: User = CURRENT_USER_DEP,
+    service: SpecKitService = SPECKIT_SERVICE_DEP,
+) -> SpecWorkflowResponse:
+    """Start the workflow's QA run again (owner only); an earlier list is dropped."""
+    try:
+        workflow = await service.retry_qa(workspace_id, workflow_id, current_user.id)
+    except Exception as error:  # noqa: BLE001
+        raise _map_spec_error(error) from None
+    return SpecWorkflowResponse.model_validate(workflow)

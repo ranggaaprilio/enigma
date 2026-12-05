@@ -1141,13 +1141,14 @@ class AgentService:
 
     def _probe_proposer(self, run_id: UUID):
         """Plan 12 C4a: the ``propose_probes`` callback a QA run's tools carry. A fresh session
-        per call. Who may write is decided from the rows by ``record_proposed_probes``."""
+        per call. Who may write, and where (the asker's conversation, or a Spec Kit workflow's
+        gate in C4b), is decided from the rows by ``proposed_probes.record_for_run``."""
         from app.services.verification import proposed_probes
 
         async def propose(probes: tuple) -> str:
             async with self.session_maker() as session:
                 try:
-                    count = await proposed_probes.record_proposed_probes(
+                    count, target = await proposed_probes.record_for_run(
                         session, run_id=run_id, probes=probes
                     )
                 except proposed_probes.ProposedProbesError as error:
@@ -1159,6 +1160,12 @@ class AgentService:
                         "The probes could not be recorded; report what you would have checked "
                         "in your summary."
                     ) from None
+            if target == "workflow":
+                # Plan 12 C4b: a Spec Kit workflow's gate; a person reviews the list first.
+                return (
+                    f"Recorded {count} probes. A person reviews them before the implementation "
+                    "starts; you cannot change them. Finish with a short summary."
+                )
             return (
                 f"Recorded {count} probes. Enigma sends them to the running app when the work "
                 "is verified; they cannot be changed. Finish with a short summary."
