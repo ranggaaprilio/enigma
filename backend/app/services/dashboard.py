@@ -152,8 +152,8 @@ class SqlAlchemyDashboardService:
 
         Scoped by the gate routes' own rules, not by project membership, so no item links to a
         403/404: a verification run needs the workspace owner or a team lead/member, unless it
-        is Spec Kit-linked; Spec Kit gates (linked runs and phases) are the owner's alone. One
-        query per kind.
+        is Spec Kit-linked; Spec Kit gates (linked runs, phases and proposed QA probes) are the
+        owner's alone. One query per kind.
         """
         drives_team = exists().where(
             TeamMember.team_id == Workspace.team_id,
@@ -226,6 +226,26 @@ class SqlAlchemyDashboardService:
                 updated_at=phase.updated_at,
             )
             for phase, workflow, workspace_name in phases.all()
+        ]
+        # Plan 12 C4b: QA probes waiting for the owner before ``implement`` may start.
+        qa_gates = await self.session.execute(
+            select(SpecWorkflow, Workspace.name)
+            .join(Workspace, Workspace.id == SpecWorkflow.workspace_id)
+            .where(SpecWorkflow.qa_status == "proposed", Workspace.owner_id == user_id)
+            .order_by(SpecWorkflow.updated_at.desc())
+            .limit(limit)
+        )
+        items += [
+            ReviewQueueItem(
+                type="spec_qa",
+                id=workflow.id,
+                workspace_id=workflow.workspace_id,
+                workspace_name=workspace_name,
+                title=_title(workflow.feature_name),
+                spec_workflow_id=workflow.id,
+                updated_at=workflow.updated_at,
+            )
+            for workflow, workspace_name in qa_gates.all()
         ]
         items.sort(key=lambda item: item.updated_at, reverse=True)
         return items[:limit]

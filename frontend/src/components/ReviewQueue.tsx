@@ -14,7 +14,7 @@ const SOURCE_LABEL: Record<NonNullable<ReviewQueueItem["source"]>, string> = {
 /** Where the gate is decided: the run on the Verify tab, the workflow on the Spec tab. */
 function gatePath(item: ReviewQueueItem): string {
   const base = `/workspaces/${item.workspace_id}`;
-  if (item.type === "spec_phase") {
+  if (item.type === "spec_phase" || item.type === "spec_qa") {
     return `${base}/spec?workflow=${encodeURIComponent(item.spec_workflow_id ?? "")}`;
   }
   return `${base}/verify?run=${encodeURIComponent(item.id)}`;
@@ -22,12 +22,13 @@ function gatePath(item: ReviewQueueItem): string {
 
 function kindLabel(item: ReviewQueueItem): string {
   if (item.type === "spec_phase") return `Spec Kit · ${item.phase ?? "phase"}`;
+  if (item.type === "spec_qa") return "Spec Kit · QA probes";
   return item.source ? `Verification ${SOURCE_LABEL[item.source]}` : "Verification";
 }
 
 /**
  * Plan 11 B8: the gates waiting for the caller's decision (verification runs in review, Spec
- * Kit phases awaiting review), newest first. The server lists only gates the caller can decide.
+ * Kit phases awaiting review, QA probes proposed for a workflow), newest first. The server lists only gates the caller can decide.
  * `refreshKey` reloads it when the page's own Refresh is pressed.
  */
 export function ReviewQueue({ refreshKey = 0 }: { refreshKey?: number }) {

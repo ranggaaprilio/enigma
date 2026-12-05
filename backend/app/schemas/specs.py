@@ -17,6 +17,7 @@ SpecPhaseName = Literal[
     "implement",
 ]
 SpecWorkflowStatus = Literal["pending", "running", "awaiting_review", "completed", "error"]
+SpecQaStatus = Literal["none", "running", "proposed", "approved"]
 SpecPhaseStatus = Literal[
     "pending",
     "running",
@@ -59,6 +60,25 @@ class SpecWorkflowCreateRequest(BaseModel):
         return stripped
 
 
+class SpecQaProbeEdit(ProbeSpec):
+    """One probe of an edited QA list (Plan 12 C4b).
+
+    ``index`` names the proposed probe it came from: a header value returned masked (``***``)
+    is then kept from that probe instead of being overwritten with the mask.
+    """
+
+    index: int | None = Field(default=None, ge=0, lt=MAX_PROBES)
+
+
+class SpecQaApproveRequest(BaseModel):
+    # Omitted: approve the proposed list as it is.
+    probes: list[SpecQaProbeEdit] | None = Field(
+        default=None, min_length=1, max_length=MAX_PROBES
+    )
+    # The QA run whose list the person was shown; a newer list is refused (409).
+    agent_run_id: UUID | None = None
+
+
 class RequestChangesRequest(BaseModel):
     notes: str = Field(min_length=1, max_length=20_000)
 
@@ -96,6 +116,15 @@ class SpecPullRequestSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def _mask_probe_headers(probes: list) -> list:
+    return [
+        {**probe, "headers": dict.fromkeys(probe["headers"], "***")}
+        if isinstance(probe, dict) and isinstance(probe.get("headers"), dict)
+        else probe
+        for probe in probes
+    ]
+
+
 class SpecWorkflowResponse(BaseModel):
     id: UUID
     workspace_id: UUID
@@ -115,13 +144,18 @@ class SpecWorkflowResponse(BaseModel):
         # and never returned (only their names are).
         if not value or not value.get("probes"):
             return value
-        probes = [
-            {**probe, "headers": dict.fromkeys(probe["headers"], "***")}
-            if isinstance(probe, dict) and isinstance(probe.get("headers"), dict)
-            else probe
-            for probe in value["probes"]
-        ]
-        return {**value, "probes": probes}
+        return {**value, "probes": _mask_probe_headers(value["probes"])}
+
+    # Plan 12 C4b: the QA gate before ``implement``.
+    qa_status: SpecQaStatus = "none"
+    qa_probes: list | None = None
+    qa_agent_run_id: UUID | None = None
+    qa_note: str | None = None
+
+    @field_validator("qa_probes")
+    @classmethod
+    def _hide_qa_probe_headers(cls, value: list | None) -> list | None:
+        return _mask_probe_headers(value) if value else value
 
     pull_request: SpecPullRequestSummary | None = None
     status: SpecWorkflowStatus

@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -34,6 +34,7 @@ logger = structlog.get_logger(__name__)
 
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
 INTERRUPTED_MESSAGE = "Run interrupted by a server restart. Please retry."
+QA_INTERRUPTED_NOTE = "The QA run was interrupted by a server restart. Retry it."
 
 
 @dataclass
@@ -125,6 +126,17 @@ async def reconcile_interrupted_runs(
             ).scalars().all()
         for workflow in workflows:
             workflow.status = "error"
+
+        # Plan 12 C4b: a QA gate is ``running`` only while its in-process finaliser waits for
+        # the qa run; with the process gone nothing settles it. The run itself is swept above.
+        qa_gates = update(SpecWorkflow).where(SpecWorkflow.qa_status == "running")
+        if run_ids is not None:
+            qa_gates = qa_gates.where(SpecWorkflow.qa_agent_run_id.in_(ids))
+        await session.execute(
+            qa_gates.values(qa_status="none", qa_note=QA_INTERRUPTED_NOTE).execution_options(
+                synchronize_session=False
+            )
+        )
 
         # Inline verification runs are driven by an in-process task: with the process gone
         # nothing advances them, and an active one holds the workspace's verification guard.

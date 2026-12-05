@@ -3,12 +3,15 @@
 A workflow's ``implement`` phase is verified before the workflow can complete. This module
 decides *how* (``criteria_for_workflow``): the workflow's own criteria, else the workspace's
 first enabled ``test`` custom command, else not at all — so a workspace with neither keeps
-today's behaviour. Commands run in the feature worktree, under the workspace's ``app_root``
-and the command's own ``cwd``, exactly where the Commands panel would run them.
+today's behaviour. QA probes a person approved (Plan 12 C4b) join whichever it is, and are
+criteria alone when there is no test command. Commands run in the feature worktree, under the
+workspace's ``app_root`` and the command's own ``cwd``, exactly where the Commands panel
+would run them.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -29,6 +32,7 @@ from app.services.verification.orchestrator import (
     VerificationOrchestrator,
 )
 from app.services.verification.probes import dev_command_port, probes_from_rows
+from app.services.verification.proposed_probes import approved_workflow_probes
 
 logger = structlog.get_logger(__name__)
 
@@ -50,17 +54,32 @@ async def criteria_for_workflow(
 ) -> PlanCriteria | None:
     own = workflow.verification
     if own and own.get("test_command"):
-        return PlanCriteria(
+        criteria = PlanCriteria(
             test_command=own["test_command"],
             observe_port=own.get("observe_port"),
             cwd=_cwd(workspace, workflow, None),
             max_iterations=own.get("max_iterations") or DEFAULT_MAX_ITERATIONS,
             probes=probes_from_rows(own.get("probes")),
         )
+    else:
+        criteria = await test_command_criteria(
+            session, workspace, workflow.worktree_path or workspace.workspace_path
+        )
 
-    return await test_command_criteria(
-        session, workspace, workflow.worktree_path or workspace.workspace_path
-    )
+    # Plan 12 C4b: the probes QA proposed and a person approved before the code existed. They
+    # replace the workflow's own (the person approving could edit the list), and they are
+    # criteria by themselves: a workspace without a test command is still probed.
+    qa = approved_workflow_probes(workflow)
+    if qa is None:
+        return criteria
+    if criteria is None:
+        criteria = PlanCriteria(
+            test_command="",  # nothing to run; the test step records nothing (orchestrator)
+            observe_port=await dev_command_port(session, workspace),
+            cwd=_cwd(workspace, workflow, None),
+            max_iterations=DEFAULT_MAX_ITERATIONS,
+        )
+    return replace(criteria, probes=qa.probes, probes_source=qa.source)
 
 
 async def test_command_criteria(

@@ -68,6 +68,21 @@ describe("ReviewQueue", () => {
     expect(screen.getByText("2 waiting")).toBeInTheDocument();
   });
 
+  it("links proposed QA probes to their workflow on the Spec tab", async () => {
+    stubQueue({
+      items: [{ ...items[1], type: "spec_qa", id: "wf-1", phase: null, title: "Add login" }],
+    });
+    render(
+      <MemoryRouter>
+        <ReviewQueue />
+      </MemoryRouter>,
+    );
+
+    const gate = await screen.findByRole("link", { name: /Add login/ });
+    expect(gate).toHaveAttribute("href", "/workspaces/ws-2/spec?workflow=wf-1");
+    expect(gate).toHaveTextContent("Spec Kit · QA probes");
+  });
+
   it("labels a setup proof", async () => {
     stubQueue({ items: [{ ...items[0], source: "setup", title: "Setup: Prepare" }] });
     render(

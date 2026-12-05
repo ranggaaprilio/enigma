@@ -127,6 +127,8 @@ export type WorkspaceResponse = {
   /** Verify every completed agent run with the workspace's test command (and let an agent fix
    * failures). */
   auto_verify_agent_runs: boolean;
+  /** Plan 12 C4b: Spec Kit's implement waits for QA probes the owner approved. */
+  qa_before_implement?: boolean;
 };
 
 export type WorkspaceStatusResponse = Pick<
@@ -164,6 +166,7 @@ export type WorkspaceUpdatePayload = Partial<
   /** Send `null` to disable writing a `.env` file. */
   env_file_path?: string | null;
   auto_verify_agent_runs?: boolean;
+  qa_before_implement?: boolean;
 };
 
 export type EnvVarScope = "workspace" | "service";
@@ -2150,8 +2153,9 @@ export function getDashboardSummary(signal?: AbortSignal): Promise<DashboardSumm
 
 /** Plan 11 B8: one gate waiting for the caller's decision. */
 export type ReviewQueueItem = {
-  type: "verification_run" | "spec_phase";
-  /** The verification run's id, or the spec phase row's id. */
+  type: "verification_run" | "spec_phase" | "spec_qa";
+  /** The verification run's id, the spec phase row's id, or (spec_qa: QA probes waiting for
+   * approval before implement) the workflow's id. */
   id: string;
   workspace_id: string;
   workspace_name: string;
@@ -2359,6 +2363,12 @@ export type SpecPullRequest = {
   state: string;
 };
 
+export type SpecQaStatus = "none" | "running" | "proposed" | "approved";
+
+/** One probe of an edited QA list. `index` names the proposed probe it came from, so the
+ * server keeps that probe's header values (they are returned masked). */
+export type SpecQaProbeEdit = VerificationProbe & { index?: number };
+
 export type SpecWorkflowResponse = {
   id: string;
   workspace_id: string;
@@ -2374,6 +2384,12 @@ export type SpecWorkflowResponse = {
   verification?: SpecVerificationCriteria | null;
   /** The pull request a completed workflow was handed over as. */
   pull_request?: SpecPullRequest | null;
+  /** Plan 12 C4b: the QA gate before `implement`. Header values of `qa_probes` are `***`. */
+  qa_status?: SpecQaStatus;
+  qa_probes?: VerificationProbe[] | null;
+  qa_agent_run_id?: string | null;
+  /** Why the last QA run left no probes. */
+  qa_note?: string | null;
   status: SpecWorkflowStatus;
   current_phase: SpecPhaseName;
   created_at: string;
@@ -2520,6 +2536,37 @@ export function approveSpecPhase(
 ): Promise<SpecPhaseResponse> {
   return requestJson<SpecPhaseResponse>(
     `/workspaces/${workspaceId}/spec/workflows/${workflowId}/phases/${phase}/approve`,
+    { method: "POST" },
+  );
+}
+
+/** Approve a workflow's proposed QA probes; `probes` replaces the list (owner only).
+ * `agentRunId` names the QA run whose list was shown: a newer list is refused (409). */
+export function approveSpecQa(
+  workspaceId: string,
+  workflowId: string,
+  probes?: SpecQaProbeEdit[],
+  agentRunId?: string | null,
+): Promise<SpecWorkflowResponse> {
+  return requestJson<SpecWorkflowResponse>(
+    `/workspaces/${workspaceId}/spec/workflows/${workflowId}/qa/approve`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...(probes ? { probes } : {}),
+        ...(agentRunId ? { agent_run_id: agentRunId } : {}),
+      }),
+    },
+  );
+}
+
+/** Start the workflow's QA run again; an earlier list is dropped (owner only). */
+export function retrySpecQa(
+  workspaceId: string,
+  workflowId: string,
+): Promise<SpecWorkflowResponse> {
+  return requestJson<SpecWorkflowResponse>(
+    `/workspaces/${workspaceId}/spec/workflows/${workflowId}/qa/retry`,
     { method: "POST" },
   );
 }

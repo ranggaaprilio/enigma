@@ -41,6 +41,10 @@ SPEC_PHASE_STATUSES = (
     "completed",
     "error",
 )
+# Plan 12 C4b: the QA gate between ``tasks`` and ``implement``. ``none``: no usable probes
+# (never run, failed, or reset by a re-plan); ``running``: a qa run is writing them;
+# ``proposed``: waiting for a person; ``approved``: they verify ``implement``.
+SPEC_QA_STATUSES = ("none", "running", "proposed", "approved")
 
 
 def _sql_in_list(values: tuple[str, ...]) -> str:
@@ -54,6 +58,10 @@ class SpecWorkflow(Base):
             f"status in ({_sql_in_list(SPEC_WORKFLOW_STATUSES)})",
             name="ck_spec_workflows_status",
         ),
+        CheckConstraint(
+            f"qa_status in ({_sql_in_list(SPEC_QA_STATUSES)})",
+            name="ck_spec_workflows_qa_status",
+        ),
         # A workflow's slug is also its branch name and its ``specs/<slug>`` directory, so
         # two workflows sharing one would silently write over each other on disk.
         UniqueConstraint(
@@ -63,6 +71,7 @@ class SpecWorkflow(Base):
         Index("ix_spec_workflows_status", "status"),
         Index("ix_spec_workflows_current_phase", "current_phase"),
         Index("ix_spec_workflows_pull_request_id", "pull_request_id"),
+        Index("ix_spec_workflows_qa_agent_run_id", "qa_agent_run_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -91,6 +100,20 @@ class SpecWorkflow(Base):
         ForeignKey("pull_requests.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Plan 12 C4b. ``qa_probes`` is a list of probe rows (verification/probes.py); a probe can
+    # carry headers, in plaintext at rest like ``verification``'s. Written only by
+    # ``proposed_probes.record_workflow_probes`` (the QA run) and the owner's approval.
+    qa_probes: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    qa_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="none", server_default="none"
+    )
+    qa_agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Why the last QA run left no probes; shown on the QA card.
+    qa_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     current_phase: Mapped[str] = mapped_column(String(32), nullable=False, default="specify")
     created_at: Mapped[datetime] = mapped_column(

@@ -6,6 +6,7 @@ import { SpecPanel } from "./index";
 import {
   ApiError,
   approveSpecPhase,
+  approveSpecQa,
   approveVerificationRun,
   createSpecWorkflow,
   getSpecArtifact,
@@ -14,6 +15,7 @@ import {
   listSpecWorkflows,
   listVerificationRuns,
   openSpecPullRequest,
+  retrySpecQa,
   runSpecPhase,
   stopVerificationRun,
   verifySpecImplement,
@@ -36,6 +38,8 @@ vi.mock("../../lib/api", async (importOriginal) => {
     getAnalyzeQuestions: vi.fn().mockResolvedValue({ phase: "analyze", items: [] }),
     submitAnalyzeAnswers: vi.fn(),
     approveSpecPhase: vi.fn(),
+    approveSpecQa: vi.fn(),
+    retrySpecQa: vi.fn(),
     requestSpecChanges: vi.fn(),
     runSpecPhase: vi.fn(),
     createSpecWorkflow: vi.fn(),
@@ -389,6 +393,167 @@ describe("SpecPanel", () => {
 
       await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
       expect(screen.queryByRole("button", { name: "Open pull request" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("QA gate before implement (Plan 12 C4b)", () => {
+    const qaWorkspace = { ...workspace, qa_before_implement: true } as WorkspaceResponse;
+    const PROBES = [
+      { method: "POST" as const, path: "/login", expect_status: 200, body: { user: "ada" } },
+      { method: "GET" as const, path: "/me", expect_status: 200, headers: { "x-token": "***" } },
+    ];
+
+    function gated(
+      qa: Partial<SpecWorkflowResponse>,
+      phases: Partial<Record<SpecPhaseName, SpecPhaseStatus>> = {
+        plan: "approved",
+        tasks: "approved",
+      },
+    ): SpecWorkflowResponse {
+      return { ...makeWorkflow("implement", phases), ...qa };
+    }
+
+    it("shows no QA card and leaves implement unlocked with the option off", async () => {
+      vi.mocked(listSpecWorkflows).mockResolvedValue([gated({ qa_status: "none" })]);
+
+      render(<SpecPanel workspace={workspace} />);
+
+      expect(await screen.findByRole("button", { name: "Run" })).toBeEnabled();
+      expect(screen.queryByRole("region", { name: "QA probes" })).not.toBeInTheDocument();
+    });
+
+    it("locks implement and lists the proposed probes until they are approved", async () => {
+      const proposed = gated({ qa_status: "proposed", qa_probes: PROBES, qa_agent_run_id: "run-qa" });
+      vi.mocked(listSpecWorkflows).mockResolvedValue([proposed]);
+      vi.mocked(approveSpecQa).mockResolvedValue({ ...proposed, qa_status: "approved" });
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      const card = await screen.findByRole("region", { name: "QA probes" });
+      expect(card).toHaveTextContent("Waiting for your approval");
+      expect(card).toHaveTextContent("POST /login");
+      expect(card).toHaveTextContent("expects 200");
+      // What the owner approves is on the page: the body, and header names without values.
+      expect(card).toHaveTextContent('body {"user":"ada"}');
+      expect(card).toHaveTextContent("headers x-token");
+      expect(card).not.toHaveTextContent("***");
+      const run = screen.getByRole("button", { name: "Run" });
+      expect(run).toBeDisabled();
+      expect(run).toHaveAttribute("title", "Approve the QA probes first");
+
+      await userEvent.click(screen.getByRole("button", { name: "Approve probes" }));
+
+      expect(approveSpecQa).toHaveBeenCalledWith(qaWorkspace.id, "wf-1", undefined, "run-qa");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Run" })).toBeEnabled());
+      expect(card).toHaveTextContent("Approved");
+    });
+
+    it("sends an edited list with the index of each probe it kept", async () => {
+      const proposed = gated({ qa_status: "proposed", qa_probes: PROBES, qa_agent_run_id: "run-qa" });
+      vi.mocked(listSpecWorkflows).mockResolvedValue([proposed]);
+      vi.mocked(approveSpecQa).mockResolvedValue({ ...proposed, qa_status: "approved" });
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      await userEvent.click(screen.getByRole("button", { name: "Remove probe 1" }));
+      const path = screen.getByLabelText("Probe 1 path");
+      await userEvent.clear(path);
+      await userEvent.type(path, "/profile");
+      await userEvent.click(screen.getByRole("button", { name: "Approve probes" }));
+
+      expect(approveSpecQa).toHaveBeenCalledWith(qaWorkspace.id, "wf-1", [
+        {
+          method: "GET",
+          path: "/profile",
+          expect_status: 200,
+          headers: { "x-token": "***" },
+          index: 1,
+        },
+      ], "run-qa");
+    });
+
+    it("shows why a QA run left nothing and lets the owner run it again", async () => {
+      const failed = gated({
+        qa_status: "none",
+        qa_note: "The QA run proposed no probes. Retry it, or switch the option off.",
+      });
+      vi.mocked(listSpecWorkflows).mockResolvedValue([failed]);
+      vi.mocked(retrySpecQa).mockResolvedValue({
+        ...failed,
+        qa_status: "running",
+        qa_note: null,
+        qa_agent_run_id: "8f2c1a52-6f0e-4a8e-9f51-3f3c2b1a0d11",
+      });
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      const card = await screen.findByRole("region", { name: "QA probes" });
+      expect(card).toHaveTextContent("The QA run proposed no probes.");
+      expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Run QA" }));
+
+      expect(retrySpecQa).toHaveBeenCalledWith(qaWorkspace.id, "wf-1");
+      await waitFor(() => expect(card).toHaveTextContent("QA is writing probes"));
+      expect(screen.queryByRole("button", { name: /Run QA/ })).not.toBeInTheDocument();
+    });
+
+    it("does not block a workflow that already started implementing", async () => {
+      const workflow = gated({ qa_status: "none" });
+      workflow.phases = workflow.phases.map((phase) =>
+        phase.phase === "implement" ? { ...phase, status: "error", agent_run_id: "run-9" } : phase,
+      );
+      vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      expect(await screen.findByRole("button", { name: "Re-run" })).toBeEnabled();
+    });
+
+    it("blocks a workflow that implemented once its artifacts were rewritten", async () => {
+      const workflow = gated({ qa_status: "none", qa_note: "The spec artifacts changed." });
+      workflow.phases = workflow.phases.map((phase) =>
+        phase.phase === "implement" ? { ...phase, status: "error", agent_run_id: "run-9" } : phase,
+      );
+      vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      expect(await screen.findByRole("button", { name: "Re-run" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Run QA" })).toBeInTheDocument();
+    });
+
+    it("keeps approved probes that implement already ran with", async () => {
+      const workflow = gated({ qa_status: "approved", qa_probes: PROBES });
+      workflow.phases = workflow.phases.map((phase) =>
+        phase.phase === "implement"
+          ? { ...phase, status: "awaiting_review", agent_run_id: "run-9" }
+          : phase,
+      );
+      vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      const card = await screen.findByRole("region", { name: "QA probes" });
+      expect(card).toHaveTextContent("Approved");
+      expect(screen.queryByRole("button", { name: /Run QA/ })).not.toBeInTheDocument();
+    });
+
+    it("shows a refusal from the server as it is", async () => {
+      const proposed = gated({ qa_status: "proposed", qa_probes: PROBES, qa_agent_run_id: "run-qa" });
+      vi.mocked(listSpecWorkflows).mockResolvedValue([proposed]);
+      vi.mocked(approveSpecQa).mockRejectedValue(
+        new ApiError("There are no proposed QA probes to approve.", 409),
+      );
+
+      render(<SpecPanel workspace={qaWorkspace} />);
+
+      await userEvent.click(await screen.findByRole("button", { name: "Approve probes" }));
+
+      expect(
+        await screen.findByText("There are no proposed QA probes to approve."),
+      ).toBeInTheDocument();
     });
   });
 });

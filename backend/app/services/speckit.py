@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -36,7 +36,8 @@ from app.models import (
     VerificationRun,
     Workspace,
 )
-from app.services.agents import AgentService
+from app.services import spec_qa
+from app.services.agents import ACTIVE_RUN_STATUSES, AgentService
 from app.services.audit import AuditLogService
 from app.services.github_client import GitHubApiError, GitHubClient, PullRequestService
 from app.services.notifications import NotificationService
@@ -411,6 +412,11 @@ class SpecKitService:
             session_maker=self.session_maker,
             settings=self.settings,
         )
+        replanning = phase_name in spec_qa.REPLAN_PHASES
+        if replanning and workflow.qa_status == "running" and workflow.qa_agent_run_id:
+            # Plan 12 C4b: the QA run is reading artifacts that are about to be rewritten, and
+            # it holds the workspace's one agent slot.
+            await agent_service.stop_active_run(workflow.qa_agent_run_id)
         # Propagates AgentRunAlreadyActiveError (mapped to 409 by the router) when the
         # workspace already has an active run.
         run = await agent_service.create_run(
@@ -418,6 +424,12 @@ class SpecKitService:
         )
 
         phase.status = "running"
+        if replanning:
+            # Probes written for the old artifacts never gate (or verify) the new ones.
+            spec_qa.reset(workflow)
+            implement = await self._load_phase(self.session, workflow_id, "implement")
+            if implement is not None and implement.agent_run_id is not None:
+                workflow.qa_note = spec_qa.REPLAN_NOTE
         phase.artifact_path = artifact_path
         phase.agent_run_id = run.id
         if feedback is not None:
@@ -453,8 +465,8 @@ class SpecKitService:
         phase_name: str,
         user_id: UUID,
     ) -> SpecPhase:
-        await self._get_workspace(workspace_id, user_id)
-        await self._get_workflow_row(workspace_id, workflow_id)
+        workspace = await self._get_workspace(workspace_id, user_id)
+        workflow = await self._get_workflow_row(workspace_id, workflow_id)
         phase = await self._get_phase_row(workflow_id, phase_name)
         if phase.status != "awaiting_review":
             raise SpecPhaseNotReviewableError(phase_name)
@@ -485,7 +497,170 @@ class SpecKitService:
             title="Spec phase approved",
             message=f"The '{phase_name}' phase was approved.",
         )
+        if phase_name == "tasks" and workspace.qa_before_implement:
+            await self._start_qa_after_tasks(workspace, workflow, user_id)
         return phase
+
+    # ----- the QA gate before implement (Plan 12 C4b) -------------------------------
+
+    async def _start_qa(self, workspace: Workspace, workflow: SpecWorkflow, user_id: UUID) -> None:
+        """Start the workflow's QA run in the feature worktree and mark the gate ``running``.
+
+        Raises what ``create_run`` raises (a busy workspace, a budget, a cap, no LLM), with
+        nothing written.
+        """
+        agent_service = AgentService(
+            session=self.session,
+            session_maker=self.session_maker,
+            settings=self.settings,
+        )
+        run = await agent_service.create_run(
+            workspace.id,
+            user_id,
+            spec_qa.build_qa_prompt(workflow),
+            working_dir=self._working_dir(workspace, workflow, "tasks"),
+            role="qa",
+            started_by_system=True,
+            allow_requests=False,
+        )
+        workflow.qa_status = "running"
+        workflow.qa_agent_run_id = run.id
+        workflow.qa_probes = None
+        workflow.qa_note = None
+        self.session.add(workflow)
+        await self.session.commit()
+        # In the shared registry, like a phase finaliser, so a shutdown drain covers it.
+        task = asyncio.create_task(
+            spec_qa.finalize_qa(self.session_maker, workflow.id, run.id)
+        )
+        self._finalizers.add(task)
+        task.add_done_callback(self._finalizers.discard)
+        run_registry.register(spec_qa.qa_finalizer_key(workflow.id), task)
+
+    async def _start_qa_after_tasks(
+        self, workspace: Workspace, workflow: SpecWorkflow, user_id: UUID
+    ) -> None:
+        """``tasks`` was just approved: start QA. The approval has landed and never fails
+        here; a QA run that cannot start leaves the gate ``none`` with the reason."""
+        try:
+            await self._start_qa(workspace, workflow, user_id)
+        except Exception as error:  # noqa: BLE001 - the reason is shown on the QA card
+            logger.warning(
+                "spec_qa_not_started", workflow_id=str(workflow.id), error=type(error).__name__
+            )
+            async with self.session_maker() as session:
+                await session.execute(
+                    update(SpecWorkflow)
+                    .where(SpecWorkflow.id == workflow.id)
+                    .values(
+                        qa_status="none",
+                        qa_probes=None,
+                        qa_agent_run_id=None,
+                        qa_note=spec_qa.refusal_note(error),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                await session.commit()
+
+    async def retry_qa(
+        self, workspace_id: UUID, workflow_id: UUID, user_id: UUID
+    ) -> SpecWorkflow:
+        """Start the QA run again (owner only); an earlier list is dropped.
+
+        Approved probes that ``implement`` has already run with are kept: dropping them would
+        take them out of a verification in flight. New ones come from re-running the plan or
+        the tasks.
+        """
+        lifecycle.ensure_accepting_work()
+        workspace = await self._get_workspace(workspace_id, user_id)
+        workflow = await self._get_workflow_row(workspace_id, workflow_id)
+        if workflow.qa_status == "running":
+            raise spec_qa.SpecQaRunningError
+        if workflow.qa_status == "approved":
+            implement = await self._load_phase(self.session, workflow_id, "implement")
+            if implement is not None and implement.agent_run_id is not None:
+                raise spec_qa.SpecQaImplementedError
+        tasks = await self._get_phase_row(workflow_id, "tasks")
+        if tasks.status != "approved":
+            raise SpecGateError("QA probes are written once the 'tasks' phase is approved")
+        await self._start_qa(workspace, workflow, user_id)
+        await self._audit_qa(
+            user_id,
+            workspace_id,
+            workflow_id,
+            "spec_qa_retried",
+            {"agent_run_id": str(workflow.qa_agent_run_id)},
+        )
+        return await self.get_workflow(workspace_id, workflow_id, user_id)
+
+    async def _audit_qa(
+        self, user_id: UUID, workspace_id: UUID, workflow_id: UUID, action: str, metadata: dict
+    ) -> None:
+        """The gate's change has committed: a failed audit write must not turn it into a 500."""
+        try:
+            await AuditLogService(self.session).record(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                action=action,
+                target_type="spec_workflow",
+                target_id=workflow_id,
+                metadata=metadata,
+            )
+        except Exception:  # noqa: BLE001
+            await self.session.rollback()
+            logger.exception("spec_qa_audit_failed", action=action, workflow_id=str(workflow_id))
+
+    async def approve_qa(
+        self,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        user_id: UUID,
+        probes: list[dict] | None = None,
+        agent_run_id: UUID | None = None,
+    ) -> SpecWorkflow:
+        """Approve the proposed probes (owner only), optionally as an edited list.
+
+        ``agent_run_id`` names the QA run whose list the person was shown; a list is written
+        once per run, so a different run means they would approve probes they never saw.
+        """
+        await self._get_workspace(workspace_id, user_id)
+        await self._get_workflow_row(workspace_id, workflow_id)
+        # Locked: the QA run's own write and a re-plan's reset take the same row.
+        workflow = await self.session.scalar(
+            select(SpecWorkflow)
+            .where(SpecWorkflow.id == workflow_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if workflow.qa_status != "proposed" or not workflow.qa_probes:
+            raise spec_qa.SpecQaNotProposedError
+        if agent_run_id is not None and agent_run_id != workflow.qa_agent_run_id:
+            raise spec_qa.SpecQaStaleError
+        qa_run_id = workflow.qa_agent_run_id
+        # A run still going can still change files, and what it changed is reported on the
+        # card only once it has ended (``finalize_qa``): the person approves after that.
+        qa_run = await self.session.get(AgentRun, qa_run_id) if qa_run_id else None
+        if qa_run is not None and qa_run.status in ACTIVE_RUN_STATUSES:
+            raise spec_qa.SpecQaRunActiveError
+        if probes is not None:
+            workflow.qa_probes = spec_qa.apply_edits(workflow.qa_probes, probes)
+        workflow.qa_status = "approved"
+        count = len(workflow.qa_probes)
+        self.session.add(workflow)
+        await self.session.commit()
+        await self._audit_qa(
+            user_id,
+            workspace_id,
+            workflow_id,
+            "spec_qa_probes_approved",
+            # Counts only: a probe can carry a header.
+            {
+                "count": count,
+                "edited": probes is not None,
+                "agent_run_id": str(qa_run_id) if qa_run_id else None,
+            },
+        )
+        return await self.get_workflow(workspace_id, workflow_id, user_id)
 
     async def request_changes(
         self,
@@ -1288,6 +1463,13 @@ class SpecKitService:
             raise SpecGateError(
                 f"Phase '{phase_name}' requires approved: {', '.join(missing)}"
             )
+        if phase_name == "implement":
+            # Plan 12 C4b: with the workspace option on, also QA probes a person approved.
+            workflow = await self.session.get(SpecWorkflow, workflow_id)
+            workspace = await self.session.get(Workspace, workflow.workspace_id)
+            implement = await self._load_phase(self.session, workflow_id, "implement")
+            if blocker := spec_qa.gate_blocker(workspace, workflow, implement):
+                raise SpecGateError(blocker)
 
     async def _get_workspace(self, workspace_id: UUID, user_id: UUID) -> Workspace:
         workspace = await self.session.get(Workspace, workspace_id)

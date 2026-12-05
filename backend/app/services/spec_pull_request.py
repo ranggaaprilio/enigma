@@ -101,10 +101,12 @@ def _verification(run, approved_at: datetime | None) -> list[str]:
     observation = next(
         (item for item in reversed(observations) if "probes" not in (item.detail or {})), None
     )
+    # Plan 12 C4b: criteria can be probes alone, with no test command.
+    test_command = (run.criteria or {}).get("test_command")
     rows = [
         "| | |",
         "|---|---|",
-        f"| Test command | {_code_span((run.criteria or {}).get('test_command') or '')} |",
+        f"| Test command | {_code_span(test_command) if test_command else 'none'} |",
         f"| Last test | {test.status if test else 'not run'} |",
         f"| Fix attempts | {run.iteration} |",
         f"| Observation | {observation.status if observation else 'not run'} |",

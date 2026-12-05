@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CustomCommandResponse, WorkspaceResponse } from "../../lib/api";
 import { AutoVerifySetting } from "./AutoVerifySetting";
+import { QaGateSetting } from "./QaGateSetting";
 
 const WS = "ws-1";
 
@@ -92,5 +93,36 @@ describe("AutoVerifySetting", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByText(/needs a custom command with role "test"/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("QaGateSetting", () => {
+  it("saves the Spec Kit QA gate toggle and reflects the saved state", async () => {
+    const fetchMock = stubFetch([], { ...workspace, qa_before_implement: true });
+    const onWorkspaceChanged = vi.fn();
+    render(<QaGateSetting workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />);
+
+    const toggle = screen.getByRole("checkbox", { name: /qa probes before spec kit implement/i });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+
+    await waitFor(() => expect(onWorkspaceChanged).toHaveBeenCalled());
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ qa_before_implement: true });
+    expect(toggle).toBeChecked();
+  });
+
+  it("puts the toggle back when the save is refused", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse({ detail: "Not allowed" }, false, 403))),
+    );
+    render(<QaGateSetting workspace={workspace} onWorkspaceChanged={vi.fn()} />);
+
+    const toggle = screen.getByRole("checkbox", { name: /qa probes before spec kit implement/i });
+    await userEvent.click(toggle);
+
+    expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+    expect(toggle).not.toBeChecked();
   });
 });

@@ -73,7 +73,8 @@ class PlanCriteria:
     """What one verification loop must satisfy to be handed to the human gate.
 
     ``test_command`` is run through the test runner up to ``max_iterations`` times until it
-    passes; between attempts a ``Fixer`` (if any) lets an agent fix the code. ``observe_port``
+    passes (empty: there is none and the probes are the criteria, Plan 12 C4b); between attempts
+    a ``Fixer`` (if any) lets an agent fix the code. ``observe_port``
     is observed through the observation interface before the gate (``None`` skips it).
     Persisted on the run as ``criteria`` so any process can resume it.
     """
@@ -284,6 +285,12 @@ class VerificationOrchestrator:
         criteria: PlanCriteria,
     ) -> None:
         """Run the tests once, then move on: observe, or try again (re-test)."""
+        if not criteria.test_command:
+            # Plan 12 C4b: criteria that are probes alone (a Spec Kit workflow whose workspace
+            # has no test command). Nothing is run, so no test evidence is recorded.
+            await self._transition(session, run.id, "observing", ("testing",))
+            await session.commit()
+            return
         evidence = await run_tests(
             workspace,
             run,

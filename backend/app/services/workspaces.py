@@ -352,10 +352,20 @@ class SqlAlchemyWorkspaceService:
         app_root: str | None | object = APP_ROOT_UNSET,
         env_file_path: str | None | object = ENV_FILE_PATH_UNSET,
         auto_verify_agent_runs: bool | None = None,
+        qa_before_implement: bool | None = None,
     ) -> Workspace:
         workspace = await self.get_for_manager(workspace_id, owner_id)
         if auto_verify_agent_runs is not None:
             workspace.auto_verify_agent_runs = auto_verify_agent_runs
+        if qa_before_implement is not None:
+            # The gate is the owner's (only the owner approves the probes or runs implement):
+            # a team lead may not switch it off, or on, for them.
+            if (
+                qa_before_implement != workspace.qa_before_implement
+                and workspace.owner_id != owner_id
+            ):
+                raise WorkspaceAccessDeniedError
+            workspace.qa_before_implement = qa_before_implement
         # The stored git credential is the owner's and follows `repo_url`, so only the owner
         # may point it somewhere else (a teammate could otherwise send it to their own host).
         if repo_url is not None and workspace.owner_id != owner_id:
