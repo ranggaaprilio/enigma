@@ -62,7 +62,15 @@ REGISTER_COMMAND = "register_command"
 REQUEST_HELP = "request_help"
 # Plan 12 C4a: the QA role writes the API probes a conversation's work is verified with.
 PROPOSE_PROBES = "propose_probes"
-ALL_TOOL_NAMES = (*BASE_TOOL_NAMES, REGISTER_COMMAND, REQUEST_HELP, PROPOSE_PROBES)
+# Plan 12 C5: the reviewer role reports what is wrong with a change under verification.
+REPORT_FINDING = "report_finding"
+ALL_TOOL_NAMES = (
+    *BASE_TOOL_NAMES,
+    REGISTER_COMMAND,
+    REQUEST_HELP,
+    PROPOSE_PROBES,
+    REPORT_FINDING,
+)
 
 # Advisory first words for a setup run (see the module docstring): never a boundary.
 SETUP_ADVISORY_REFUSED = frozenset(
@@ -108,8 +116,8 @@ REVIEWER_PREAMBLE = """You are the reviewer role. You read a change and report w
 
 - Read the diff (git_status, git_diff) and the code around it before judging.
 - You can list, read and search files. You cannot write files or run commands.
-- Report concrete problems only: the file, the line, what breaks and when. If you found
-  nothing, say what you checked.
+- Report each concrete problem with report_finding: the file, the line, what breaks and
+  when. If you found nothing, report nothing and say what you checked.
 - Do not restate the change and do not praise it.
 
 Task:"""
@@ -145,6 +153,11 @@ class AgentRole:
         """Plan 12 C4a: writes the probes a conversation's work is verified with."""
         return PROPOSE_PROBES in self.tools
 
+    @property
+    def reports_findings(self) -> bool:
+        """Plan 12 C5: reports findings on the change a verification run is reviewing."""
+        return REPORT_FINDING in self.tools
+
 
 _ROLES: dict[str, AgentRole] = {
     "developer": AgentRole(
@@ -174,13 +187,12 @@ _ROLES: dict[str, AgentRole] = {
         system_only=True,
         requires_tools=True,
     ),
-    # report_finding joins in C5.
     "reviewer": AgentRole(
         name="reviewer",
         raw_shell=False,
         preamble=REVIEWER_PREAMBLE,
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
-        tools=("list_files", "read_file", "search_code", "git_status", "git_diff"),
+        tools=("list_files", "read_file", "search_code", "git_status", "git_diff", REPORT_FINDING),
         system_only=True,
         requires_tools=True,
     ),

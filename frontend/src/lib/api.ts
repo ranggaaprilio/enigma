@@ -129,6 +129,8 @@ export type WorkspaceResponse = {
   auto_verify_agent_runs: boolean;
   /** Plan 12 C4b: Spec Kit's implement waits for QA probes the owner approved. */
   qa_before_implement?: boolean;
+  /** Plan 12 C5: a reviewer run reads each verified change before the human gate. */
+  review_before_gate?: boolean;
 };
 
 export type WorkspaceStatusResponse = Pick<
@@ -167,6 +169,7 @@ export type WorkspaceUpdatePayload = Partial<
   env_file_path?: string | null;
   auto_verify_agent_runs?: boolean;
   qa_before_implement?: boolean;
+  review_before_gate?: boolean;
 };
 
 export type EnvVarScope = "workspace" | "service";
@@ -2590,6 +2593,8 @@ export type VerificationRunStatus =
   | "testing"
   | "fixing"
   | "observing"
+  /** Plan 12 C5: the reviewer run is reading the change. */
+  | "reviewing"
   | "review"
   | "approved"
   | "rejected"
@@ -2601,7 +2606,10 @@ export type VerificationEvidenceKind =
   | "screenshot"
   | "fix"
   /** Plan 11 B5: one step of a setup proof (`{step, name, command_id, ...}`). */
-  | "setup";
+  | "setup"
+  /** Plan 12 C5: the reviewer run's findings (`{agent_run_id, findings: [{severity, file, line,
+   * summary}], agent_status?, changed_files?, error?}`). */
+  | "review";
 export type VerificationEvidenceStatus = "passed" | "failed" | "observation_failed" | "error";
 
 export type VerificationProbeMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -2665,6 +2673,8 @@ export type VerificationRunResponse = {
   kind?: "change" | "setup";
   /** The setup (devops) agent run whose proposals a setup proof executes. */
   setup_agent_run_id?: string | null;
+  /** Plan 12 C5: the reviewer run of the round in progress (set while `reviewing`). */
+  reviewer_run_id?: string | null;
   /** Plan 12 C3: set when Enigma approved the run without a person ("additive"). */
   auto_approved_reason?: string | null;
   created_at: string;

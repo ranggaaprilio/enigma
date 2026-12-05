@@ -345,7 +345,9 @@ async def test_git_diff_returns_output_and_scopes_path():
 
     full = await tools.git_diff()
     assert "diff --git" in full
-    assert runtime.exec_calls[0]["command"] == "git diff --"
+    assert runtime.exec_calls[0]["command"] == (
+        "git -c core.fsmonitor=false diff --no-ext-diff --no-textconv --"
+    )
 
     scoped = await tools.git_diff("README.md")
     assert "diff --git" in scoped

@@ -16,6 +16,7 @@ from app.services.repositories import (
     RepositoryPathError,
     parse_porcelain_status,
     sanitize_git_output,
+    validate_commit_sha,
     validate_diff_path,
 )
 from app.services.sandbox import SandboxRuntime
@@ -136,6 +137,14 @@ REQUEST_OPEN_MESSAGE = "A request is open; end your turn."
 # services/verification/probes.py) on the conversation the run was asked to write checks for.
 ProbeProposer = Callable[[tuple], Awaitable[str]]
 
+# Plan 12 C5: the same shape for report_finding: (severity, file, line, summary) -> the text
+# the agent sees. It stores one finding on the verification run the reviewer run belongs to.
+FindingReporter = Callable[[str, str, int | None, str], Awaitable[str]]
+# git in a repository whose ``.git/config`` an earlier run could have written (Plan 12 C1):
+# never its fsmonitor hook, an external diff driver or a textconv filter.
+SAFE_GIT = "git -c core.fsmonitor=false"
+SAFE_DIFF_FLAGS = ("--no-ext-diff", "--no-textconv")
+
 
 class WorkspaceTools:
     def __init__(
@@ -153,6 +162,7 @@ class WorkspaceTools:
         allowed_tools: frozenset[str] | None = None,
         help_requester: HelpRequester | None = None,
         probe_proposer: ProbeProposer | None = None,
+        finding_reporter: FindingReporter | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -186,6 +196,8 @@ class WorkspaceTools:
         self.request_open = False
         # Plan 12 C4a: set only for a role that proposes probes (services/agent_roles.py).
         self.probe_proposer = probe_proposer
+        # Plan 12 C5: set only for a role that reports findings (services/agent_roles.py).
+        self.finding_reporter = finding_reporter
 
     def _require_tool(self, name: str) -> None:
         if self.request_open:
@@ -466,7 +478,7 @@ class WorkspaceTools:
         self._require_tool("git_status")
         porcelain = await self.runtime.exec(
             self.workspace,
-            "git status --porcelain",
+            f"{SAFE_GIT} status --porcelain",
             cwd=self.root,
             timeout=self.command_timeout_seconds,
         )
@@ -488,9 +500,17 @@ class WorkspaceTools:
             files=files,
         )
 
-    async def git_diff(self, path: str | None = None) -> str:
+    async def git_diff(self, path: str | None = None, base: str | None = None) -> str:
+        """The working tree against the index, or (Plan 12 C5) against commit ``base``: a
+        change that was already committed is invisible to a plain diff."""
         self._require_tool("git_diff")
-        args = ["diff", "--"]
+        args = ["diff", *SAFE_DIFF_FLAGS]
+        if base is not None:
+            try:
+                args.append(validate_commit_sha(base))
+            except RepositoryPathError as error:
+                raise WorkspaceToolError("base must be a commit id") from error
+        args.append("--")
         if path is not None:
             try:
                 args.append(validate_diff_path(path))
@@ -498,7 +518,7 @@ class WorkspaceTools:
                 raise WorkspaceToolError("Path is outside the workspace") from error
         result = await self.runtime.exec(
             self.workspace,
-            "git " + " ".join(shlex.quote(arg) for arg in args),
+            f"{SAFE_GIT} " + " ".join(shlex.quote(arg) for arg in args),
             cwd=self.root,
             timeout=self.command_timeout_seconds,
         )
@@ -557,6 +577,14 @@ class WorkspaceTools:
         if self.probe_proposer is None:
             raise WorkspaceToolError("propose_probes is not available to this run")
         return await self.probe_proposer(tuple(probes))
+
+    async def report_finding(
+        self, severity: str, file: str, line: int | None, summary: str
+    ) -> str:
+        self._require_tool("report_finding")
+        if self.finding_reporter is None:
+            raise WorkspaceToolError("report_finding is not available to this run")
+        return await self.finding_reporter(severity, file, line, summary)
 
     def _setup_command(self, command: str) -> str:
         """A setup run's command, executed as the raw string (Plan 11 B3).

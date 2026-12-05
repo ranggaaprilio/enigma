@@ -52,12 +52,20 @@ from app.services.verification.probes import (
     probes_to_rows,
     run_probes,
 )
+from app.services.verification.reviewer import (
+    REVIEW_KIND,
+    ReviewDeferredError,
+    Reviewer,
+    ReviewRefusedError,
+    changed_file_count,
+    review_evidence,
+)
 from app.services.verification.test_runner import run_tests
 
 logger = structlog.get_logger(__name__)
 
 # A run in any of these statuses is "in flight": a second loop in the same workspace is refused.
-ACTIVE_STATUSES = ("planning", "testing", "fixing", "observing")
+ACTIVE_STATUSES = ("planning", "testing", "fixing", "observing", "reviewing")
 # Agent run statuses that mean the fix attempt is still in progress.
 AGENT_ACTIVE_STATUSES = ("thinking", "executing")
 
@@ -167,6 +175,9 @@ class VerificationOrchestrator:
         # Plan 11 B5: executes a setup proof's proposals; ``None`` fails a setup proof with a
         # reason (a ``kind="setup"`` run is only created by ``start_setup_verification``).
         self.setup_prover: SetupStepper | None = None
+        # Plan 12 C5: reads the change before the gate when the workspace asks for it;
+        # ``None`` never reviews.
+        self.reviewer: Reviewer | None = None
 
     @staticmethod
     def _lock_key(workspace_id: UUID) -> str:
@@ -240,6 +251,8 @@ class VerificationOrchestrator:
                     return await self._step_fix(session, workspace, run)
                 if status == "observing":
                     return await self._step_observe(session, workspace, run, criteria)
+                if status == "reviewing":
+                    return await self._step_review(session, workspace, run, criteria)
             return Step.CONTINUE
         except Exception:
             # Crash-safety: a non-provider exception that escapes a step (a DB blip, a
@@ -365,7 +378,8 @@ class VerificationOrchestrator:
                 await session.commit()
                 return Step.CONTINUE
             # What sent the run to fixing is its newest evidence: a test, or (Plan 11 B6)
-            # failed API probes, which are recorded after the test that passed.
+            # failed API probes, or (Plan 12 C5) a review with a blocking finding; both are
+            # recorded after the test that passed.
             failing = await session.scalar(
                 select(VerificationEvidence)
                 .where(
@@ -373,7 +387,7 @@ class VerificationOrchestrator:
                     or_(
                         VerificationEvidence.kind == "test",
                         and_(
-                            VerificationEvidence.kind == "observation",
+                            VerificationEvidence.kind.in_(("observation", REVIEW_KIND)),
                             VerificationEvidence.status == "failed",
                         ),
                     ),
@@ -393,9 +407,14 @@ class VerificationOrchestrator:
                         run_id=run.id, kind="fix", status="error", detail={"error": str(error)}
                     )
                 )
-                await self._transition(session, run.id, "observing", ("fixing",))
+                # A review sent the run here: the code is unchanged, so observing and
+                # reviewing it again would only repeat (and bill) what the evidence holds.
+                reviewed = getattr(failing, "kind", None) == REVIEW_KIND
+                await self._transition(
+                    session, run.id, "review" if reviewed else "observing", ("fixing",)
+                )
                 await session.commit()
-                return Step.CONTINUE
+                return Step.DONE if reviewed else Step.CONTINUE
             recorded = await session.scalar(
                 update(VerificationRun)
                 .where(
@@ -519,10 +538,149 @@ class VerificationOrchestrator:
                     store=self.artifact_store,
                     extra_detail=extra,
                 )
+        if self.reviewer is not None and workspace.review_before_gate and run.kind == "change":
+            await self._transition(session, run.id, "reviewing", ("observing",))
+            await session.commit()
+            return Step.CONTINUE
         await self._transition(session, run.id, "review", ("observing",))
         await session.commit()
         logger.info("verification_run_review", run_id=str(run.id))
         return Step.DONE
+
+    async def _step_review(
+        self,
+        session: AsyncSession,
+        workspace: Workspace,
+        run: VerificationRun,
+        criteria: PlanCriteria,
+    ) -> Step:
+        """Plan 12 C5: one reviewer run reads the change; its findings are evidence. A blocking
+        finding with iterations left goes to ``fixing``; anything else reaches the gate."""
+        reviewer = self.reviewer
+        if reviewer is None:  # left in reviewing by a process that had a reviewer: gate
+            await self._transition(session, run.id, "review", ("reviewing",))
+            await session.commit()
+            return Step.DONE
+
+        if run.reviewer_run_id is None:
+            await session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        func.hashtextextended(f"verification_review:{run.id}", 0)
+                    )
+                )
+            )
+            run = await session.get(VerificationRun, run.id, populate_existing=True)
+            if run.status != "reviewing" or run.reviewer_run_id is not None:
+                await session.commit()
+                return Step.CONTINUE
+            try:
+                agent_run_id = await reviewer.start(workspace, run)
+            except ReviewDeferredError:
+                await session.commit()
+                return Step.WAIT
+            except ReviewRefusedError as error:
+                # Never wedge: record why and gate with the evidence so far.
+                session.add(
+                    VerificationEvidence(
+                        run_id=run.id,
+                        kind=REVIEW_KIND,
+                        status="error",
+                        detail={"error": str(error), "findings": []},
+                    )
+                )
+                await self._transition(session, run.id, "review", ("reviewing",))
+                await session.commit()
+                return Step.DONE
+            recorded = await session.scalar(
+                update(VerificationRun)
+                .where(
+                    VerificationRun.id == run.id,
+                    VerificationRun.status == "reviewing",
+                    VerificationRun.reviewer_run_id.is_(None),
+                )
+                .values(reviewer_run_id=agent_run_id)
+                .returning(VerificationRun.id)
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+            if recorded is None:
+                await reviewer.stop(run, agent_run_id)
+                return Step.CONTINUE
+            logger.info(
+                "verification_review_started", run_id=str(run.id), agent_run_id=str(agent_run_id)
+            )
+            return Step.WAIT
+
+        agent_run_id = run.reviewer_run_id
+        agent_status = await reviewer.status(agent_run_id)
+        if agent_status in AGENT_ACTIVE_STATUSES:
+            return Step.WAIT
+
+        # Terminal (or vanished): settle the round exactly once. The UPDATE waits for a
+        # finding being written (``record_finding`` locks the row) and ends the writer's window.
+        settled = await session.scalar(
+            update(VerificationRun)
+            .where(
+                VerificationRun.id == run.id,
+                VerificationRun.status == "reviewing",
+                VerificationRun.reviewer_run_id == agent_run_id,
+            )
+            .values(reviewer_run_id=None)
+            .returning(VerificationRun.id)
+            .execution_options(synchronize_session=False)
+        )
+        if settled is None:
+            await session.commit()
+            return Step.CONTINUE
+        evidence = await review_evidence(session, run.id, agent_run_id)
+        findings = list((evidence.detail or {}).get("findings") or []) if evidence else []
+        extra: dict = {"agent_status": agent_status}
+        changed = await changed_file_count(session, agent_run_id)
+        if changed:
+            # The tool set is not a sandbox boundary: say so, the person decides.
+            extra["changed_files"] = changed
+        if evidence is None:
+            session.add(
+                VerificationEvidence(
+                    run_id=run.id,
+                    kind=REVIEW_KIND,
+                    status="passed" if agent_status == "completed" else "error",
+                    detail={"agent_run_id": str(agent_run_id), "findings": [], **extra},
+                )
+            )
+        else:
+            evidence.detail = {**(evidence.detail or {}), **extra}
+        blocking = any(
+            isinstance(item, dict) and item.get("severity") == "blocking" for item in findings
+        )
+        retries_left = run.iteration < max(1, criteria.max_iterations) - 1
+        send_back = (
+            blocking
+            and retries_left
+            and self.fixer is not None
+            and not await self._fix_refused(session, run.id)
+        )
+        await self._transition(
+            session, run.id, "fixing" if send_back else "review", ("reviewing",)
+        )
+        await session.commit()
+        if send_back:
+            return Step.CONTINUE
+        logger.info("verification_run_review", run_id=str(run.id))
+        return Step.DONE
+
+    async def _fix_refused(self, session: AsyncSession, run_id: UUID) -> bool:
+        """A refused fix (budget, caps, no author) leaves ``fix`` evidence without an agent
+        run. The reason is still true, so asking again would loop: it ends fixing for the run."""
+        fixes = await session.scalars(
+            select(VerificationEvidence.detail).where(
+                VerificationEvidence.run_id == run_id,
+                VerificationEvidence.kind == "fix",
+                VerificationEvidence.status == "error",
+            )
+        )
+        return any("agent_run_id" not in (fix or {}) for fix in fixes)
 
     async def _probe(
         self,
@@ -554,16 +712,8 @@ class VerificationOrchestrator:
         if status != "failed" or not retries_left or self.fixer is None:
             return False
         # A refused fix sends the run back here (``fixing -> observing``) without spending an
-        # iteration; the reason it was refused (budget, caps, no author) is still true, so
-        # asking again would loop. A refusal ends fixing for the run.
-        fixes = await session.scalars(
-            select(VerificationEvidence.detail).where(
-                VerificationEvidence.run_id == run.id,
-                VerificationEvidence.kind == "fix",
-                VerificationEvidence.status == "error",
-            )
-        )
-        refused = any("agent_run_id" not in (fix or {}) for fix in fixes)
+        # iteration: a refusal ends fixing for the run.
+        refused = await self._fix_refused(session, run.id)
         await session.commit()
         if refused:
             return False
@@ -640,10 +790,13 @@ class VerificationOrchestrator:
                 await session.commit()
                 return None
             previous, agent_run_id = run.status, run.agent_run_id
+            reviewer_run_id = run.reviewer_run_id
             await self._transition(session, run_id, status, from_statuses)
             await session.commit()
         if previous == "fixing" and agent_run_id is not None:
             await self._stop_fix(run, agent_run_id)
+        if previous == "reviewing" and reviewer_run_id is not None and self.reviewer is not None:
+            await self.reviewer.stop(run, reviewer_run_id)
         return previous
 
     async def _stop_fix(self, run: VerificationRun, agent_run_id: UUID) -> None:

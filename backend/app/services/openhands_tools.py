@@ -151,6 +151,14 @@ class GitDiffAction(Action):
         default=None,
         description="Optional relative path to diff a single file.",
     )
+    base: str | None = Field(
+        default=None,
+        description=(
+            "Optional commit id: diff the working tree against that commit instead of "
+            "showing only uncommitted changes."
+        ),
+        max_length=40,
+    )
 
 
 class RegisterCommandAction(Action):
@@ -208,6 +216,25 @@ class ProposedProbe(BaseModel):
     expect_json_contains: dict[str, Any] | None = Field(
         default=None,
         description="Optional JSON object the response body must contain (a subset match).",
+    )
+
+
+class ReportFindingAction(Action):
+    """Plan 12 C5: one problem in the change under review (the reviewer role only)."""
+
+    severity: Literal["blocking", "advisory"] = Field(
+        description=(
+            "'blocking': a defect that makes the change wrong (a crash, a wrong result, lost "
+            "data, a security hole, asked-for behaviour that is missing). 'advisory': "
+            "anything else worth a person's attention."
+        )
+    )
+    file: str = Field(description="Path of the file, relative to the repository.", max_length=300)
+    line: int | None = Field(default=None, ge=1, description="Line number, when there is one.")
+    summary: str = Field(
+        description="What is wrong and when it breaks, in one or two sentences.",
+        min_length=1,
+        max_length=500,
     )
 
 
@@ -335,7 +362,7 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                 )
             if self.operation == "git_diff":
                 assert isinstance(action, GitDiffAction)
-                diff = bridge.execute(bridge.tools.git_diff(action.path))
+                diff = bridge.execute(bridge.tools.git_diff(action.path, action.base))
                 return DaytonaToolObservation.from_text(
                     text=diff or "No changes.",
                     path=action.path,
@@ -384,6 +411,14 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                             )
                             for probe in action.probes
                         )
+                    )
+                )
+                return DaytonaToolObservation.from_text(text=text)
+            if self.operation == "report_finding":
+                assert isinstance(action, ReportFindingAction)
+                text = bridge.execute(
+                    bridge.tools.report_finding(
+                        action.severity, action.file, action.line, action.summary
                     )
                 )
                 return DaytonaToolObservation.from_text(text=text)
@@ -612,7 +647,8 @@ class GitDiffTool(ToolDefinition[GitDiffAction, DaytonaToolObservation]):
             cls(
                 description=(
                     "Show the git diff of unstaged changes in the workspace, "
-                    "optionally scoped to a single relative path."
+                    "optionally scoped to a single relative path, or against a commit id "
+                    "given as base."
                 ),
                 action_type=GitDiffAction,
                 observation_type=DaytonaToolObservation,
@@ -733,6 +769,40 @@ class ProposeProbesTool(ToolDefinition[ProposeProbesAction, DaytonaToolObservati
         ]
 
 
+class ReportFindingTool(ToolDefinition[ReportFindingAction, DaytonaToolObservation]):
+    """Offered only to a role that reports findings (``reviewer``); see services/agent_roles.py."""
+
+    name = "report_finding"
+
+    @classmethod
+    def create(
+        cls,
+        conv_state: Any,
+        bridge_id: str,
+    ) -> Sequence["ReportFindingTool"]:
+        del conv_state
+        return [
+            cls(
+                description=(
+                    "Report one problem in the change you are reviewing. Call it once per "
+                    "problem. A person sees every finding before approving the change, and a "
+                    "blocking finding is sent back to be fixed first. A finding cannot be "
+                    "changed or withdrawn."
+                ),
+                action_type=ReportFindingAction,
+                observation_type=DaytonaToolObservation,
+                annotations=ToolAnnotations(
+                    title="report_finding",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=False,
+                ),
+                executor=DaytonaToolExecutor(bridge_id, "report_finding"),
+            )
+        ]
+
+
 register_tool(ListFilesTool.name, ListFilesTool)
 register_tool(ReadFileTool.name, ReadFileTool)
 register_tool(WriteFileTool.name, WriteFileTool)
@@ -744,3 +814,4 @@ register_tool(GitDiffTool.name, GitDiffTool)
 register_tool(RegisterCommandTool.name, RegisterCommandTool)
 register_tool(RequestHelpTool.name, RequestHelpTool)
 register_tool(ProposeProbesTool.name, ProposeProbesTool)
+register_tool(ReportFindingTool.name, ReportFindingTool)

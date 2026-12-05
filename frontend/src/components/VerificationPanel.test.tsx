@@ -689,6 +689,106 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(screen.queryByText(/Written by/)).toBeNull();
   });
 
+  it("shows the reviewer's findings as text and links to its run", async () => {
+    const reviewerRun = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    const review = {
+      id: "e9",
+      kind: "review" as const,
+      status: "failed" as const,
+      detail: {
+        agent_run_id: reviewerRun,
+        agent_status: "completed",
+        changed_files: 2,
+        findings: [
+          { severity: "blocking", file: "app/users.py", line: 12, summary: "<b>Crashes</b> here." },
+          { severity: "advisory", file: "README.md", line: null, summary: "A nit." },
+          { severity: "critical", file: "x", summary: "dropped" },
+          "not a finding",
+        ],
+      },
+      path: null,
+      created_at: "2026-11-26T00:00:30Z",
+    };
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [review] }));
+      return undefined;
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/verify`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/verify"
+            element={<VerificationPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("1 blocking, 1 advisory")).toBeInTheDocument();
+    expect(screen.getByText("app/users.py:12")).toBeInTheDocument();
+    expect(screen.getByText("<b>Crashes</b> here.")).toBeInTheDocument();
+    expect(screen.getByText("A nit.")).toBeInTheDocument();
+    expect(screen.queryByText("dropped")).toBeNull();
+    expect(screen.getByText(/also changed 2 files/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "its run" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${reviewerRun}`,
+    );
+  });
+
+  it("says why a change was not reviewed", async () => {
+    const refused = {
+      id: "e9",
+      kind: "review" as const,
+      status: "error" as const,
+      detail: { error: "the workspace already has an active agent run", findings: [] },
+      path: null,
+      created_at: "2026-11-26T00:00:30Z",
+    };
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [refused] }));
+      return undefined;
+    });
+
+    render(<VerificationPanel workspace={workspace} />);
+
+    expect(
+      await screen.findByText("the workspace already has an active agent run"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/reported no findings/)).toBeNull();
+  });
+
+  it("offers Stop and the reviewer's run while a change is being reviewed", async () => {
+    const reviewerRun = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    const reviewing = { status: "reviewing" as const, reviewer_run_id: reviewerRun };
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run(reviewing)]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ ...reviewing, evidence: [] }));
+      return undefined;
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/verify`]}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/verify"
+            element={<VerificationPanel workspace={workspace} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/reviewer role is reading the change/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open its run" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE_ID}/agents?run=${reviewerRun}`,
+    );
+  });
+
   it("renders API probes as a table with what the app answered", async () => {
     stubFetch((url) => {
       if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);

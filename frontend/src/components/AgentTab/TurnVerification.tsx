@@ -15,6 +15,7 @@ const CHIP: Record<VerificationRunStatus, { label: string; className: string }> 
   testing: { label: "Testing", className: "text-warn" },
   fixing: { label: "Fixing", className: "text-warn" },
   observing: { label: "Observing", className: "text-warn" },
+  reviewing: { label: "Reviewing", className: "text-warn" },
   review: { label: "Awaiting review", className: "text-primary" },
   approved: { label: "Approved", className: "text-signal" },
   rejected: { label: "Rejected", className: "text-danger" },
