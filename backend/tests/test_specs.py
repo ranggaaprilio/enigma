@@ -1522,6 +1522,27 @@ async def test_open_pull_request_commits_pushes_and_links(db_session, monkeypatc
     assert note is not None
 
 
+@pytest.mark.parametrize("has_log", [True, False])
+async def test_open_pull_request_links_the_decision_log_only_when_it_exists(
+    db_session, monkeypatch, has_log
+):
+    session, session_maker = db_session
+    user, workspace, workflow = await _completed_workflow(session)
+    harness = PullRequestHarness(monkeypatch)
+    runtime = SpecReadRuntime({})
+    log = f"{workflow.spec_dir}/decisions.md"
+    if has_log:
+        runtime.existing.add(log)
+    service = SpecKitService(session, session_maker, Settings(), runtime=runtime)
+
+    await service.open_pull_request(workspace.id, workflow.id, user.id, github_client=harness.client)
+
+    _, _, body = harness.requests[0]
+    assert (f"/{log})" in body["body"]) is has_log
+    # Checked in the feature worktree, where the architect's entries were written.
+    assert (f"test -e {log}", workflow.worktree_path) in runtime.calls
+
+
 class ScaffoldDiffRuntime(SpecReadRuntime):
     """Also answers the scaffold count: the files the branch adds under Spec Kit's paths."""
 

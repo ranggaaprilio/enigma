@@ -337,6 +337,8 @@ ROLE_TOOLS = {
     "qa": ["list_files", "read_file", "run_command", "search_code"],
     # report_finding is offered only with its callback (tests/test_review_gate.py).
     "reviewer": ["list_files", "read_file", "search_code", "git_status", "git_diff"],
+    # record_decision is offered only with its callback (tests/test_architect_requests.py).
+    "architect": ["list_files", "read_file", "search_code", "git_status", "git_diff"],
 }
 
 
@@ -359,7 +361,7 @@ def test_each_role_is_offered_exactly_its_tools(role_name):
     assert [spec.name for spec in agent_tool_specs(tools, "bridge")] == ROLE_TOOLS[role_name]
 
 
-@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+@pytest.mark.parametrize("role_name", ["qa", "reviewer", "architect"])
 async def test_a_read_only_role_cannot_write_or_patch_a_file(role_name):
     tools, runtime = _role_tools(role_name)
 
@@ -405,10 +407,10 @@ def test_qa_and_reviewer_have_instructions_and_are_started_by_the_system_only():
     assert agent_role("devops").system_only is False
 
 
-def test_architect_is_a_reserved_name_without_a_profile():
-    assert "architect" in AGENT_ROLE_NAMES
-    with pytest.raises(ValueError):
-        agent_role("architect")
+def test_every_role_name_has_a_profile():
+    # Plan 12 C7 gave the last reserved name, architect, its profile.
+    for name in AGENT_ROLE_NAMES:
+        assert agent_role(name).name == name
 
 
 def test_the_model_check_accepts_every_role_name():
@@ -427,7 +429,7 @@ def _count_runs(session, workspace_id):
     )
 
 
-@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+@pytest.mark.parametrize("role_name", ["qa", "reviewer", "architect"])
 async def test_a_system_role_is_refused_unless_the_system_starts_it(
     db_session,  # noqa: F811
     monkeypatch,
@@ -455,7 +457,7 @@ async def test_a_system_role_is_refused_unless_the_system_starts_it(
     assert stored.role == role_name
 
 
-@pytest.mark.parametrize("role_name", ["architect", "root"])
+@pytest.mark.parametrize("role_name", ["root"])
 async def test_a_role_without_a_profile_is_refused(db_session, monkeypatch, role_name):  # noqa: F811
     hold_runs(monkeypatch)
     session, session_maker = db_session
@@ -469,7 +471,7 @@ async def test_a_role_without_a_profile_is_refused(db_session, monkeypatch, role
     assert await _count_runs(session, workspace.id) == 0
 
 
-@pytest.mark.parametrize("role_name", ["qa", "reviewer"])
+@pytest.mark.parametrize("role_name", ["qa", "reviewer", "architect"])
 async def test_a_role_that_needs_tools_is_refused_on_a_provider_without_them(
     db_session,  # noqa: F811
     monkeypatch,

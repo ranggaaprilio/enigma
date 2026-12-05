@@ -46,7 +46,7 @@ function links(model: FloorModel) {
 }
 
 describe("buildFloor: stations", () => {
-  it("draws the orchestrator and the four roles, all idle on an empty floor", () => {
+  it("draws the orchestrator and the five roles, all idle on an empty floor", () => {
     const model = buildFloor(floor(), null);
 
     expect(model.stations.map((item) => item.id)).toEqual([
@@ -55,6 +55,7 @@ describe("buildFloor: stations", () => {
       "devops",
       "qa",
       "reviewer",
+      "architect",
     ]);
     expect(model.stations.every((item) => item.state === "idle")).toBe(true);
     expect(station(model, "developer").detail).toBe("No run yet");
@@ -237,9 +238,25 @@ describe("buildFloor: a request's hops", () => {
   });
 
   it("ignores a request to a role that has no station", () => {
-    const model = buildFloor(floor({ requests: [request({ to_role: "architect" })] }), null);
+    const model = buildFloor(floor({ requests: [request({ to_role: "root" })] }), null);
 
     expect(model.links).toEqual([]);
+  });
+
+  it("routes a question to the architect's station", () => {
+    const model = buildFloor(
+      floor({
+        requests: [
+          request({ to_role: "architect", status: "running", handler_run_id: "run-handler" }),
+        ],
+      }),
+      null,
+    );
+
+    expect(links(model)).toEqual([
+      ["ask", "developer", "orchestrator", false],
+      ["route", "orchestrator", "architect", true],
+    ]);
   });
 });
 

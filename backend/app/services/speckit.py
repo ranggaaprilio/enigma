@@ -36,7 +36,7 @@ from app.models import (
     VerificationRun,
     Workspace,
 )
-from app.services import spec_qa
+from app.services import decision_log, spec_qa
 from app.services.agents import ACTIVE_RUN_STATUSES, AgentService
 from app.services.audit import AuditLogService
 from app.services.github_client import GitHubApiError, GitHubClient, PullRequestService
@@ -1597,6 +1597,11 @@ class SpecKitService:
             ),
             approved_at=(await self._get_phase_row(workflow.id, "implement")).reviewed_at,
             scaffold_files=await self._count_scaffold_files(workspace, workflow),
+            has_decision_log=await self._path_exists(
+                workspace,
+                self._working_dir(workspace, workflow, "implement"),
+                f"{workflow.spec_dir.strip('/')}/{decision_log.LOG_NAME}",
+            ),
         )
         try:
             pr = await pull_requests.create(

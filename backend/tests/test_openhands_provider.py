@@ -44,6 +44,7 @@ class FakeWorkspaceTools:
         # Plan 12 C4a: no proposer = propose_probes is not offered.
         self.probe_proposer = None
         self.finding_reporter = None
+        self.decision_recorder = None
         self.list_calls: list[tuple[str | None, int]] = []
         self.command_calls: list[str] = []
 

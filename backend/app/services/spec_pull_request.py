@@ -141,13 +141,17 @@ def build_pr_body(
     run,
     approved_at: datetime | None,
     scaffold_files: int = 0,
+    has_decision_log: bool = False,
 ) -> str:
     base = _artifact_base(repo_url, workflow.branch, workflow.spec_dir)
+    # Plan 12 C7: the architect's decision log, when the branch has one. A link only: its text
+    # was written by an agent and is read on the branch, never copied here.
+    names = ("spec.md", "plan.md", "tasks.md", *(("decisions.md",) if has_decision_log else ()))
     lines = [
         workflow.description.strip(),
         "",
         "### Spec Kit artifacts",
-        *(f"- [{name}]({base}/{name})" for name in ("spec.md", "plan.md", "tasks.md")),
+        *(f"- [{name}]({base}/{name})" for name in names),
     ]
     if spec_excerpt and spec_excerpt.strip():
         excerpt = spec_excerpt.strip()

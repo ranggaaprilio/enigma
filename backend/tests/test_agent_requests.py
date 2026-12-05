@@ -105,9 +105,9 @@ def test_the_routed_roles_are_the_orchestrators_routes():
 
 
 def test_only_the_developer_profile_can_ask():
-    assert agent_role("developer").request_targets == ("devops", "qa")
+    assert agent_role("developer").request_targets == ("devops", "qa", "architect")
     assert "request_help" in agent_role("developer").tools
-    for name in ("devops", "qa", "reviewer"):
+    for name in ("devops", "qa", "reviewer", "architect"):
         assert agent_role(name).request_targets == ()
         assert "request_help" not in agent_role(name).tools
 

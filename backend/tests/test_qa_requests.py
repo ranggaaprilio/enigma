@@ -128,8 +128,8 @@ def test_only_the_qa_profile_has_propose_probes():
 
 
 def test_a_developer_may_ask_qa_and_qa_is_routed():
-    assert agent_role("developer").request_targets == ("devops", "qa")
-    assert agent_requests.ROUTED_ROLES == frozenset(ROUTES) == {"devops", "qa"}
+    assert "qa" in agent_role("developer").request_targets
+    assert "qa" in agent_requests.ROUTED_ROLES and "qa" in ROUTES
     assert ROUTES["qa"].settle is settle_qa and ROUTES["qa"].prompt is build_qa_prompt
 
 

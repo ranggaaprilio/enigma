@@ -140,6 +140,10 @@ ProbeProposer = Callable[[tuple], Awaitable[str]]
 # Plan 12 C5: the same shape for report_finding: (severity, file, line, summary) -> the text
 # the agent sees. It stores one finding on the verification run the reviewer run belongs to.
 FindingReporter = Callable[[str, str, int | None, str], Awaitable[str]]
+
+# Plan 12 C7: record_decision: (kind, title, decision, rationale) -> the text the agent sees. It
+# stores the architect's one decision on the request it handles (services/decision_log.py).
+DecisionRecorder = Callable[[str, str, str, str], Awaitable[str]]
 # git in a repository whose ``.git/config`` an earlier run could have written (Plan 12 C1):
 # never its fsmonitor hook, an external diff driver or a textconv filter.
 SAFE_GIT = "git -c core.fsmonitor=false"
@@ -163,6 +167,7 @@ class WorkspaceTools:
         help_requester: HelpRequester | None = None,
         probe_proposer: ProbeProposer | None = None,
         finding_reporter: FindingReporter | None = None,
+        decision_recorder: DecisionRecorder | None = None,
     ) -> None:
         self.workspace = workspace
         self.runtime = runtime
@@ -198,6 +203,8 @@ class WorkspaceTools:
         self.probe_proposer = probe_proposer
         # Plan 12 C5: set only for a role that reports findings (services/agent_roles.py).
         self.finding_reporter = finding_reporter
+        # Plan 12 C7: set only for a role that records decisions (services/agent_roles.py).
+        self.decision_recorder = decision_recorder
 
     def _require_tool(self, name: str) -> None:
         if self.request_open:
@@ -585,6 +592,12 @@ class WorkspaceTools:
         if self.finding_reporter is None:
             raise WorkspaceToolError("report_finding is not available to this run")
         return await self.finding_reporter(severity, file, line, summary)
+
+    async def record_decision(self, kind: str, title: str, decision: str, rationale: str) -> str:
+        self._require_tool("record_decision")
+        if self.decision_recorder is None:
+            raise WorkspaceToolError("record_decision is not available to this run")
+        return await self.decision_recorder(kind, title, decision, rationale)
 
     def _setup_command(self, command: str) -> str:
         """A setup run's command, executed as the raw string (Plan 11 B3).

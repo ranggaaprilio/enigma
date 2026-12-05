@@ -16,24 +16,26 @@ isolation is the boundary.
 Plan 12 C1 adds ``qa`` and ``reviewer``: each profile now also names the role's **tool set**
 (the only tools the run is offered, and the only ones its executor accepts), whether a completed
 run is verified (``auto_verify``, the developer only), whether only Enigma may start it
-(``system_only``) and whether it is useless without tools (``requires_tools``). ``architect`` is a
-reserved name (the column accepts it) whose profile arrives in C7; until then it has none and
-``create_run`` refuses it. A role's permissions come from its profile and nowhere else.
+(``system_only``) and whether it is useless without tools (``requires_tools``). C7 gives
+``architect`` its profile: it reads the plan and the code and answers one question with
+``record_decision``. A role's permissions come from its profile and nowhere else.
 
 **The tool set is what a role is offered, not what it can do to the sandbox.** Nothing may rely
-on "qa (or the reviewer) cannot change code" until these are closed:
+on "qa (or the reviewer, or the architect) cannot change code" until these are closed:
 
 - ``qa`` has ``run_command`` under the *standard* policy, which checks the first word against a
   denylist and refuses shell operators. Everything else passes: ``cp``, ``sed -i`` or an
   interpreter writes files; ``env git ...`` runs git; an interpreter reaches the public
   network; a test suite runs the repository's own code. With ``AGENT_COMMAND_DENY_DANGEROUS``
   off (and no allowlist) it is the raw shell. So qa can do what a developer run's commands can.
-- ``reviewer`` has no ``run_command``, but ``git_status`` / ``git_diff`` run ``git`` in a
-  repository whose ``.git/config`` an earlier run could have written (``core.fsmonitor``,
-  ``diff.external``), and ``read_file`` resolves paths lexically, so a symlink in the
-  repository is followed. Repository content alone cannot set the former; the latter it can.
+- ``reviewer`` and ``architect`` have no ``run_command``, but ``git_status`` / ``git_diff``
+  run ``git`` in a repository whose ``.git/config`` an earlier run could have written
+  (``core.fsmonitor``, ``diff.external``), and ``read_file`` resolves paths lexically, so a
+  symlink in the repository is followed. Repository content alone cannot set the former; the
+  latter it can.
 
-A step that needs the code unchanged after a qa or reviewer run must check the diff itself.
+A step that needs the code unchanged after a qa, reviewer or architect run must check the diff
+itself.
 """
 
 from __future__ import annotations
@@ -64,12 +66,15 @@ REQUEST_HELP = "request_help"
 PROPOSE_PROBES = "propose_probes"
 # Plan 12 C5: the reviewer role reports what is wrong with a change under verification.
 REPORT_FINDING = "report_finding"
+# Plan 12 C7: the architect role answers a question with one written decision.
+RECORD_DECISION = "record_decision"
 ALL_TOOL_NAMES = (
     *BASE_TOOL_NAMES,
     REGISTER_COMMAND,
     REQUEST_HELP,
     PROPOSE_PROBES,
     REPORT_FINDING,
+    RECORD_DECISION,
 )
 
 # Advisory first words for a setup run (see the module docstring): never a boundary.
@@ -122,6 +127,21 @@ REVIEWER_PREAMBLE = """You are the reviewer role. You read a change and report w
 
 Task:"""
 
+ARCHITECT_PREAMBLE = """You are the architect role. You answer one design question; you do not
+change the code.
+
+- Read what is written down first: the feature's spec, plan and tasks, its decision log and
+  the project constitution, when they exist, then the code the question is about.
+- You can list, read and search files and read git status and diffs. You cannot write files
+  or run commands.
+- Answer with record_decision, exactly once:
+  - decision_kind "clarification" when the plan does not settle the question: your decision and why.
+  - decision_kind "plan_change" when any answer would contradict the approved plan: say what would
+    have to change and why. A person decides; you never change the plan.
+- Keep the decision short and concrete enough to act on. Do not write code in it.
+
+Task:"""
+
 
 @dataclass(frozen=True)
 class AgentRole:
@@ -142,6 +162,8 @@ class AgentRole:
     # Plan 12 C2: the roles a run of this role may ask through request_help. A target must
     # also be routed (services/agent_requests.py ROUTED_ROLES) before the tool is offered.
     request_targets: tuple[str, ...] = ()
+    # Plan 12 C7: told where the feature's decision log is, when one exists (never stored).
+    reads_decision_log: bool = False
 
     @property
     def registers_commands(self) -> bool:
@@ -158,6 +180,11 @@ class AgentRole:
         """Plan 12 C5: reports findings on the change a verification run is reviewing."""
         return REPORT_FINDING in self.tools
 
+    @property
+    def records_decisions(self) -> bool:
+        """Plan 12 C7: answers a request with one decision (``decision_log.record_decision``)."""
+        return RECORD_DECISION in self.tools
+
 
 _ROLES: dict[str, AgentRole] = {
     "developer": AgentRole(
@@ -167,8 +194,8 @@ _ROLES: dict[str, AgentRole] = {
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
         tools=(*BASE_TOOL_NAMES, REQUEST_HELP),
         auto_verify=True,
-        # C7 adds "architect".
-        request_targets=("devops", "qa"),
+        request_targets=("devops", "qa", "architect"),
+        reads_decision_log=True,
     ),
     "devops": AgentRole(
         name="devops",
@@ -186,6 +213,7 @@ _ROLES: dict[str, AgentRole] = {
         tools=("list_files", "read_file", "run_command", "search_code", PROPOSE_PROBES),
         system_only=True,
         requires_tools=True,
+        reads_decision_log=True,
     ),
     "reviewer": AgentRole(
         name="reviewer",
@@ -193,6 +221,23 @@ _ROLES: dict[str, AgentRole] = {
         preamble=REVIEWER_PREAMBLE,
         command_timeout=lambda settings: settings.agent_command_timeout_seconds,
         tools=("list_files", "read_file", "search_code", "git_status", "git_diff", REPORT_FINDING),
+        system_only=True,
+        requires_tools=True,
+        reads_decision_log=True,
+    ),
+    "architect": AgentRole(
+        name="architect",
+        raw_shell=False,
+        preamble=ARCHITECT_PREAMBLE,
+        command_timeout=lambda settings: settings.agent_command_timeout_seconds,
+        tools=(
+            "list_files",
+            "read_file",
+            "search_code",
+            "git_status",
+            "git_diff",
+            RECORD_DECISION,
+        ),
         system_only=True,
         requires_tools=True,
     ),
