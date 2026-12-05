@@ -21,7 +21,7 @@ from app.core.middleware import current_request_id
 from app.core.pricing import estimate_cost
 from app.core.tracing import current_traceparent
 from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, Workspace
-from app.services import agent_requests
+from app.services import agent_requests, decision_log
 from app.services.access import require_workspace_access
 from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenAIResponsesProvider
 from app.services.agent_roles import agent_role
@@ -945,6 +945,9 @@ class AgentService:
                     finding_reporter=(
                         self._finding_reporter(run.id) if run_role.reports_findings else None
                     ),
+                    decision_recorder=(
+                        self._decision_recorder(run.id) if run_role.records_decisions else None
+                    ),
                 )
 
                 # Read the baseline in the run's own working directory: a worktree-scoped run
@@ -958,6 +961,13 @@ class AgentService:
                 prompt_for_provider = run.prompt
                 if context:
                     prompt_for_provider = f"{context}\n\n---\nCurrent request:\nUser: {run.prompt}"
+                if run_role.reads_decision_log:
+                    # Plan 12 C7: a pointer, never the log's content; best effort, never stored.
+                    pointer = await decision_log.decision_log_pointer(
+                        session, get_sandbox_runtime(), workspace, working_dir
+                    )
+                    if pointer:
+                        prompt_for_provider = f"{pointer}\n\n{prompt_for_provider}"
                 if run_role.preamble:
                     # Prepended at execution, never stored: the row keeps the user's own words.
                     prompt_for_provider = f"{run_role.preamble}\n{prompt_for_provider}"
@@ -1203,6 +1213,34 @@ class AgentService:
             return f"Recorded finding {count} of at most {reviewer.MAX_FINDINGS}."
 
         return report
+
+    def _decision_recorder(self, run_id: UUID):
+        """Plan 12 C7: the ``record_decision`` callback an architect run's tools carry. A fresh
+        session per call; who may record is decided from the rows by
+        ``decision_log.record_decision``."""
+
+        async def record(kind: str, title: str, decision: str, rationale: str) -> str:
+            async with self.session_maker() as session:
+                try:
+                    return await decision_log.record_decision(
+                        session,
+                        run_id=run_id,
+                        kind=kind,
+                        title=title,
+                        decision=decision,
+                        rationale=rationale,
+                        runtime=decision_log.get_sandbox_runtime(),
+                    )
+                except decision_log.DecisionError as error:
+                    raise WorkspaceToolError(str(error)) from None
+                except Exception:
+                    # Never hand a database error's text (constraint names, SQL) to the model.
+                    logger.exception("agent_decision_failed", agent_run_id=str(run_id))
+                    raise WorkspaceToolError(
+                        "The decision could not be recorded; give it in your summary."
+                    ) from None
+
+        return record
 
     async def _record_run_finished(
         self,

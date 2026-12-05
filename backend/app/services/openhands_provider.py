@@ -19,6 +19,7 @@ from app.services.agent_providers import AgentProvider, ProviderEvent
 from app.services.agent_roles import (
     ALL_TOOL_NAMES,
     PROPOSE_PROBES,
+    RECORD_DECISION,
     REGISTER_COMMAND,
     REPORT_FINDING,
     REQUEST_HELP,
@@ -73,13 +74,15 @@ def agent_tool_specs(tools: WorkspaceTools, bridge_id: str) -> list[Tool]:
     """The run's tool list: the tools its role's profile names (Plan 12 C1; every workspace tool
     when the tools carry no set). ``register_command`` needs a registrar (Plan 11 B4) and
     ``request_help`` a requester (Plan 12 C2) and ``propose_probes`` a proposer (C4a) and
-    ``report_finding`` a reporter (C5): each is set only for a run that may use it."""
+    ``report_finding`` a reporter (C5) and ``record_decision`` a recorder (C7): each is set
+    only for a run that may use it."""
     allowed = tools.allowed_tools if tools.allowed_tools is not None else frozenset(ALL_TOOL_NAMES)
     callbacks = {
         REGISTER_COMMAND: tools.command_registrar,
         REQUEST_HELP: tools.help_requester,
         PROPOSE_PROBES: tools.probe_proposer,
         REPORT_FINDING: tools.finding_reporter,
+        RECORD_DECISION: tools.decision_recorder,
     }
     names = [
         name

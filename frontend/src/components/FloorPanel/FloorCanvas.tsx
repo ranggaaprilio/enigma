@@ -9,7 +9,15 @@ import {
   type EdgeProps,
   type NodeProps,
 } from "@xyflow/react";
-import { Code2, Eye, FlaskConical, Server, Workflow, type LucideIcon } from "lucide-react";
+import {
+  Code2,
+  Compass,
+  Eye,
+  FlaskConical,
+  Server,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
 
 import "@xyflow/react/dist/style.css";
 
@@ -22,16 +30,18 @@ const ICON: Record<StationId, LucideIcon> = {
   devops: Server,
   qa: FlaskConical,
   reviewer: Eye,
+  architect: Compass,
 };
 
 // frontend/design.md: the pastel timeline colours are for agent visualisations; the
-// orchestrator is Enigma's own code and stays neutral. Gold is kept for the architect (C7).
+// orchestrator is Enigma's own code and stays neutral. Gold is the architect's (C7).
 const ACCENT: Record<StationId, string> = {
   orchestrator: "bg-line-strong",
   developer: "bg-timeline-read",
   devops: "bg-timeline-grep",
   qa: "bg-timeline-thinking",
   reviewer: "bg-timeline-edit",
+  architect: "bg-timeline-done",
 };
 
 const STATE: Record<StationState, { label: string; dot: string }> = {
@@ -181,7 +191,7 @@ export function FloorCanvas({
   );
   return (
     <div
-      className={`floor-canvas rounded-md border border-line bg-canvas ${narrow ? "h-[520px]" : "h-[380px]"}`}
+      className={`floor-canvas rounded-md border border-line bg-canvas ${narrow ? "h-[640px]" : "h-[380px]"}`}
       role="group"
       aria-label="Floor: the roles and what travels between them. Requests are listed below."
     >

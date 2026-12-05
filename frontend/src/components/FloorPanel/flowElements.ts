@@ -25,19 +25,22 @@ const WIDE_WIDTH = 168;
 const NARROW_WIDTH = 150;
 
 const WIDE: Record<StationId, Placement> = {
-  orchestrator: { x: 312, y: 0, side: "centre" },
+  orchestrator: { x: 416, y: 0, side: "centre" },
   developer: { x: 0, y: 200, side: "below" },
   devops: { x: 208, y: 200, side: "below" },
   qa: { x: 416, y: 200, side: "below" },
   reviewer: { x: 624, y: 200, side: "below" },
+  architect: { x: 832, y: 200, side: "below" },
 };
 
 const NARROW: Record<StationId, Placement> = {
-  developer: { x: 0, y: 0, side: "above" },
-  devops: { x: 166, y: 0, side: "above" },
-  orchestrator: { x: 83, y: 170, side: "centre" },
-  qa: { x: 0, y: 340, side: "below" },
-  reviewer: { x: 166, y: 340, side: "below" },
+  // The architect is consulted by the developer: it sits on the developer's side, a row up.
+  architect: { x: 83, y: 0, side: "above" },
+  developer: { x: 0, y: 150, side: "above" },
+  devops: { x: 166, y: 150, side: "above" },
+  orchestrator: { x: 83, y: 320, side: "centre" },
+  qa: { x: 0, y: 490, side: "below" },
+  reviewer: { x: 166, y: 490, side: "below" },
 };
 
 const INK = "#26251e";

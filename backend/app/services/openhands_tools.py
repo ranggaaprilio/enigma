@@ -189,7 +189,9 @@ class RegisterCommandAction(Action):
 class RequestHelpAction(Action):
     """Plan 12 C2: ask another role for something outside this run's job. The turn ends."""
 
-    role: str = Field(description="The role to ask: 'devops' or 'qa'.", max_length=16)
+    role: str = Field(
+        description="The role to ask: 'devops', 'qa' or 'architect'.", max_length=16
+    )
     need: str = Field(
         description=(
             "What you need and why, in plain words, e.g. 'Redis on 6379 for the session "
@@ -235,6 +237,42 @@ class ReportFindingAction(Action):
         description="What is wrong and when it breaks, in one or two sentences.",
         min_length=1,
         max_length=500,
+    )
+
+
+class RecordDecisionAction(Action):
+    """Plan 12 C7: the architect's one answer to the question it was asked."""
+
+    # Not ``kind``: that is the SDK's own Action discriminator (as for register_command).
+    decision_kind: Literal["clarification", "plan_change"] = Field(
+        description=(
+            "'clarification': the plan does not settle the question; this is the decision. "
+            "'plan_change': any answer would contradict the approved plan; this is the change "
+            "a person would have to make."
+        )
+    )
+    # Loose caps here: a schema refusal makes the model retry until the SDK calls the run
+    # stuck (found live). services/decision_log.py cuts to the stored lengths instead.
+    title: str = Field(
+        description="A short title, one line (longer is cut at 200 characters).",
+        min_length=1,
+        max_length=20_000,
+    )
+    decision: str = Field(
+        description=(
+            "The decision (or the proposed change), concrete enough to act on. Keep it under "
+            "2000 characters: longer text is cut."
+        ),
+        min_length=1,
+        max_length=20_000,
+    )
+    rationale: str = Field(
+        description=(
+            "Why: what in the plan, the spec or the code leads to it. Under 2000 characters; "
+            "longer text is cut."
+        ),
+        min_length=1,
+        max_length=20_000,
     )
 
 
@@ -411,6 +449,14 @@ class DaytonaToolExecutor(ToolExecutor[Action, DaytonaToolObservation]):
                             )
                             for probe in action.probes
                         )
+                    )
+                )
+                return DaytonaToolObservation.from_text(text=text)
+            if self.operation == "record_decision":
+                assert isinstance(action, RecordDecisionAction)
+                text = bridge.execute(
+                    bridge.tools.record_decision(
+                        action.decision_kind, action.title, action.decision, action.rationale
                     )
                 )
                 return DaytonaToolObservation.from_text(text=text)
@@ -715,10 +761,13 @@ class RequestHelpTool(ToolDefinition[RequestHelpAction, DaytonaToolObservation])
             cls(
                 description=(
                     "Ask another role for something outside your job: a service or a system "
-                    "dependency you cannot install (role 'devops'), or independent checks of "
+                    "dependency you cannot install (role 'devops'), independent checks of "
                     "the behaviour you built, as API probes Enigma runs against the app (role "
-                    "'qa'). The request is recorded and your turn ends at once; you are "
-                    "continued later with the answer. Do not work around the need yourself."
+                    "'qa'), or a design question the plan does not settle (role 'architect': "
+                    "it answers with a written decision; outside a Spec Kit feature there is no "
+                    "plan, so it answers from the code only). The request is recorded and your "
+                    "turn ends at once; you are continued later with the answer. Do not work "
+                    "around the need yourself."
                 ),
                 action_type=RequestHelpAction,
                 observation_type=DaytonaToolObservation,
@@ -803,6 +852,46 @@ class ReportFindingTool(ToolDefinition[ReportFindingAction, DaytonaToolObservati
         ]
 
 
+RECORD_DECISION_DESCRIPTION = (
+    "Answer the question you were asked with one written decision. Call it exactly once. "
+    "decision_kind 'clarification': the plan does not settle it; in a Spec Kit feature the "
+    "decision is appended to the feature's decisions.md, which every other role reads. "
+    "decision_kind 'plan_change': any answer would contradict the approved plan; nothing is "
+    "written and a person decides whether the plan changes. Outside a Spec Kit feature there is "
+    "no plan and no decision log: only 'clarification' is accepted, and it goes back to the run "
+    "that asked."
+)
+
+
+class RecordDecisionTool(ToolDefinition[RecordDecisionAction, DaytonaToolObservation]):
+    """Offered only to a role that records decisions (``architect``); see agent_roles.py."""
+
+    name = "record_decision"
+
+    @classmethod
+    def create(
+        cls,
+        conv_state: Any,
+        bridge_id: str,
+    ) -> Sequence["RecordDecisionTool"]:
+        del conv_state
+        return [
+            cls(
+                description=RECORD_DECISION_DESCRIPTION,
+                action_type=RecordDecisionAction,
+                observation_type=DaytonaToolObservation,
+                annotations=ToolAnnotations(
+                    title="record_decision",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=False,
+                ),
+                executor=DaytonaToolExecutor(bridge_id, "record_decision"),
+            )
+        ]
+
+
 register_tool(ListFilesTool.name, ListFilesTool)
 register_tool(ReadFileTool.name, ReadFileTool)
 register_tool(WriteFileTool.name, WriteFileTool)
@@ -815,3 +904,4 @@ register_tool(RegisterCommandTool.name, RegisterCommandTool)
 register_tool(RequestHelpTool.name, RequestHelpTool)
 register_tool(ProposeProbesTool.name, ProposeProbesTool)
 register_tool(ReportFindingTool.name, ReportFindingTool)
+register_tool(RecordDecisionTool.name, RecordDecisionTool)

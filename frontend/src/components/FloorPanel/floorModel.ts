@@ -11,7 +11,7 @@ import type {
  * stream. No drawing here, so every state is tested without a canvas.
  */
 
-export type RoleStationId = "developer" | "devops" | "qa" | "reviewer";
+export type RoleStationId = "developer" | "devops" | "qa" | "reviewer" | "architect";
 export type StationId = "orchestrator" | RoleStationId;
 export type StationState = "idle" | "working" | "waiting";
 
@@ -50,6 +50,7 @@ const ROLE_STATIONS: { id: RoleStationId; label: string }[] = [
   { id: "devops", label: "DevOps" },
   { id: "qa", label: "QA" },
   { id: "reviewer", label: "Reviewer" },
+  { id: "architect", label: "Architect" },
 ];
 
 const ACTIVE_RUN = new Set<AgentFloorRun["status"]>(["thinking", "executing"]);

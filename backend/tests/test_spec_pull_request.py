@@ -49,6 +49,22 @@ def test_body_links_the_spec_kit_artifacts_on_the_branch() -> None:
     assert "Orders export." in body
 
 
+def test_body_links_the_decision_log_without_its_content() -> None:
+    base = "https://github.com/acme/shop/blob/001-export-csv/specs/001-export-csv"
+    kwargs = {
+        "repo_url": "https://github.com/acme/shop.git",
+        "spec_excerpt": None,
+        "run": None,
+        "approved_at": None,
+    }
+
+    with_log = build_pr_body(_workflow(), has_decision_log=True, **kwargs)
+    without = build_pr_body(_workflow(), **kwargs)
+
+    assert f"- [decisions.md]({base}/decisions.md)" in with_log
+    assert "decisions.md" not in without
+
+
 def test_body_summarises_the_approved_evidence_without_its_output() -> None:
     run = _run(
         ("test", "failed", {"exit_code": 1, "output": SECRET_OUTPUT}, T0),

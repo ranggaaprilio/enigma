@@ -34,8 +34,8 @@ from app.services.notifications import NotificationRuntime, notification_runtime
 logger = structlog.get_logger(__name__)
 
 # Roles the orchestrator can route a request to: the keys of its route table
-# (services/agent_orchestration.py ``ROUTES``; a test keeps the two equal). C7 adds "architect".
-ROUTED_ROLES: frozenset[str] = frozenset({"devops", "qa"})
+# (services/agent_orchestration.py ``ROUTES``; a test keeps the two equal).
+ROUTED_ROLES: frozenset[str] = frozenset({"devops", "qa", "architect"})
 
 ONE_OPEN_REQUEST_INDEX = "uq_agent_requests_one_open_per_workspace"
 OPEN_REQUEST_MESSAGE = "A request is already open in this workspace; end your turn."
