@@ -62,6 +62,13 @@ class SpecQaRunningError(SpecQaError):
         super().__init__("A QA run is already writing probes for this workflow.")
 
 
+class SpecQaRunActiveError(SpecQaError):
+    def __init__(self) -> None:
+        super().__init__(
+            "The QA run is still going. Wait for it to end, or stop it, then approve."
+        )
+
+
 class SpecQaStaleError(SpecQaError):
     def __init__(self) -> None:
         super().__init__("The proposed QA probes changed. Reload and review them again.")

@@ -37,7 +37,7 @@ from app.models import (
     Workspace,
 )
 from app.services import spec_qa
-from app.services.agents import AgentService
+from app.services.agents import ACTIVE_RUN_STATUSES, AgentService
 from app.services.audit import AuditLogService
 from app.services.github_client import GitHubApiError, GitHubClient, PullRequestService
 from app.services.notifications import NotificationService
@@ -636,25 +636,18 @@ class SpecKitService:
             raise spec_qa.SpecQaNotProposedError
         if agent_run_id is not None and agent_run_id != workflow.qa_agent_run_id:
             raise spec_qa.SpecQaStaleError
+        qa_run_id = workflow.qa_agent_run_id
+        # A run still going can still change files, and what it changed is reported on the
+        # card only once it has ended (``finalize_qa``): the person approves after that.
+        qa_run = await self.session.get(AgentRun, qa_run_id) if qa_run_id else None
+        if qa_run is not None and qa_run.status in ACTIVE_RUN_STATUSES:
+            raise spec_qa.SpecQaRunActiveError
         if probes is not None:
             workflow.qa_probes = spec_qa.apply_edits(workflow.qa_probes, probes)
         workflow.qa_status = "approved"
-        qa_run_id = workflow.qa_agent_run_id
         count = len(workflow.qa_probes)
         self.session.add(workflow)
         await self.session.commit()
-        if qa_run_id is not None:
-            # The list is final: a QA run still going would hold the workspace's one agent
-            # slot, and implement is next. Best effort (it has usually ended).
-            try:
-                await AgentService(
-                    session=self.session,
-                    session_maker=self.session_maker,
-                    settings=self.settings,
-                ).stop_active_run(qa_run_id)
-            except Exception:  # noqa: BLE001
-                await self.session.rollback()
-                logger.exception("spec_qa_stop_after_approval_failed", run_id=str(qa_run_id))
         await self._audit_qa(
             user_id,
             workspace_id,

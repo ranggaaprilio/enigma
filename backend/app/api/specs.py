@@ -41,6 +41,7 @@ from app.services.spec_qa import (
     InvalidQaProbesError,
     SpecQaImplementedError,
     SpecQaNotProposedError,
+    SpecQaRunActiveError,
     SpecQaRunningError,
     SpecQaStaleError,
 )
@@ -118,7 +119,13 @@ def _map_spec_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
     if isinstance(
         error,
-        (SpecQaNotProposedError, SpecQaRunningError, SpecQaStaleError, SpecQaImplementedError),
+        (
+            SpecQaNotProposedError,
+            SpecQaRunningError,
+            SpecQaRunActiveError,
+            SpecQaStaleError,
+            SpecQaImplementedError,
+        ),
     ):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
     if isinstance(error, InvalidQaProbesError):

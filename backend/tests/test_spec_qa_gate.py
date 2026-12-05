@@ -624,23 +624,16 @@ async def test_approval_names_the_list_the_person_saw(db_session):
     assert result.qa_status == "approved"
 
 
-async def test_approving_stops_a_qa_run_still_going(db_session, monkeypatch):
+async def test_approval_waits_for_the_qa_run_to_end(db_session):
     session, session_maker = db_session
     user, workspace, workflow, run = await _world(
         session, qa_status="proposed", qa_run="executing", probes=PROBES
     )
-    stopped: list = []
 
-    async def fake_stop(self, run_id):
-        stopped.append(run_id)
-        raise RuntimeError("the stop failed")  # best effort: never fails the approval
+    with pytest.raises(spec_qa.SpecQaRunActiveError):
+        await _service(session, session_maker).approve_qa(workspace.id, workflow.id, user.id)
 
-    monkeypatch.setattr(AgentService, "stop_active_run", fake_stop)
-
-    result = await _service(session, session_maker).approve_qa(workspace.id, workflow.id, user.id)
-
-    assert stopped == [run.id]
-    assert result.qa_status == "approved"
+    assert (await _reload(session_maker, workflow.id)).qa_status == "proposed"
 
 
 async def test_a_run_that_changed_files_is_reported_on_the_card(db_session):
