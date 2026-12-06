@@ -50,7 +50,7 @@ function VerificationChip({ verification }: { verification: VerificationRunRespo
   return (
     <Tooltip content="Open the verification evidence">
       <Link
-        to={href(`verify?run=${encodeURIComponent(verification.id)}`)}
+        to={href(`?verification=${encodeURIComponent(verification.id)}&detail=evidence`)}
         relative="path"
         className={`${classes} transition hover:bg-panel`}
         aria-label={`Verification: ${label}`}

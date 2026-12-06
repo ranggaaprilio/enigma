@@ -50,15 +50,33 @@ const GATE_CALLS = {
   stop: stopVerificationRun,
 } as const;
 
-/** Human Evidence View: trigger a verification run, inspect the evidence it collected, and
- * approve or reject it at the human gate. */
+/** The runs the API returns at most per read. */
+const RUNS_LIMIT = 100;
+
+/** Human Evidence View: the verification runs of one piece of work (Plan 14 E5: the Floor's
+ * Evidence tab), the evidence each collected, its human gate, and a run started by hand. */
 export function VerificationPanel({
   workspace,
   initialRunId = null,
+  specWorkflowId,
+  belongs,
+  onSelect,
+  onGateChanged,
+  refreshKey = 0,
 }: {
   workspace: WorkspaceResponse;
-  /** Select this run on open instead of the newest one. */
+  /** Select this run instead of the newest one; follows the URL when it changes. */
   initialRunId?: string | null;
+  /** Ask the server for this workflow's runs only. */
+  specWorkflowId?: string;
+  /** The runs of the shown work; the selected run is listed whatever it is. */
+  belongs?: (run: VerificationRunResponse) => boolean;
+  /** A run was selected or started here (the page writes it to the URL). */
+  onSelect?: (runId: string) => void;
+  /** An approve, reject or stop landed. */
+  onGateChanged?: (run: VerificationRunResponse) => void;
+  /** Changes when the page re-read its gates: the list is read again. */
+  refreshKey?: number;
 }) {
   const { can } = usePermissions();
   const canDrive = can("agent.run");
@@ -68,18 +86,24 @@ export function VerificationPanel({
   const [detail, setDetail] = useState<VerificationRunDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gateBusy, setGateBusy] = useState(false);
-  // `null` follows the default: open only while there is no run to look at.
-  const [formOpen, setFormOpen] = useState<boolean | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const belongsRef = useRef(belongs);
+  belongsRef.current = belongs;
+
+  useEffect(() => {
+    if (initialRunId) setSelectedId(initialRunId);
+  }, [initialRunId]);
 
   const loadRuns = useCallback(async () => {
-    const items = await listVerificationRuns(workspace.id);
+    const items = await listVerificationRuns(workspace.id, RUNS_LIMIT, specWorkflowId);
     // Merge rather than replace, so a run created while this request was in flight survives.
     setRuns((current) => {
       const fetched = new Set(items.map((r) => r.id));
       return [...(current ?? []).filter((r) => !fetched.has(r.id)), ...items];
     });
-    setSelectedId((current) => current ?? items[0]?.id ?? null);
-  }, [workspace.id]);
+    const first = items.find((r) => belongsRef.current?.(r) ?? true);
+    setSelectedId((current) => current ?? first?.id ?? null);
+  }, [workspace.id, specWorkflowId]);
 
   useEffect(() => {
     if (!canDrive) return;
@@ -87,7 +111,7 @@ export function VerificationPanel({
       setRuns((current) => current ?? []);
       setError(messageOf(err, "Unable to load verification runs"));
     });
-  }, [canDrive, loadRuns]);
+  }, [canDrive, loadRuns, refreshKey]);
 
   const selectedRef = useRef(selectedId);
   useEffect(() => {
@@ -133,10 +157,15 @@ export function VerificationPanel({
     // `detail` re-arms the timer after every refresh, even when nothing changed.
   }, [polledId, detail, pollRetry, loadDetail]);
 
+  function select(runId: string) {
+    setSelectedId(runId);
+    onSelect?.(runId);
+  }
+
   function handleCreated(created: VerificationRunDetailResponse) {
     setRuns((current) => [created, ...(current ?? []).filter((r) => r.id !== created.id)]);
     setDetail(created);
-    setSelectedId(created.id);
+    select(created.id);
     // The new run's evidence is what matters now.
     setFormOpen(false);
   }
@@ -159,6 +188,7 @@ export function VerificationPanel({
       const updated = await GATE_CALLS[action](workspace.id, runId);
       setRuns((current) => (current ?? []).map((r) => (r.id === updated.id ? updated : r)));
       setDetail((current) => (current && current.id === updated.id ? { ...current, ...updated } : current));
+      onGateChanged?.(updated);
     } catch (err) {
       setError(messageOf(err, "Unable to update verification run"));
       // e.g. 409 "not awaiting review": show the run's real status instead of stale buttons.
@@ -176,42 +206,53 @@ export function VerificationPanel({
     );
   }
 
+  const shownRuns =
+    runs === null ? null : runs.filter((r) => r.id === selectedId || (belongs?.(r) ?? true));
+  const formId = `verify-form-${workspace.id}`;
+
   return (
-    <section className="rounded-md border border-line bg-white p-5">
-      <div className="mb-4">
-        <p className="text-sm font-medium uppercase tracking-[0.16em] text-ink/55">Verification</p>
-        <h3 className="mt-1 text-base font-semibold">{workspace.name}</h3>
+    <section aria-labelledby={`${formId}-heading`} className="space-y-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={`${formId}-heading`} className="flex items-center gap-1 text-base font-semibold text-ink">
+          Verification runs <InfoTip term="Evidence" />
+        </h3>
+        <button
+          type="button"
+          aria-expanded={formOpen}
+          aria-controls={formId}
+          onClick={() => setFormOpen((open) => !open)}
+          className="inline-flex min-h-[28px] items-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm font-medium text-ink transition hover:bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          Verify…
+        </button>
       </div>
 
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-md border border-danger/30 bg-[#fff5f2] p-3 text-sm text-danger"
+          className="rounded-md border border-danger/30 bg-[#fff5f2] p-3 text-sm text-danger"
         >
           {error}
         </div>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
-        <div className="space-y-4">
-          <RunList runs={runs} selectedId={selectedId} onSelect={setSelectedId} />
-          <details
-            open={formOpen ?? runs?.length === 0}
-            onToggle={(event) => setFormOpen(event.currentTarget.open)}
-          >
-            <summary className="cursor-pointer text-sm font-semibold text-ink/70">
-              New verification run
-            </summary>
-            <div className="mt-2">
-              <TriggerForm
-                workspaceId={workspace.id}
-                onCreated={handleCreated}
-                onError={(message) => (message ? void handleCreateFailed(message) : setError(null))}
-              />
-            </div>
-          </details>
+      {formOpen && (
+        <div id={formId}>
+          <p className="mb-2 text-xs text-muted">
+            A run started by hand checks the workspace as it is; it is not linked to this work.
+          </p>
+          <TriggerForm
+            workspaceId={workspace.id}
+            onCreated={handleCreated}
+            onError={(message) => (message ? void handleCreateFailed(message) : setError(null))}
+          />
         </div>
+      )}
 
+      <RunList runs={shownRuns} selectedId={selectedId} onSelect={select} />
+
+      {shownRuns !== null && shownRuns.length > 0 && (
         <div className="min-w-0 rounded-md border border-line bg-white">
           {!shownDetail ? (
             <div className="p-6 text-sm text-ink/60">
@@ -221,7 +262,7 @@ export function VerificationPanel({
             <RunDetail run={shownDetail} gateBusy={gateBusy} onGate={handleGate} />
           )}
         </div>
-      </div>
+      )}
     </section>
   );
 }

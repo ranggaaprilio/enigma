@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Outlet, useOutletContext, useParams, useSearchParams } from "react-router";
+import { Outlet, useOutletContext, useParams } from "react-router";
 
 import { useAuth, WorkspaceRoleContext } from "../auth/context";
 import { DashboardShell } from "../components/DashboardShell";
 import { PreviewPanel } from "../components/PreviewPanel";
-import { VerificationPanel } from "../components/VerificationPanel";
 import { CreateWorkspaceWizard } from "../components/workspace/CreateWorkspaceWizard";
 import { RUNTIMES, runtimeLabel } from "../lib/runtime";
 import { WorkspacePathContext } from "../lib/workspacePath";
@@ -21,7 +20,6 @@ import {
 } from "../lib/api";
 import { CodeView } from "./workspace/CodeRoute";
 import {
-  RUN_ID_PATTERN,
   type DashboardOutletContext,
   type DashboardViewId,
   type HealthState,
@@ -194,20 +192,6 @@ export function DashboardRoute() {
   );
 }
 
-
-function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
-  const [searchParams] = useSearchParams();
-  const requested = searchParams.get("run");
-  const runId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
-  return (
-    <VerificationPanel
-      key={`${workspace.id}:${runId ?? ""}`}
-      workspace={workspace}
-      initialRunId={runId}
-    />
-  );
-}
-
 export function DashboardView({ view }: { view: DashboardViewId }) {
   const {
     health,
@@ -253,16 +237,12 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
     );
   }
 
-  if (view === "preview") {
-    return (
-      <PreviewPanel
-        workspace={workspace}
-        onStatusChange={onPreviewStatusChange}
-      />
-    );
-  }
-
-  return <VerifyView workspace={workspace} />;
+  return (
+    <PreviewPanel
+      workspace={workspace}
+      onStatusChange={onPreviewStatusChange}
+    />
+  );
 }
 
 function DashboardOverview({

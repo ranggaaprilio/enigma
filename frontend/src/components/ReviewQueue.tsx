@@ -11,13 +11,16 @@ const SOURCE_LABEL: Record<NonNullable<ReviewQueueItem["source"]>, string> = {
   setup: "of a setup run",
 };
 
-/** Where the gate is decided: the run on the Verify tab, the workflow on the Floor page. */
+/** Where the gate is decided, on the workspace's Floor: a workflow's phase, or a verification
+ * run on the Evidence tab (Plan 14 E5: the Floor finds the work the run judges). */
 function gatePath(item: ReviewQueueItem): string {
   const base = `/workspaces/${item.workspace_id}`;
   if (item.type === "spec_phase" || item.type === "spec_qa") {
-    return `${base}?workflow=${encodeURIComponent(item.spec_workflow_id ?? "")}`;
+    const workflowId = item.spec_workflow_id ?? (item.type === "spec_qa" ? item.id : "");
+    const phase = item.type === "spec_phase" && item.phase ? `&phase=${encodeURIComponent(item.phase)}` : "";
+    return `${base}?workflow=${encodeURIComponent(workflowId)}${phase}`;
   }
-  return `${base}/verify?run=${encodeURIComponent(item.id)}`;
+  return `${base}?verification=${encodeURIComponent(item.id)}&detail=evidence`;
 }
 
 function kindLabel(item: ReviewQueueItem): string {

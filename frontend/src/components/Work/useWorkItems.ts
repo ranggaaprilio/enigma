@@ -78,6 +78,7 @@ export function useWorkItems(workspaceId: string) {
   return {
     items,
     workflows,
+    recentRuns,
     loaded: sessionsApi.loaded && listsLoaded,
     error: error ?? sessionsApi.error,
     sessionsApi,

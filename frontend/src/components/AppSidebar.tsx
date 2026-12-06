@@ -8,7 +8,6 @@ import {
   Monitor,
   Network,
   Settings,
-  ShieldCheck,
   SlidersHorizontal,
   Users,
   Workflow,
@@ -55,11 +54,7 @@ function workspaceNav(base: string): NavGroup[] {
         { label: "Workspace settings", icon: SlidersHorizontal, to: `${base}/settings` },
       ],
     },
-    // Temporary until E5: Verify folds into the work on the Floor (Spec and Agent did in E4).
-    {
-      label: "Work",
-      items: [{ label: "Verify", icon: ShieldCheck, to: `${base}/verify` }],
-    },
+    // Spec and Agent (E4) and Verify (E5) are work on the Floor.
   ];
 }
 
