@@ -380,8 +380,8 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
 
       {loadState !== "loading" && services.length === 0 && (
         <div className="rounded-md border border-dashed border-line bg-white p-6 text-ink/72">
-          No services configured yet. Add a long-running service in the Commands tab to preview
-          it here.
+          No services configured yet. Add a long-running service in Workspace settings ›
+          Commands to preview it here.
         </div>
       )}
 

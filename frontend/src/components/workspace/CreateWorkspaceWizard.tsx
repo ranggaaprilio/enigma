@@ -326,7 +326,7 @@ export function CreateWorkspaceWizard({
       } catch (caughtError) {
         postCreateError = `${
           caughtError instanceof ApiError ? caughtError.message : "Connecting the repository failed."
-        } You can finish connecting from the Repository tab.`;
+        } You can finish connecting from Code › Repository.`;
       }
     }
     setSubmitting(false);
@@ -573,7 +573,7 @@ export function CreateWorkspaceWizard({
                   checked={!form.useCredentials}
                   onChange={(event) => patch({ useCredentials: !event.target.checked })}
                 />
-                Skip for now — I&apos;ll add credentials from the Repository tab.
+                Skip for now — I&apos;ll add credentials from Code › Repository.
               </label>
             </div>
           ) : (
