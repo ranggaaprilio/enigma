@@ -48,7 +48,7 @@ function workspaceNav(base: string): NavGroup[] {
     {
       label: "Workspace",
       items: [
-        { label: "Floor", icon: Network, to: base, end: true },
+        { label: "Factory", icon: Network, to: base, end: true },
         { label: "Code", icon: Code2, to: `${base}/code` },
         { label: "Preview", icon: Monitor, to: `${base}/preview` },
         { label: "Workspace settings", icon: SlidersHorizontal, to: `${base}/settings` },

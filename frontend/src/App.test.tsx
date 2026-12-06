@@ -656,7 +656,7 @@ describe("App auth routing", () => {
     render(<App />);
 
     // Plan 14 E3: the Floor is the workspace's own page.
-    const floor = await waitFor(() => sidebarLink("Floor"));
+    const floor = await waitFor(() => sidebarLink("Factory"));
     expect(floor).toHaveAttribute("href", personalBase);
     const code = screen.getByRole("link", { name: "Code" });
     expect(code).toHaveAttribute("href", `${personalBase}/code`);
@@ -727,7 +727,7 @@ describe("App auth routing", () => {
 
     await waitFor(() => expect(window.location.pathname).toBe(workspaceBase));
     expect(new URLSearchParams(window.location.search).get("session")).toBe(session);
-    await waitFor(() => expect(sidebarLink("Floor")).toHaveAttribute("aria-current", "page"));
+    await waitFor(() => expect(sidebarLink("Factory")).toHaveAttribute("aria-current", "page"));
   });
 
   it.each([
@@ -799,7 +799,7 @@ describe("App auth routing", () => {
 
     // Plan 14 E2–E5: four entries, the Floor first (it is the index).
     const destinations = [
-      ["Floor", workspaceBase],
+      ["Factory", workspaceBase],
       ["Code", `${workspaceBase}/code`],
       ["Preview", `${workspaceBase}/preview`],
       ["Workspace settings", `${workspaceBase}/settings`],
@@ -818,7 +818,7 @@ describe("App auth routing", () => {
     const follows = (first: Element, second: Element) =>
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     const groupLabel = within(sidebar as HTMLElement).getByText("Workspace");
-    expect(follows(groupLabel, screen.getByRole("link", { name: "Floor" }))).toBe(true);
+    expect(follows(groupLabel, screen.getByRole("link", { name: "Factory" }))).toBe(true);
     for (const moved of ["Overview", "Spec", "Agent", "Verify", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
       expect(within(sidebar as HTMLElement).queryByRole("link", { name: moved })).toBeNull();
     }
@@ -949,7 +949,7 @@ describe("App auth routing", () => {
       "href",
       "/projects",
     );
-    expect(within(sidebar).getByRole("link", { name: "Floor" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("link", { name: "Factory" })).toHaveAttribute(
       "href",
       workspaceBase,
     );
