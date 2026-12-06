@@ -101,7 +101,6 @@ export function PromptComposer({
             type="button"
             onClick={handleSubmit}
             disabled={!prompt.trim() || disabled || submitting || retryWaiting}
-            title={retryNotice ?? undefined}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-white transition hover:bg-primary-active disabled:cursor-not-allowed disabled:bg-primary/45"
           >
             <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />

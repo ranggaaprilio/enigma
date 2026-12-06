@@ -7,6 +7,7 @@ import { Bell, CheckCheck } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 
 import { AppSidebar } from "./AppSidebar";
+import { SkipLink } from "./ui/SkipLink";
 import { ProviderBadge } from "./ProviderBadge";
 import {
   getNotificationStreamUrl,
@@ -76,6 +77,7 @@ export function DashboardShell({
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <div className="flex min-h-screen flex-col lg:flex-row">
+        <SkipLink />
         <AppSidebar
           projectId={projectId}
           teamId={teamId}
@@ -88,14 +90,14 @@ export function DashboardShell({
           <header className="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-line bg-canvas px-5 py-3">
             <div>
               {projectId && teamId ? (
-                <nav className="flex items-center gap-1 text-xs text-muted">
+                <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted">
                   <NavLink to="/projects" className="hover:text-ink">Projects</NavLink>
-                  <span>/</span>
+                  <span aria-hidden="true">/</span>
                   <NavLink to={`/projects/${projectId}`} className="hover:text-ink">Project</NavLink>
-                  <span>/</span>
+                  <span aria-hidden="true">/</span>
                   <NavLink to={`/projects/${projectId}/teams/${teamId}`} className="hover:text-ink">Team</NavLink>
-                  <span>/</span>
-                  <span className="font-medium text-ink">Workspace</span>
+                  <span aria-hidden="true">/</span>
+                  <span aria-current="page" className="font-medium text-ink">Workspace</span>
                 </nav>
               ) : (
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">
@@ -119,7 +121,9 @@ export function DashboardShell({
             </div>
           </header>
 
-          <main className="flex-1 px-5 py-5">{children}</main>
+          <main id="content" tabIndex={-1} className="flex-1 px-5 py-5 outline-none">
+            {children}
+          </main>
 
           <footer className="border-t border-line bg-canvas px-5 py-3 text-sm text-body">
             API: {healthLabel} | Workspace: {workspaceStatus} | Preview:{" "}

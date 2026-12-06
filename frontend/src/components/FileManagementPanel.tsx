@@ -219,7 +219,8 @@ export function FileManagementPanel({ workspace }: { workspace: WorkspaceRespons
               Files
             </p>
             <h3 className="mt-1 text-base font-semibold">{workspace.name}</h3>
-            <p className="mt-1 truncate font-mono text-xs text-ink/55" title="Active branch">
+            <p className="mt-1 truncate font-mono text-xs text-ink/55">
+              <span className="sr-only">Active branch: </span>
               {active?.branch ?? workspace.default_branch}
             </p>
           </div>

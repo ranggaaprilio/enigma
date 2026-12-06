@@ -161,8 +161,9 @@ export function RunHistory({
                       <Cpu className="h-3 w-3" />
                       {formatTokenCount(run.tokens_used)}
                     </span>
-                    <span className="inline-flex items-center gap-0.5" title="Estimated cost">
-                      <Coins className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-0.5">
+                      <Coins className="h-3 w-3" aria-hidden="true" />
+                      <span className="sr-only">Estimated cost </span>
                       {formatCost(run.estimated_cost)}
                     </span>
                   </div>

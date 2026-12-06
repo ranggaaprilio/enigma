@@ -1,4 +1,5 @@
 import type { CustomCommandResponse } from "../../lib/api";
+import { Tooltip } from "../ui/Tooltip";
 
 /**
  * `${ENIGMA_SERVICE_URL:<selector>}` templates, one per service command -- the most common
@@ -59,15 +60,15 @@ export function TemplateSuggestionChips({
   return (
     <div className="flex flex-wrap gap-1.5">
       {suggestions.map((suggestion) => (
-        <button
-          key={suggestion}
-          type="button"
-          onClick={() => onInsert(suggestion)}
-          className="rounded-full border border-line bg-white px-2 py-0.5 font-mono text-xs text-ink/70 transition hover:bg-panel"
-          title={`Insert ${suggestion}`}
-        >
-          {suggestion}
-        </button>
+        <Tooltip key={suggestion} content={`Insert ${suggestion}`}>
+          <button
+            type="button"
+            onClick={() => onInsert(suggestion)}
+            className="rounded-full border border-line bg-white px-2 py-0.5 font-mono text-xs text-ink/70 transition hover:bg-panel"
+          >
+            {suggestion}
+          </button>
+        </Tooltip>
       ))}
     </div>
   );

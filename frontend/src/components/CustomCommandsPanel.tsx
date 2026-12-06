@@ -38,7 +38,9 @@ import { useActiveWorktree } from "../lib/activeWorktree";
 import { AgentRunLink } from "./AgentRunLink";
 import { SetupEnvironmentAction } from "./SetupEnvironmentAction";
 import { hotkeyMatches, normalizeHotkey } from "../lib/hotkeys";
+import { InfoTip } from "./ui/InfoTip";
 import { StatusPill } from "./ui/StatusPill";
+import { Tooltip } from "./ui/Tooltip";
 
 type ModalMode = "create" | "edit";
 type CommandFormState = {
@@ -537,9 +539,9 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                       {command.kind === "service" && (
                         <span
                           className="shrink-0 rounded-full bg-line px-2 py-0.5 text-xs font-semibold text-ink/60"
-                          title="Runs as a service in the Preview tab"
                         >
                           service
+                          <span className="sr-only">: runs as a service in the Preview tab</span>
                         </span>
                       )}
                       {command.proposed_by_agent_run_id && (
@@ -567,10 +569,8 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                         .join(" · ")}
                   </span>
                   {command.hotkey && (
-                    <kbd
-                      className="rounded border border-line bg-white px-2 py-1 font-mono"
-                      title="Ctrl/Cmd + Alt + key"
-                    >
+                    <kbd className="rounded border border-line bg-white px-2 py-1 font-mono">
+                      <span className="sr-only">Hotkey Ctrl or Cmd + Alt + </span>
                       {command.hotkey.toUpperCase()}
                     </kbd>
                   )}
@@ -578,26 +578,28 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
               </button>
               {canManageCommand && (
                 <div className="flex justify-end gap-1 border-t border-line px-2 py-1">
-                  <button
-                    aria-label={`Move ${command.name} up`}
-                    className="flex h-7 w-7 items-center justify-center rounded text-ink/50 transition hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-                    type="button"
-                    title="Move up"
-                    disabled={position === 0}
-                    onClick={() => void moveCommand(command, -1)}
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    aria-label={`Move ${command.name} down`}
-                    className="flex h-7 w-7 items-center justify-center rounded text-ink/50 transition hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-                    type="button"
-                    title="Move down"
-                    disabled={position === group.items.length - 1}
-                    onClick={() => void moveCommand(command, 1)}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
+                  <Tooltip content="Move up" describe={false}>
+                    <button
+                      aria-label={`Move ${command.name} up`}
+                      className="flex h-7 w-7 items-center justify-center rounded text-ink/50 transition hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+                      type="button"
+                      disabled={position === 0}
+                      onClick={() => void moveCommand(command, -1)}
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content="Move down" describe={false}>
+                    <button
+                      aria-label={`Move ${command.name} down`}
+                      className="flex h-7 w-7 items-center justify-center rounded text-ink/50 transition hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+                      type="button"
+                      disabled={position === group.items.length - 1}
+                      onClick={() => void moveCommand(command, 1)}
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
                 </div>
               )}
             </div>
@@ -625,47 +627,54 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                         : "A setup run proposed this command. It is enabled when the owner approves its setup proof in Verify."}{" "}
                       <AgentRunLink runId={selectedCommand.proposed_by_agent_run_id}>
                         Open setup run
-                      </AgentRunLink>
+                      </AgentRunLink>{" "}
+                      <InfoTip term="Proposed command" />
+                    </p>
+                  )}
+                  {!canRunCommand && (
+                    <p className="mt-2 text-xs text-muted">
+                      You do not have permission to run commands.
                     </p>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    aria-label="Run command"
-                    className="flex h-10 w-10 items-center justify-center rounded-md bg-primary text-white transition hover:bg-primary-active disabled:cursor-not-allowed disabled:bg-primary/45"
-                    type="button"
-                    disabled={
-                      isRunning || activeRun?.status === "running" || !canRunCommand || retryWaiting
-                    }
-                    title={
-                      !canRunCommand
-                        ? "You do not have permission to run commands"
-                        : (retryNotice ?? "Run command")
-                    }
-                    onClick={() => requestRun(selectedCommand)}
-                  >
-                    <Play className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  {/* A disabled button gets no focus or hover, so its reasons are text: the
+                      permission line below, the retry notice above the panel. */}
+                  <Tooltip content="Run command" describe={false}>
+                    <button
+                      aria-label="Run command"
+                      className="flex h-10 w-10 items-center justify-center rounded-md bg-primary text-white transition hover:bg-primary-active disabled:cursor-not-allowed disabled:bg-primary/45"
+                      type="button"
+                      disabled={
+                        isRunning || activeRun?.status === "running" || !canRunCommand || retryWaiting
+                      }
+                      onClick={() => requestRun(selectedCommand)}
+                    >
+                      <Play className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
                   {canManageCommand && (
                     <>
-                      <button
-                        aria-label="Edit command"
-                        className="flex h-10 w-10 items-center justify-center rounded-md border border-line bg-white text-ink/70 transition hover:bg-panel hover:text-ink"
-                        type="button"
-                        title="Edit command"
-                        onClick={() => openEditModal(selectedCommand)}
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        aria-label="Delete command"
-                        className="flex h-10 w-10 items-center justify-center rounded-md border border-line bg-white text-danger transition hover:bg-[#fff5f2]"
-                        type="button"
-                        title="Delete command"
-                        onClick={() => void removeCommand(selectedCommand)}
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                      <Tooltip content="Edit command" describe={false}>
+                        <button
+                          aria-label="Edit command"
+                          className="flex h-10 w-10 items-center justify-center rounded-md border border-line bg-white text-ink/70 transition hover:bg-panel hover:text-ink"
+                          type="button"
+                          onClick={() => openEditModal(selectedCommand)}
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content="Delete command" describe={false}>
+                        <button
+                          aria-label="Delete command"
+                          className="flex h-10 w-10 items-center justify-center rounded-md border border-line bg-white text-danger transition hover:bg-[#fff5f2]"
+                          type="button"
+                          onClick={() => void removeCommand(selectedCommand)}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </Tooltip>
                     </>
                   )}
                 </div>

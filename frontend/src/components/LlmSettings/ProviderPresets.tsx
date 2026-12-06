@@ -5,6 +5,8 @@
  * inert in jsdom and invisible until the user types, so it cannot be the only way to discover
  * these. Both are wired -- chips for discovery, datalist for autocomplete.
  */
+import { Tooltip } from "../ui/Tooltip";
+
 export type ProviderPreset = {
   label: string;
   baseUrl: string;
@@ -49,18 +51,26 @@ export function ProviderPresetChips({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       <span className="text-xs text-muted">Start from:</span>
-      {PROVIDER_PRESETS.map((preset) => (
-        <button
-          key={preset.label}
-          type="button"
-          title={preset.note}
-          disabled={disabled}
-          onClick={() => onPick(preset)}
-          className="rounded-full border border-line bg-white px-2 py-0.5 text-xs text-body transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {preset.label}
-        </button>
-      ))}
+      {PROVIDER_PRESETS.map((preset) => {
+        const chip = (
+          <button
+            key={preset.label}
+            type="button"
+            disabled={disabled}
+            onClick={() => onPick(preset)}
+            className="rounded-full border border-line bg-white px-2 py-0.5 text-xs text-body transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {preset.label}
+          </button>
+        );
+        return preset.note ? (
+          <Tooltip key={preset.label} content={preset.note}>
+            {chip}
+          </Tooltip>
+        ) : (
+          chip
+        );
+      })}
     </div>
   );
 }

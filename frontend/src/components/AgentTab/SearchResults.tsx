@@ -1,3 +1,4 @@
+import { Tooltip } from "../ui/Tooltip";
 import type { SearchHit } from "./toolMetadata";
 
 // Collapsible search_code results, grouped by file in first-seen order. File
@@ -57,14 +58,16 @@ export function SearchResults({ matches, truncated, onOpen }: SearchResultsProps
                 key={i}
                 className="flex gap-2 overflow-hidden px-2 py-1 font-mono text-xs"
               >
-                <button
-                  type="button"
-                  className="shrink-0 select-none text-muted hover:text-primary"
-                  onClick={() => onOpen?.(hit.path, hit.line_number)}
-                  title={`${hit.path}:${hit.line_number}`}
-                >
-                  {hit.line_number}
-                </button>
+                <Tooltip content={`${hit.path}:${hit.line_number}`} describe={false}>
+                  <button
+                    type="button"
+                    aria-label={`${hit.path} line ${hit.line_number}`}
+                    className="shrink-0 select-none text-muted hover:text-primary"
+                    onClick={() => onOpen?.(hit.path, hit.line_number)}
+                  >
+                    {hit.line_number}
+                  </button>
+                </Tooltip>
                 <span className="min-w-0 truncate text-ink">{hit.text}</span>
               </li>
             ))}

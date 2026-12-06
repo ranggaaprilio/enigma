@@ -20,6 +20,7 @@ import { Link, useInRouterContext } from "react-router";
 
 import { usePermissions } from "../auth/permissions";
 import { AgentRunLink } from "./AgentRunLink";
+import { InfoTip } from "./ui/InfoTip";
 import { ProbeEditor, probesFromDrafts, type ProbeDraft } from "./verification/ProbeEditor";
 import {
   ProbeEvidence,
@@ -466,6 +467,7 @@ function RunDetail({
                 <Check className="h-4 w-4" aria-hidden="true" />
                 {isSetup ? "Approve environment" : "Approve"}
               </button>
+              {isSetup && <InfoTip term="Setup proof" />}
               <button
                 type="button"
                 disabled={gateBusy}

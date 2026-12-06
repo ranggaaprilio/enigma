@@ -339,8 +339,8 @@ describe("CustomCommandsPanel registry", () => {
     const notice = "Too many requests. Please slow down. Retry in 30s.";
     expect(await screen.findByText(notice)).toBeInTheDocument();
     const run = screen.getByRole("button", { name: "Run command" });
+    // The notice is text on the page: a disabled button shows no tooltip.
     expect(run).toBeDisabled();
-    expect(run).toHaveAttribute("title", notice);
   });
 
   it("runs against the active worktree", async () => {

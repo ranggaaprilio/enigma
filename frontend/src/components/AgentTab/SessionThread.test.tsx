@@ -203,8 +203,8 @@ describe("SessionThread", () => {
     const notice = "Your team is at its limit of concurrent agent runs. Retry in 15s.";
     expect(await screen.findByText(notice)).toBeInTheDocument();
     const run = screen.getByRole("button", { name: "Run" });
+    // The notice is text on the page: a disabled button shows no tooltip.
     expect(run).toBeDisabled();
-    expect(run).toHaveAttribute("title", notice);
     expect(input).toHaveValue("Add tests");
   });
 

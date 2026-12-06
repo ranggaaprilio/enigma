@@ -1,0 +1,232 @@
+# Enigma — Floor-First Workspace UX (Plan 14, Track E)
+
+> **For agentic workers:** Every step below is one PR and can be executed cold: read its context brief, do its tasks with TDD (red → green → refactor), run its verification, meet its exit criteria. Tick the `- [x]` boxes as they land. This track is **frontend only**. If a step seems to need a backend change, stop and raise it: the plan assumes none.
+
+**Goal:** A person who opens a workspace lands on the Floor and can do the whole loop from there: start work, watch the roles, read the evidence, decide the gate. Spec Kit and the agent chat are one thing called *Work*. The sidebar has four workspace entries instead of eleven. Every Enigma-specific term explains itself.
+
+**Why:** today one change is spread over four pages (Spec, Agent, Verify, Floor); "Agent" and "Spec" are two doors to the same intent; the Floor shows the most but is the fifth menu item and read-only; terms such as *probes*, *setup proof* and *gate* are explained nowhere; there is no tooltip component, only `title=` attributes (37 of them), which keyboard and touch users never see.
+
+## Decisions (agreed with the user, 2026-12-06)
+
+| Decision | Choice | Why |
+|---|---|---|
+| Workspace landing page | The **Floor**, three columns: Work list · canvas + composer · detail panel | Everything about one piece of work is visible without changing page |
+| Spec Kit + Agent chat | **One composer, two modes**: *Quick* (a conversation) and *Planned* (a Spec Kit workflow); one Work list | The intent is the same; the mode is a choice made while typing, not a menu |
+| Sidebar (workspace) | **Floor · Code · Preview · Workspace settings** | Four entries; the rest are tabs inside them |
+| Code | Files, Repository and Terminal become tabs of one page | They are the same job: step in by hand |
+| Workspace settings | Overview's metadata and options, Commands, env vars and Audit become tabs of one page | Set once, read rarely |
+| Verify | **Not a menu.** Evidence is shown in the work it judges; gates waiting for a person are a strip above the Floor | A gate without its work has no context |
+| Preview | Keeps its own page **and** gets a tab in the detail panel | See the result without leaving the Floor |
+| Audience | **Developers** | Short tooltips, only for Enigma's own terms; git and test vocabulary is not explained |
+| Language | **English only** | No i18n system |
+| Empty workspace | A **short guided tour**, skippable, replayable, keyboard-operable, with a real empty state behind it | The user's choice; the empty state is the fallback for people who close tours |
+| Small screens | Desktop first; under 1024 px the side columns become tabs | Everything stays usable, nothing is optimised for phones |
+| Delivery | **Staged, one PR per step**; the app works after every step | Reviewable, reversible |
+
+## Baseline
+
+Verified in the code on 2026-12-06:
+
+- Workspace child routes are declared once in `frontend/src/App.tsx` (lines 51–61): index (`overview`), `repository`, `files`, `commands`, `spec`, `agents`, `verify`, `floor`, `terminal`, `preview`, `audit`. `DashboardView` in `routes/DashboardRoute.tsx` (line 340) switches on the view id.
+- The sidebar is `components/AppSidebar.tsx` `workspaceNav()`: groups *Loop* (Overview, Spec, Agent, Verify, Floor, Repository), *Tools* (Files, Terminal, Preview, Commands), *Record* (Audit). The top group also has a platform-wide "Settings" (`/settings`).
+- `routes/DashboardRoute.tsx` is 1 596 lines and holds the overview, the workspace settings, the repository panel and the audit panel inline.
+- Deep links that other code builds, all with `relative="path"`:
+  - `ReviewQueue.tsx`: `/spec?workflow=` and `/verify?run=`
+  - `AgentRunLink.tsx`: `../agents?run=` (default `agentsPath`)
+  - `FloorPanel/FloorCanvas.tsx`: `../agents?run=`, `../verify?run=`
+  - `AgentTab/TurnVerification.tsx`, `AgentTab/RunView.tsx`, `VerificationPanel.tsx`: `../verify`, `../agents`
+  - `SpecPanel/PhaseRequests.tsx`: `../floor?session=`
+- The Floor is one conversation (`GET /agent/floor?session_id=`); a station is a **link** that leaves the page. Only a Spec Kit `implement` run has a conversation (`spec_phases.session_id`); the other phases and setup runs have none (AGENTS.md gotchas 49, 51).
+- `FloorPanel` is lazy-loaded (React Flow is its own chunk, ~92 kB gzip).
+- `components/ui/` has `ConfirmModal`, `Spinner`, `StatusPill`, `TextArea`, `TextInput`. There is no tooltip, popover or tabs component.
+- The active sidebar item is white text on `primary` `#f54e00`: a contrast ratio of about 3.5:1, below the 4.5:1 that WCAG 1.4.3 asks of 14 px text.
+- The lists the Work column needs already exist: `listAgentSessions`, the Spec Kit workflow list, `GET …/agent/runs?role=devops`.
+
+## Invariants (run after every step)
+
+```bash
+cd frontend && pnpm lint && pnpm test && pnpm build
+```
+
+- No backend change, no new dependency (React Flow stays the only drawing library; no component kit).
+- `frontend/design.md` holds: cream canvas, hairlines only, `primary` used sparingly, weight 400 display, 8 px CTA radius.
+- **No old URL breaks.** Every route removed from the sidebar keeps answering: it redirects to its new place and carries its query (`?run=`, `?workflow=`, `?session=`). The UUID guard (`RUN_ID_PATTERN`) stays on every id read from a URL.
+- Agent-written text (`need`, `result`, findings, excerpts, tool names) stays a text node, through `plain()` / `cut()`.
+- Permissions are the server's: the UI may hide an action, it never decides one.
+- Accessibility floor, checked in every step that adds UI:
+  - every action reachable and operable by keyboard, with a visible focus ring (`focus-visible:ring-2 ring-primary`);
+  - no information by colour alone (status = icon + text);
+  - text contrast ≥ 4.5:1, UI component contrast ≥ 3:1;
+  - pointer targets ≥ 24 × 24 px (WCAG 2.2 2.5.8);
+  - motion only without `prefers-reduced-motion`;
+  - one `<h1>` per page, landmarks (`nav`, `main`, `aside`) labelled.
+
+## Step map
+
+| Step | What lands | Depends on |
+|---|---|---|
+| E1 | `Tooltip`, `InfoTip`, the glossary, a11y fixes in the shell | — |
+| E2 | Four-entry sidebar; *Code* and *Workspace settings* pages; redirects | E1 |
+| E3 | The Floor as the landing page: three columns, stations select instead of navigating | E2 |
+| E4 | *Work*: one list, one composer with Quick / Planned | E3 |
+| E5 | Verify folded in: evidence in the detail panel, the review strip | E4 |
+| E6 | The guided tour and the empty state | E5 |
+
+---
+
+## E1 — Tooltips, the glossary and the shell's accessibility
+
+**Context:** the smallest step and the one every later step uses. Nothing moves yet.
+
+**Tasks**
+
+- [x] `components/ui/Tooltip.tsx`: wraps one focusable child. Shows on hover (after ~300 ms) **and** on keyboard focus; hides on blur, pointer leave and `Escape`; the bubble itself can be hovered (WCAG 1.4.13: dismissible, hoverable, persistent). `role="tooltip"`, linked with `aria-describedby`. Hairline border, no shadow. Text only, never interactive content. *As built:* the bubble is portalled to `body` with fixed coordinates measured from the trigger (above, or below when there is no room; clamped to the viewport), so an `overflow: hidden` ancestor never clips it; it stays in the DOM while closed (`hidden`), so the description resolves at any time; `describe={false}` hides it from assistive technology when it repeats the trigger's `aria-label`.
+- [x] `components/ui/InfoTip.tsx`: a 24 × 24 px "?" button (`aria-label="What is <term>?"`) that shows a glossary entry in a `Tooltip`. A click or tap pins it open; a click outside, a second click or `Escape` closes it.
+- [x] `lib/glossary.ts`: one record, term → one sentence, the single source for every explanation, with the twenty entries listed. `InfoTip`'s `term` is typed `keyof typeof GLOSSARY`, so an unknown term **does not compile** (stronger than a test); `glossary.test.ts` holds every entry to one sentence of at most 160 characters.
+- [x] Replace `title=` where it carries an explanation. *As built:* icon buttons, chips and links get a `Tooltip` (`describe={false}` when it repeats the name). Where the element sits inside another button (the command row's "service" badge and hotkey, the run row's cost), a nested focusable is not allowed, so the explanation is `sr-only` text. **A disabled button gets no focus or hover**, so a reason that lived in its `title` became visible text: the rate-limit notices were already on the page (the `title` is just dropped), the implement lock reason is now a line under the phase header that the Run button points at with `aria-describedby`, and "no permission to run commands" is a line in the command's detail. Kept on purpose: iframe titles, truncation hints (`title` = the full text), the probe path input's `title` (it is the browser's constraint-validation message) and the usage chart's bar titles (the chart's accessible summary is its `aria-label`).
+- [x] `InfoTip` where a term appears **without** an explanation: *Proposed command* (command detail), *Setup proof* (beside "Approve environment"), *Setup run* (beside "Set up environment"), *Floor* and *Request* (Floor panel), *Request* (Spec Kit phase requests), *QA gate* (the QA probes card), *Worktree* (the Branches heading). *Changed from the plan:* the four settings cards (`AutoVerifySetting`, `QaGateSetting`, `ReviewGateSetting`, `AppRootSetting`) already explain themselves in a visible paragraph, so an `InfoTip` there would only repeat it. Terms for UI that does not exist yet (*Work*, *Quick*, *Planned*, *Station*, *Orchestrator*, …) get theirs in E3–E6.
+- [x] Shell: `SkipLink` is the first focusable element of `AppShell` and `DashboardShell`; `#content` (the content column, or the workspace `<main>`) takes focus; `<nav aria-label="Main">`; the breadcrumb is `<nav aria-label="Breadcrumb">` with `aria-current="page"`. Active sidebar item: `bg-ink text-white` (~15:1) with a `primary` bar on the left; the "no LLM configured" dot has its text in `sr-only`.
+
+**Verification (done 2026-12-06):** `Tooltip.test.tsx` (focus shows, blur and `Escape` hide, description while closed, hover delay, hovering the bubble keeps it, leaving early never opens, `describe={false}`, an existing `aria-describedby` is kept, `InfoTip` pinning) and the glossary test; the five tests that asserted a `title` now assert the visible text or the accessible description. Full suite 459 passed, 1 skipped; `tsc -b`, `eslint` (0 errors, the 15 warnings predate this step) and `vite build` pass. In a browser (headless Edge over CDP, 1440 × 900, against the dev stack): the first Tab lands on "Skip to content" and Enter moves focus to `#content`; the active item computes to white on `rgb(38, 37, 30)` with the bar; the real `InfoTip` opens below the trigger at the top-right corner and inside the viewport, above it mid-page, only after the hover delay, and closes on `Escape` and on leaving. **Not done:** an automated axe pass (axe is not a dependency, and the track adds none) and a screen-reader pass by hand.
+
+**Exit:** no explanatory `title=` is left; every `InfoTip` names a glossary term (enforced by the type); the shell has a skip link, labelled landmarks and an active item that passes 4.5:1. **Noted for later, not in this step:** white text on `primary` is ~3.5:1 everywhere it is used for 14 px text (primary buttons such as "Approve", "View all projects"), the same failure the sidebar had; fixing it changes the brand's CTA look, so it is a design decision for the user.
+
+---
+
+## E2 — Four entries: Floor, Code, Preview, Workspace settings
+
+**Context:** move pages, change nothing inside them. Spec, Agent and Verify stay reachable from a temporary *Work* group until E4 and E5 remove them.
+
+**Tasks**
+
+- [ ] `components/ui/Tabs.tsx`: the WAI-ARIA tabs pattern (`tablist` / `tab` / `tabpanel`, arrow keys, `Home` / `End`, roving `tabindex`), the selected tab in the URL (`?tab=`).
+- [ ] `routes/workspace/CodeRoute.tsx` at `code`: tabs **Files · Repository · Terminal**. The terminal keeps its PTY when another tab is shown (render hidden, do not unmount).
+- [ ] `routes/workspace/WorkspaceSettingsRoute.tsx` at `settings`: tabs **General** (metadata, runtime, the four option cards) · **Environment** (env vars, "Set up environment") · **Commands** · **Audit**. Move `WorkspaceSettings`, `WorkspaceOverview`'s content, `RepositoryPanel` and `AuditLogPanel` out of `DashboardRoute.tsx` into their own files as they move; no behaviour change.
+- [ ] Redirects that keep the query: `repository` → `code?tab=repository`, `files` → `code?tab=files`, `terminal` → `code?tab=terminal`, `commands` → `settings?tab=commands`, `audit` → `settings?tab=audit`.
+- [ ] `AppSidebar.workspaceNav`: one group, **Floor · Code · Preview · Workspace settings**, plus the temporary group *Work* (Spec, Agent, Verify). The sidebar label is "Workspace settings" because the top group already has a platform "Settings".
+- [ ] The index route still renders the overview in this step; the sidebar's *Floor* points at `floor`.
+
+**Verification:** route tests for each redirect with a query; `Tabs` keyboard tests; `App.test.tsx` updated for the new nav; by hand, a terminal session survives a tab switch.
+
+**Exit:** the sidebar shows four entries plus the temporary group; every old URL lands on the right tab.
+
+---
+
+## E3 — The Floor is the landing page
+
+**Context:** the index route becomes the Floor. The three columns appear, with what already exists inside them: the conversation list on the left, the canvas in the middle, a detail panel on the right that shows what a station used to link to.
+
+**Layout**
+
+```
++-----------+----------------------------+-----------------+
+| Work      |  Needs your review (strip) |  Detail         |
+| (list)    +----------------------------+  tabs:          |
+|           |  FLOOR canvas              |  Activity       |
+|           |                            |  Evidence       |
+| + New     +----------------------------+  Preview        |
+|           |  Composer                  |                 |
++-----------+----------------------------+-----------------+
+   260 px            flexible                  420 px
+```
+
+Under 1024 px: one column; *Work*, *Floor* and *Detail* are tabs of the page (`Tabs` from E2), the composer stays at the bottom.
+
+**Tasks**
+
+- [ ] `routes/workspace/FloorHomeRoute.tsx` on the index route. `floor` redirects to it (keeping `?session=`). The page state lives in the URL: `?session=<uuid>` (E4 adds `?workflow=`), `?run=<uuid>` for the run shown in the detail panel.
+- [ ] `FloorCanvas`: a station becomes a **button** that selects (`aria-pressed`), not a link that leaves. Selecting sets `?run=` to the role's newest run; the orchestrator selects the verification. Each station keeps an "Open full page" link in the detail panel's header.
+- [ ] Detail panel, tab **Activity**: the selected run through the existing `RunView` / `SessionThread`; with nothing selected, the conversation's thread. Tab **Preview**: `PreviewPanel` in a compact mode with "Open in Preview".
+- [ ] The request list under the canvas stays (it is the keyboard and screen-reader path for the lines); it gets a heading and an `InfoTip` (*Request*).
+- [ ] Station tooltips from the glossary (*Orchestrator*: "Code, not a model: it routes requests and runs verification").
+- [ ] A text summary of the Floor for assistive technology: an `aria-live="polite"` line that says what changed ("QA is working", "Developer is waiting for DevOps"), throttled so it never interrupts.
+- [ ] Left column: `SessionList` as it is, under the heading "Work"; "New" focuses the composer. Composer: the existing `PromptComposer`, starting or continuing the selected conversation.
+- [ ] `agents?run=` still opens the Agent page in this step (it moves in E4).
+
+**Verification:** `FloorPanel.test.tsx` updated (stations found by `getByLabelText`, gotcha 49); a test that selecting a station sets `?run=` and renders the run in the detail panel; a test for the one-column layout under 1024 px; by hand in a browser at 1440, 1024 and 390 px, with reduced motion on at the narrow width.
+
+**Exit:** opening a workspace shows the Floor; a person can start a turn, watch a station work and read its run without leaving the page. The main bundle does not grow by more than the page shell (React Flow stays its own chunk, loaded behind a skeleton).
+
+---
+
+## E4 — Work: one list, one composer, two modes
+
+**Context:** Spec Kit and the agent chat merge. The services, routes and gates of Spec Kit do not change; only where a person meets them does.
+
+**Model (frontend only):** a *work item* is `{kind: "quick", session}`, `{kind: "planned", workflow}` or `{kind: "setup", run}`, built in `lib/workItems.ts` from the three lists that exist (`listAgentSessions`, the workflow list, `agent/runs?role=devops`), sorted by last activity. A phase session (`spec_phases.session_id`) is shown **under its workflow**, never as a separate quick item.
+
+**Tasks**
+
+- [ ] `lib/workItems.ts` + tests: merge, sort, the phase-session rule, status per item (`working`, `needs you`, `done`, `error`) as icon + text.
+- [ ] Work list: one row per item with a kind icon (chat bubble / clipboard / wrench) and a status; filter chips *All · Needs you · Active*; search stays (`SearchResults`).
+- [ ] Composer: a two-option segmented control (`radiogroup`), **Quick** and **Planned**, each with an `InfoTip`:
+  - *Quick* — "The agent starts now. Best for a small, clear change."
+  - *Planned* — "Spec Kit: the agent writes a spec, a plan and tasks; you approve each before any code is written."
+  - Planned reveals the feature name and, under "Advanced", the test command and max iterations (today's `CreateWorkflowForm`). The mode is remembered per workspace in `localStorage`.
+- [ ] A selected **planned** item:
+  - a phase stepper above the canvas (`constitution → … → implement`, each step icon + label + status, the current one `aria-current="step"`); the QA gate, when on, is a marked point between *tasks* and *implement* with an `InfoTip`;
+  - the detail panel's **Activity** tab shows the selected phase: its artifact, its open questions, Approve / Request changes / Stop (the existing `PhaseDetail`, `QaGateCard`, `PhaseRequests`, `PullRequestBar`, moved, not rewritten);
+  - the canvas shows the implement conversation's floor once it exists; before that the developer station reflects the running phase's run and the other stations are idle, with one line: "Roles join when implement starts."
+- [ ] A selected **setup** item: `RunView` in the detail panel, its proof linked.
+- [ ] Redirects: `spec` → index with `?workflow=`; `agents` → index with `?run=` (the page resolves the run's session or shows it alone); the temporary sidebar entries *Spec* and *Agent* go. `ReviewQueue.gatePath`, `AgentRunLink`, `PhaseRequests`, `TurnVerification`, `RunView` and `VerificationPanel` build the new URLs directly.
+- [ ] `SpecPanel/index.tsx` (1 180 lines) is split along its existing functions as they move; `AgentTab/index.tsx` goes when nothing imports it.
+
+**Verification:** `workItems` unit tests; composer tests for both modes (a Quick submit calls the session API, a Planned submit creates a workflow); the existing `SpecPanel.test.tsx` and `AgentTab.test.tsx` cases ported to the new location, none deleted without a replacement; redirect tests; by hand, one Quick and one Planned work item end to end against a live sandbox.
+
+**Exit:** there is no Spec or Agent menu; both kinds of work start from one box and live in one list; every Spec Kit gate still works and is still refused by the server exactly as before.
+
+---
+
+## E5 — Verify folds into the work
+
+**Context:** the last separate page. A verification run is evidence about a piece of work, so it is shown there; what waits for a person is shown first.
+
+**Tasks**
+
+- [ ] Detail panel, tab **Evidence**: the selected work item's verification runs (newest first) with the existing evidence cards (`ProbeEvidence`, `ReviewFindings`, test output tail, screenshot) and the gate buttons Approve / Reject / Stop. The tab shows a count badge with text ("Evidence, 1 waiting"), not a bare dot.
+- [ ] **Needs your review** strip above the canvas: this workspace's entries of `GET /dashboard/review-queue` (verification runs in `review`, phases at `awaiting_review`, proposed QA probes). Each selects its work item and opens the right tab. Empty: the strip is not rendered. It is a labelled `region`; a new entry is announced politely.
+- [ ] The Work list's *Needs you* status comes from the same data.
+- [ ] Manual verification (today's form in a `<details>`): an action "Verify…" in the Evidence tab's header, opening the form with `ProbeEditor` in the panel.
+- [ ] Setup proofs: under their setup item, the gate labelled "Approve environment" with an `InfoTip` (*Setup proof*).
+- [ ] A viewer (no `can_drive`) gets no verification data from the floor endpoint (gotcha 49): the Evidence tab says so in one sentence instead of showing an empty list.
+- [ ] Redirect `verify` → index with `?verification=<uuid>` (the page finds the work item from the run's links); the temporary sidebar group goes. `ReviewQueue.gatePath` and `FloorCanvas` build the new URL.
+
+**Verification:** `VerificationPanel.test.tsx` cases ported; a test per gate kind that the strip entry opens the right item and tab; the viewer case; by hand, the C5 reviewer example and one setup proof, approved from the Floor.
+
+**Exit:** the sidebar is Floor · Code · Preview · Workspace settings; a gate can be found, read and decided without leaving the Floor; the home page's review queue links land on the right work item.
+
+---
+
+## E6 — The tour and the empty state
+
+**Context:** a workspace with no work and no commands. The tour is the user's choice; the empty state is what remains when it is closed.
+
+**Tasks**
+
+- [ ] Empty state (always there, tour or not): the canvas area shows three numbered steps with their state — **1. Set up the environment** (`SetupEnvironmentAction`; done when an enabled command exists), **2. Start your first work** (focuses the composer), **3. Review the evidence** — and one sentence on what the Floor will show.
+- [ ] `components/Tour/`: a small, dependency-free tour of five steps (Work list, composer and its two modes, the stations, the detail panel, the review strip). Each step is a non-modal dialog (`role="dialog"`, labelled, focus moved in and returned), anchored to its target with a highlight outline, with **Back · Next · Skip** and "Step 2 of 5". `Escape` skips. No scroll-jacking, no motion under `prefers-reduced-motion`.
+- [ ] Shown once per user per browser (`localStorage`), only on a workspace with no work items; never blocks the page. A "?" button in the Floor's header replays it and links the glossary (a plain list rendered from `lib/glossary.ts`).
+
+**Verification:** tour tests (keyboard path through all steps, `Escape`, focus return, the once-only rule, replay); empty-state tests for each of the three step states; by hand with a screen reader.
+
+**Exit:** a new workspace explains itself; a person who skips the tour still sees what to do first.
+
+---
+
+## Not in this track (named so nobody adds them by accident)
+
+- Any backend change: no new endpoint, no floor for a workflow, no session for the Spec Kit phases other than `implement`.
+- Spec Kit phases as cards inside a chat thread (the user chose two modes, not one thread).
+- i18n, an Indonesian UI, a component library, a second drawing library, a 3D floor.
+- A phone-optimised review flow.
+- Changes to who may decide a gate.
+
+## Exit criteria for the track
+
+- A workspace opens on the Floor; the sidebar has four workspace entries.
+- Quick and Planned work start from one composer and live in one list.
+- Every gate (verification run, Spec Kit phase, QA probes, setup proof) can be decided from the Floor.
+- Every URL that worked before the track still lands on the right thing.
+- Every term in `lib/glossary.ts` is explained where it first appears; no explanation lives in a `title=` attribute.
+- The accessibility floor in *Invariants* holds on every page the track touched, checked by keyboard and with a screen reader.
+- AGENTS.md records the new layout in one gotcha (routes, the redirect rule, the glossary as the single source of explanations) and the *Frontend* architecture section is updated.
