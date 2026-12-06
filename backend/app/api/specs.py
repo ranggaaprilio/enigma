@@ -54,6 +54,7 @@ from app.services.speckit import (
     SpecKitService,
     SpecPhaseNotFoundError,
     SpecPhaseNotReviewableError,
+    SpecPhaseNotRunningError,
     SpecPhaseRequiresVerificationError,
     SpecVerificationNotConfiguredError,
     SpecWorkflowNotFoundError,
@@ -115,7 +116,7 @@ def _map_spec_error(error: Exception) -> HTTPException:
         )
     if isinstance(error, SpecFeatureSlugConflictError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
-    if isinstance(error, SpecGateError):
+    if isinstance(error, (SpecGateError, SpecPhaseNotRunningError)):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
     if isinstance(
         error,
@@ -323,6 +324,24 @@ async def run_spec_phase(
 ) -> SpecPhaseResponse:
     try:
         result = await service.run_phase(workspace_id, workflow_id, phase, current_user.id)
+    except Exception as error:  # noqa: BLE001
+        raise _map_spec_error(error) from None
+    return SpecPhaseResponse.model_validate(result)
+
+
+@router.post(
+    "/workflows/{workflow_id}/phases/{phase}/stop",
+    response_model=SpecPhaseResponse,
+)
+async def stop_spec_phase(
+    workspace_id: UUID,
+    workflow_id: UUID,
+    phase: SpecPhaseName,
+    current_user: User = CURRENT_USER_DEP,
+    service: SpecKitService = SPECKIT_SERVICE_DEP,
+) -> SpecPhaseResponse:
+    try:
+        result = await service.stop_phase(workspace_id, workflow_id, phase, current_user.id)
     except Exception as error:  # noqa: BLE001
         raise _map_spec_error(error) from None
     return SpecPhaseResponse.model_validate(result)

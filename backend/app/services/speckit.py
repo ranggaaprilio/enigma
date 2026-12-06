@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -28,15 +28,18 @@ from sqlalchemy.orm import selectinload
 from app.core.config import Settings
 from app.core.lifecycle import ServiceDrainingError, lifecycle
 from app.models import (
+    AgentRequest,
     AgentRun,
+    AgentSession,
     PullRequest,
     SpecPhase,
     SpecWorkflow,
     User,
     VerificationRun,
     Workspace,
+    WorkspaceWorktree,
 )
-from app.services import decision_log, spec_qa
+from app.services import agent_requests, decision_log, spec_qa
 from app.services.agents import ACTIVE_RUN_STATUSES, AgentService
 from app.services.audit import AuditLogService
 from app.services.github_client import GitHubApiError, GitHubClient, PullRequestService
@@ -119,6 +122,16 @@ CONSTITUTION_PLACEHOLDER = re.compile(r"\[[A-Z][A-Z0-9]*_[A-Z0-9_]*\]")
 
 _TERMINAL_RUN_STATUSES = ("completed", "error", "stopped")
 
+# Plan 12 C8: the phases whose run gets a conversation of its own, so it can ask another role
+# (``request_help``) and be continued with the answer. The others write artifacts and have
+# nothing to ask for.
+CONVERSATION_PHASES = frozenset({"implement"})
+PHASE_STOPPED_REQUEST_RESULT = "The Spec Kit phase that asked was stopped."
+PHASE_SUPERSEDED_REQUEST_RESULT = "The Spec Kit phase that asked was run again."
+PHASE_TIMED_OUT_REQUEST_RESULT = "The Spec Kit phase that asked stopped waiting for the answer."
+# The finaliser was replaced by a newer run of the phase: it writes nothing.
+_SUPERSEDED = "superseded"
+
 
 class SpecKitError(Exception):
     pass
@@ -166,6 +179,11 @@ class SpecFeatureSlugConflictError(SpecKitError):
 
 class SpecKitNotReadyError(SpecKitError):
     """The workspace is not ready for SDD (repo not cloned / init failed)."""
+
+
+class SpecPhaseNotRunningError(SpecKitError):
+    def __init__(self) -> None:
+        super().__init__("Only a running phase can be stopped")
 
 
 class SpecWorkflowNotReadyForPullRequestError(SpecKitError):
@@ -417,12 +435,39 @@ class SpecKitService:
             # Plan 12 C4b: the QA run is reading artifacts that are about to be rewritten, and
             # it holds the workspace's one agent slot.
             await agent_service.stop_active_run(workflow.qa_agent_run_id)
+        conversation: dict = {}
+        previous_session_id = phase.session_id
+        if phase_name in CONVERSATION_PHASES:
+            # Plan 12 C8: a conversation of its own for each run of the phase, so the run can
+            # ask another role and the orchestrator can continue it with the answer. The
+            # worktree id only labels the run's checkout (tools, git and file changes follow
+            # ``working_dir``); without a registered worktree row it stays empty, as before.
+            agent_session = AgentSession(
+                workspace_id=workspace.id,
+                user_id=user_id,
+                title=f"Spec Kit: {workflow.feature_slug} - {phase_name}"[:200],
+                status="active",
+            )
+            self.session.add(agent_session)
+            await self.session.flush()
+            conversation = {
+                "session_id": agent_session.id,
+                "worktree_id": await self._feature_worktree_id(workspace, workflow),
+                "allow_requests": True,
+            }
         # Propagates AgentRunAlreadyActiveError (mapped to 409 by the router) when the
         # workspace already has an active run.
         run = await agent_service.create_run(
-            workspace_id, user_id, prompt, working_dir=working_dir
+            workspace_id, user_id, prompt, working_dir=working_dir, **conversation
         )
 
+        stale_handlers: list[UUID] = []
+        if previous_session_id is not None:
+            # The phase runs again: the old conversation's request is answered nowhere.
+            stale_handlers = await agent_requests.close_session_requests(
+                self.session, previous_session_id, PHASE_SUPERSEDED_REQUEST_RESULT
+            )
+        phase.session_id = conversation.get("session_id")
         phase.status = "running"
         if replanning:
             # Probes written for the old artifacts never gate (or verify) the new ones.
@@ -444,6 +489,8 @@ class SpecKitService:
             workflow.pull_request_id = None
         await self.session.commit()
         await self.session.refresh(phase)
+        for handler_id in stale_handlers:
+            await agent_service.stop_active_run(handler_id)
 
         # Finalize off-request once the agent run reaches a terminal state. The task is
         # retained until it finishes; a bare `create_task` reference can be collected
@@ -784,6 +831,7 @@ class SpecKitService:
         workflows = list(result.scalars().all())
         for workflow in workflows:
             workflow.phases.sort(key=lambda p: PHASE_ORDER.index(p.phase))
+        await self._attach_phase_totals(workflows)
         return workflows
 
     async def get_workflow(
@@ -802,7 +850,59 @@ class SpecKitService:
         if workflow is None:
             raise SpecWorkflowNotFoundError
         workflow.phases.sort(key=lambda p: PHASE_ORDER.index(p.phase))
+        await self._attach_phase_totals([workflow])
         return workflow
+
+    async def _attach_phase_totals(self, workflows: list[SpecWorkflow]) -> None:
+        """Plan 12 C8: each phase's token and cost totals for its current attempt, set on the
+        loaded rows for the response. A phase with a conversation counts every run of it plus
+        the handler runs of its requests (they worked for the phase too); any other phase
+        counts its run. Earlier attempts (re-runs, *Request changes*) are not included."""
+        phases = [phase for workflow in workflows for phase in workflow.phases]
+        session_ids = {phase.session_id for phase in phases if phase.session_id is not None}
+        run_ids = {
+            phase.agent_run_id
+            for phase in phases
+            if phase.session_id is None and phase.agent_run_id is not None
+        }
+        totals: dict[UUID, tuple[int | None, float | None]] = {}
+
+        def add(key: UUID, tokens: int | None, cost: object) -> None:
+            old_tokens, old_cost = totals.get(key, (None, None))
+            if tokens is not None:
+                old_tokens = (old_tokens or 0) + int(tokens)
+            if cost is not None:
+                old_cost = (old_cost or 0.0) + float(cost)
+            totals[key] = (old_tokens, old_cost)
+
+        sums = (func.sum(AgentRun.tokens_used), func.sum(AgentRun.estimated_cost))
+        if session_ids:
+            own = await self.session.execute(
+                select(AgentRun.session_id, *sums)
+                .where(AgentRun.session_id.in_(session_ids))
+                .group_by(AgentRun.session_id)
+            )
+            handled = await self.session.execute(
+                select(AgentRequest.session_id, *sums)
+                .join(AgentRun, AgentRun.id == AgentRequest.handler_run_id)
+                .where(AgentRequest.session_id.in_(session_ids))
+                .group_by(AgentRequest.session_id)
+            )
+            for key, tokens, cost in [*own.all(), *handled.all()]:
+                add(key, tokens, cost)
+        if run_ids:
+            single = await self.session.execute(
+                select(AgentRun.id, AgentRun.tokens_used, AgentRun.estimated_cost).where(
+                    AgentRun.id.in_(run_ids)
+                )
+            )
+            for key, tokens, cost in single.all():
+                add(key, tokens, cost)
+        for phase in phases:
+            key = phase.session_id or phase.agent_run_id
+            tokens, cost = totals.get(key, (None, None)) if key is not None else (None, None)
+            phase.tokens_used = tokens
+            phase.estimated_cost = cost
 
     async def read_artifact(
         self,
@@ -872,6 +972,22 @@ class SpecKitService:
         if phase_name == "constitution":
             return workspace.workspace_path
         return workflow.worktree_path or workspace.workspace_path
+
+    async def _feature_worktree_id(
+        self, workspace: Workspace, workflow: SpecWorkflow
+    ) -> UUID | None:
+        """The registered row of the feature worktree, if any: Spec Kit's ``git worktree add``
+        writes none (gotcha 35), so it is matched by path, like the verification app runner."""
+        if not workflow.worktree_path:
+            return None
+        return await self.session.scalar(
+            select(WorkspaceWorktree.id)
+            .where(
+                WorkspaceWorktree.workspace_id == workspace.id,
+                WorkspaceWorktree.path == workflow.worktree_path,
+            )
+            .limit(1)
+        )
 
     async def _ensure_worktree(self, workspace: Workspace, workflow: SpecWorkflow) -> None:
         if workflow.worktree_path:
@@ -1084,7 +1200,9 @@ class SpecKitService:
                 phase=phase_name,
                 run_id=str(run_id),
             )
-            await self._mark_phase_failed(workflow_id, phase_name, user_id, str(error))
+            await self._mark_phase_failed(
+                workflow_id, phase_name, user_id, str(error), run_id=run_id
+            )
 
     async def _mark_phase_failed(
         self,
@@ -1092,6 +1210,8 @@ class SpecKitService:
         phase_name: str,
         user_id: UUID,
         detail: str,
+        *,
+        run_id: UUID | None = None,
     ) -> None:
         """Put a phase (and its workflow) into ``error`` and tell the user why."""
         try:
@@ -1099,6 +1219,8 @@ class SpecKitService:
                 workflow = await session.get(SpecWorkflow, workflow_id)
                 phase = await self._load_phase(session, workflow_id, phase_name)
                 if workflow is None or phase is None:
+                    return
+                if run_id is not None and not await self._finaliser_owns(session, phase, run_id):
                     return
                 phase.status = "error"
                 workflow.status = "error"
@@ -1129,13 +1251,23 @@ class SpecKitService:
         user_id: UUID,
         run_status: str | None = None,
     ) -> None:
-        # Inline mode polls here; a queue-mode worker job has already seen the run finish.
+        detail: str | None = None
         if run_status is None:
-            run_status = await self._await_run_terminal(run_id)
+            run_id, run_status, detail = await self._follow_phase_runs(
+                workflow_id, phase_name, run_id
+            )
+        if run_status == _SUPERSEDED:
+            return
         async with self.session_maker() as session:
             workflow = await session.get(SpecWorkflow, workflow_id)
             phase = await self._load_phase(session, workflow_id, phase_name)
             if workflow is None or phase is None:
+                return
+            if phase.status != "running" or (
+                phase.agent_run_id is not None and phase.agent_run_id != run_id
+            ):
+                # Plan 12 C8: the phase was stopped, or run again (that run's finaliser owns
+                # it), meanwhile.
                 return
             workspace = await session.get(Workspace, workflow.workspace_id)
             if workspace is None:
@@ -1154,7 +1286,7 @@ class SpecKitService:
                     phase=phase,
                     notification_type="spec_phase_error",
                     title="Spec phase failed",
-                    message=f"The '{phase_name}' phase ended with status {run_status}.",
+                    message=detail or f"The '{phase_name}' phase ended with status {run_status}.",
                 )
                 return
 
@@ -1268,6 +1400,155 @@ class SpecKitService:
                             message="Failed to auto-start the 'specify' phase after the "
                             "constitution was generated.",
                         )
+
+    @staticmethod
+    async def _finaliser_owns(session: AsyncSession, phase: SpecPhase, run_id: UUID) -> bool:
+        """Plan 12 C8: whether the finaliser started for ``run_id`` still owns the phase: the
+        phase runs, on that run or on a later run of the same conversation (not a re-run's)."""
+        if phase.status != "running":
+            return False
+        if phase.agent_run_id is None or phase.agent_run_id == run_id:
+            return True
+        run = await session.get(AgentRun, run_id)
+        return run is not None and run.session_id is not None and run.session_id == phase.session_id
+
+    async def _follow_phase_runs(
+        self, workflow_id: UUID, phase_name: str, run_id: UUID
+    ) -> tuple[UUID, str, str | None]:
+        """Wait for the run that really ends the phase: ``(run_id, status, detail)``.
+
+        Plan 12 C8: a run that completed after leaving a request has not finished the phase.
+        Wait until the orchestrator delivered the answer, move the phase to the run that
+        continues the conversation, and wait for that one; only a completion that left no
+        request ends the phase. ``detail`` explains an error the run's status does not.
+        """
+        while True:
+            run_status = await self._await_run_terminal(run_id)
+            if run_status != "completed":
+                return run_id, run_status, None
+            async with self.session_maker() as session:
+                request = await session.scalar(
+                    select(AgentRequest)
+                    .where(AgentRequest.from_run_id == run_id)
+                    .order_by(AgentRequest.created_at.desc())
+                    .limit(1)
+                )
+            if request is None:
+                return run_id, run_status, None
+            answered = await self._await_answer(request.id)
+            if answered is None:
+                await self._close_phase_conversation(
+                    request.session_id, PHASE_TIMED_OUT_REQUEST_RESULT
+                )
+                return run_id, "error", (
+                    f"The '{phase_name}' phase stopped waiting for its request to the "
+                    f"{request.to_role} role."
+                )
+            request_status, answer_run_id = answered
+            if answer_run_id is None:
+                # Never the need or the result: both are agent text.
+                return run_id, "error", (
+                    f"The '{phase_name}' phase ended: its request to the {request.to_role} "
+                    f"role ended {request_status} and its conversation was not continued."
+                )
+            if not await self._move_phase_run(workflow_id, phase_name, run_id, answer_run_id):
+                return run_id, _SUPERSEDED, None
+            run_id = answer_run_id
+
+    async def _await_answer(self, request_id: UUID) -> tuple[str, UUID | None] | None:
+        """``(status, answer_run_id)`` once the request was answered; ``None`` on timeout."""
+        elapsed = 0.0
+        while elapsed < PHASE_FINALIZE_TIMEOUT_SECONDS:
+            async with self.session_maker() as session:
+                request = await session.get(AgentRequest, request_id)
+                if request is None:
+                    return "failed", None
+                if request.answered_at is not None:
+                    return request.status, request.answer_run_id
+            await asyncio.sleep(PHASE_POLL_INTERVAL_SECONDS)
+            elapsed += PHASE_POLL_INTERVAL_SECONDS
+        return None
+
+    async def _move_phase_run(
+        self, workflow_id: UUID, phase_name: str, from_run_id: UUID, to_run_id: UUID
+    ) -> bool:
+        """Point the phase at the run that continues its conversation, under the phase-row
+        lock the approval and *Request changes* take. ``False`` when the phase no longer runs
+        ``from_run_id`` (stopped, swept or run again)."""
+        async with self.session_maker() as session:
+            phase = await session.scalar(
+                select(SpecPhase)
+                .where(SpecPhase.workflow_id == workflow_id, SpecPhase.phase == phase_name)
+                .with_for_update()
+            )
+            if phase is None or phase.status != "running" or phase.agent_run_id != from_run_id:
+                return False
+            phase.agent_run_id = to_run_id
+            await session.commit()
+        return True
+
+    async def _close_phase_conversation(self, session_id: UUID | None, result: str) -> None:
+        """End the conversation's requests unanswered and stop the handlers working on them."""
+        if session_id is None:
+            return
+        async with self.session_maker() as session:
+            handlers = await agent_requests.close_session_requests(session, session_id, result)
+            await session.commit()
+            agent_service = AgentService(
+                session=session, session_maker=self.session_maker, settings=self.settings
+            )
+            for handler_id in handlers:
+                await agent_service.stop_active_run(handler_id)
+
+    async def stop_phase(
+        self, workspace_id: UUID, workflow_id: UUID, phase_name: str, user_id: UUID
+    ) -> SpecPhase:
+        """Plan 12 C8: stop a running phase. It ends ``error`` here, under the phase-row lock,
+        so a finaliser about to move the phase to a continuation run finds it no longer
+        running. Its open request ends unanswered; the handler, the phase's run and any active
+        run of its conversation are stopped."""
+        workspace = await self._get_workspace(workspace_id, user_id)
+        workflow = await self._get_workflow_row(workspace_id, workflow_id)
+        phase = await self._get_phase_row(workflow_id, phase_name, for_update=True)
+        if phase.status != "running":
+            raise SpecPhaseNotRunningError
+        handlers: list[UUID] = []
+        to_stop: list[UUID] = [phase.agent_run_id] if phase.agent_run_id else []
+        if phase.session_id is not None:
+            handlers = await agent_requests.close_session_requests(
+                self.session, phase.session_id, PHASE_STOPPED_REQUEST_RESULT
+            )
+            # A continuation the orchestrator started that the phase has not moved to yet.
+            to_stop += list(
+                await self.session.scalars(
+                    select(AgentRun.id).where(
+                        AgentRun.session_id == phase.session_id,
+                        AgentRun.status.in_(ACTIVE_RUN_STATUSES),
+                    )
+                )
+            )
+        phase.status = "error"
+        workflow.status = "error"
+        self.session.add_all([phase, workflow])
+        await self.session.commit()
+        # Recorded before the stops, so a stop that fails still leaves its trace.
+        await self._notify_and_audit(
+            self.session,
+            workspace_id=workspace.id,
+            user_id=user_id,
+            action="spec_phase_stopped",
+            phase=phase,
+            notification_type="spec_phase_error",
+            title="Spec phase stopped",
+            message=f"The '{phase_name}' phase was stopped.",
+        )
+        agent_service = AgentService(
+            session=self.session, session_maker=self.session_maker, settings=self.settings
+        )
+        for run_id in dict.fromkeys([*handlers, *to_stop]):
+            await agent_service.stop_active_run(run_id)
+        await self.session.refresh(phase)
+        return phase
 
     async def _await_run_terminal(self, run_id: UUID) -> str:
         elapsed = 0.0

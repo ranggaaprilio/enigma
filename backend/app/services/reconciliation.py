@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.models import AgentEvent, AgentRun, CommandRun, SpecPhase, SpecWorkflow, VerificationRun
+from app.services import agent_requests
 from app.services.agents import ACTIVE_RUN_STATUSES, AgentRuntime, agent_runtime, event_payload
 from app.services.commands import CommandRuntime, command_runtime, command_status_frame
 from app.services.verification.orchestrator import ACTIVE_STATUSES as VERIFICATION_ACTIVE
@@ -35,6 +36,7 @@ logger = structlog.get_logger(__name__)
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
 INTERRUPTED_MESSAGE = "Run interrupted by a server restart. Please retry."
 QA_INTERRUPTED_NOTE = "The QA run was interrupted by a server restart. Retry it."
+PHASE_INTERRUPTED_REQUEST_RESULT = "The Spec Kit phase that asked was interrupted by a restart."
 
 
 @dataclass
@@ -112,6 +114,13 @@ async def reconcile_interrupted_runs(
         for phase in phases:
             phase.status = "error"
             result.spec_phase_ids.append(phase.id)
+            if phase.session_id is not None:
+                # Plan 12 C8: an implement phase waiting on a request. Its handler is swept
+                # above; nobody may continue the conversation of a phase that has ended, so
+                # ``resume_open_requests`` must find nothing left to answer.
+                await agent_requests.close_session_requests(
+                    session, phase.session_id, PHASE_INTERRUPTED_REQUEST_RESULT
+                )
         workflows = []
         if phases:
             workflows = (

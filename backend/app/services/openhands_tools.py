@@ -180,7 +180,12 @@ class RegisterCommandAction(Action):
         description="'service' for a long-running process (with its port), else 'task'."
     )
     cwd: str | None = Field(default=None, description="Relative directory to run it in.")
-    port: int | None = Field(default=None, ge=1, le=65535, description="A service's port.")
+    port: int | None = Field(
+        default=None,
+        ge=1,
+        le=65535,
+        description="The port a service listens on (required for a service).",
+    )
     health_path: str | None = Field(
         default=None, description="A service's readiness path, e.g. '/health'."
     )

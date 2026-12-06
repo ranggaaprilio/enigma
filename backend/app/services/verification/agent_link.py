@@ -16,7 +16,7 @@ from dataclasses import replace
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -196,9 +196,12 @@ async def auto_verify_agent_run(
         workspace = await session.get(Workspace, run.workspace_id)
         if workspace is None or not workspace.auto_verify_agent_runs:
             return None
-        spec_phase = await session.scalar(
-            select(SpecPhase.id).where(SpecPhase.agent_run_id == run.id).limit(1)
-        )
+        # Plan 12 C8: a run of a phase's conversation (an implement run continued after a
+        # request) is the phase's work too, even before the phase has moved to it.
+        owns_run = SpecPhase.agent_run_id == run.id
+        if run.session_id is not None:
+            owns_run = or_(owns_run, SpecPhase.session_id == run.session_id)
+        spec_phase = await session.scalar(select(SpecPhase.id).where(owns_run).limit(1))
         verified = await session.scalar(
             select(VerificationRun.id).where(VerificationRun.source_agent_run_id == run.id).limit(1)
         )

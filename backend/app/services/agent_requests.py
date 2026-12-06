@@ -243,3 +243,32 @@ async def end_session_requests(session: AsyncSession, session_id: UUID) -> list[
         .execution_options(synchronize_session=False)
     )
     return [handler_id for handler_id in handler_ids if handler_id is not None]
+
+
+async def close_session_requests(
+    session: AsyncSession, session_id: UUID, result: str
+) -> list[UUID]:
+    """Plan 12 C8: nobody is to be answered in this conversation any more (its Spec Kit phase
+    was stopped or interrupted). An open request ends ``failed`` with ``result``; one that has
+    ended but was not answered keeps its outcome. Both get ``answered_at`` and no answer run, so
+    no driver continues the conversation. Does not commit. Returns the handler runs of the
+    requests that were open, for the caller to stop after its commit."""
+    now = datetime.now(UTC)
+    handler_ids = await session.scalars(
+        update(AgentRequest)
+        .where(
+            AgentRequest.session_id == session_id,
+            AgentRequest.status.in_(OPEN_AGENT_REQUEST_STATUSES),
+        )
+        .values(status="failed", result=result, resolved_at=now, answered_at=now)
+        .returning(AgentRequest.handler_run_id)
+        .execution_options(synchronize_session=False)
+    )
+    handlers = [handler_id for handler_id in handler_ids if handler_id is not None]
+    await session.execute(
+        update(AgentRequest)
+        .where(AgentRequest.session_id == session_id, AgentRequest.answered_at.is_(None))
+        .values(answered_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return handlers
