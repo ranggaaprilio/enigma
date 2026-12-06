@@ -5,7 +5,7 @@ import type {
   AgentFloorRun,
   AgentRequestResponse,
 } from "../../lib/api";
-import { buildFloor, lastToolCall, type FloorModel, type StationId } from "./floorModel";
+import { buildFloor, floorSummary, lastToolCall, type FloorModel, type StationId } from "./floorModel";
 
 function run(id: string, role: AgentFloorRun["role"], status: AgentFloorRun["status"]): AgentFloorRun {
   return { id, role, status, started_at: "2026-12-05T10:00:00Z", completed_at: null };
@@ -309,5 +309,33 @@ describe("lastToolCall", () => {
     // Cut by code point: an emoji is never split into a lone surrogate.
     expect(lastToolCall([event("tool_call", "😀".repeat(41))])).toBe(`${"😀".repeat(40)}…`);
     expect(lastToolCall([])).toBeNull();
+  });
+});
+
+describe("floorSummary", () => {
+  const station = (id: StationId, label: string, state: "idle" | "working" | "waiting", detail: string) => ({
+    id,
+    label,
+    state,
+    detail,
+    runId: null,
+    verificationId: null,
+    markers: [],
+  });
+
+  it("says who is working and who waits for whom, and leaves idle roles out", () => {
+    const model: FloorModel = {
+      stations: [
+        station("developer", "Developer", "waiting", "Waiting for qa"),
+        station("qa", "QA", "working", "Last tool: read_file"),
+        station("reviewer", "Reviewer", "idle", "Last run: completed"),
+      ],
+      links: [],
+    };
+    expect(floorSummary(model)).toBe("Developer: waiting for qa. QA is working.");
+  });
+
+  it("says so when nobody is working", () => {
+    expect(floorSummary({ stations: [], links: [] })).toBe("Nobody is working.");
   });
 });

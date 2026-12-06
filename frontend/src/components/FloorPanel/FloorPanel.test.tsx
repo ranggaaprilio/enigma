@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { AgentFloorResponse, AgentRequestResponse } from "../../lib/api";
 import { announceAgentRequestHint } from "../../lib/agentRequestHint";
-import { buildFloor } from "./floorModel";
+import { buildFloor, type Station } from "./floorModel";
 import { toFlow } from "./flowElements";
 import { FloorPanel } from "./index";
 
@@ -130,13 +130,32 @@ function stubReducedMotion(reduced: boolean) {
   );
 }
 
-function renderFloor(sessionId: string | null = null) {
+/** Plan 14 E3: the Floor page picks the conversation and owns the selection. */
+function renderFloor(
+  sessionId: string | null = "s1",
+  props: {
+    selectedRunId?: string | null;
+    selectedVerificationId?: string | null;
+    onSelectStation?: (station: Station) => void;
+    onOpenRun?: (runId: string) => void;
+  } = {},
+) {
   return render(
-    <MemoryRouter initialEntries={["/workspaces/w1/floor"]}>
+    <MemoryRouter initialEntries={["/workspaces/w1"]}>
       <Routes>
         <Route
-          path="/workspaces/:workspaceId/floor"
-          element={<FloorPanel workspaceId="w1" sessionId={sessionId} onSelectSession={() => {}} />}
+          path="/workspaces/:workspaceId"
+          element={
+            <FloorPanel
+              workspaceId="w1"
+              sessionId={sessionId}
+              selectedRunId={props.selectedRunId ?? null}
+              selectedVerificationId={props.selectedVerificationId ?? null}
+              onSelectStation={props.onSelectStation ?? (() => {})}
+              onOpenRun={props.onOpenRun ?? (() => {})}
+              emptyState={<p>No conversation yet.</p>}
+            />
+          }
         />
       </Routes>
     </MemoryRouter>,
@@ -156,38 +175,56 @@ afterEach(() => {
 
 describe("FloorPanel", () => {
 
-  it("draws a station per role, each a link to its run, with its state as text", async () => {
+  it("draws a station per role, each a button that selects its run, with its state as text", async () => {
     stubApi([floorWith()]);
+    const onSelectStation = vi.fn();
 
-    renderFloor();
+    renderFloor("s1", { selectedRunId: "run-asker", onSelectStation });
 
     // jsdom measures nothing, so React Flow keeps its nodes `visibility: hidden` and they have
-    // no accessible name there: the links are found by their label.
+    // no accessible name there: the stations are found by their label.
     const devops = await screen.findByLabelText(/^DevOps: Working/);
-    expect(devops).toHaveAttribute("href", "/workspaces/w1/agents?run=run-handler");
+    expect(devops.tagName).toBe("BUTTON");
+    expect(devops).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByLabelText("Developer: Waiting. Waiting for devops")).toHaveAttribute(
-      "href",
-      "/workspaces/w1/agents?run=run-asker",
+      "aria-pressed",
+      "true",
     );
-    // A role that has not run and the orchestrator without a verification open nothing.
-    expect(screen.getByText("QA")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/^QA/)).toBeNull();
+    fireEvent.click(devops);
+    expect(onSelectStation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "devops", runId: "run-handler" }),
+    );
+    // A role that has not run has nothing to show: it explains itself but selects nothing.
+    const qa = screen.getByLabelText(/^QA: Idle/);
+    expect(qa).toHaveAttribute("aria-disabled", "true");
+    expect(qa).not.toHaveAttribute("aria-pressed");
+    fireEvent.click(qa);
+    expect(onSelectStation).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Routing to devops")).toBeInTheDocument();
   });
 
-  it("opens a request's text, as text", async () => {
+  it("explains each station from the glossary", async () => {
     stubApi([floorWith()]);
     renderFloor();
+
+    expect(await screen.findByLabelText(/^Orchestrator:/)).toHaveAccessibleDescription(
+      /not a model/,
+    );
+    expect(screen.getByLabelText(/^DevOps:/)).toHaveAccessibleDescription(/Sets up what the code/);
+  });
+
+  it("opens a request's text, as text, and shows its runs in the detail panel", async () => {
+    stubApi([floorWith()]);
+    const onOpenRun = vi.fn();
+    renderFloor("s1", { onOpenRun });
 
     fireEvent.click(await screen.findByRole("button", { name: /developer asked devops/ }));
 
     // An agent wrote it: the markup in it is shown, not rendered.
     expect(screen.getAllByText(REQUEST.need).length).toBeGreaterThan(0);
     expect(document.querySelector("b")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the devops run" })).toHaveAttribute(
-      "href",
-      "/workspaces/w1/agents?run=run-handler",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Show the devops run" }));
+    expect(onOpenRun).toHaveBeenCalledWith("run-handler");
   });
 
   it("shows the active run's last tool call from its stream, and reads the floor when it ends", async () => {
@@ -244,13 +281,31 @@ describe("FloorPanel", () => {
     expect(String(url)).toContain("session_id=s9");
   });
 
-  it("says so when the workspace has no conversation", async () => {
+  it("shows the page's empty state when the workspace has no conversation", async () => {
     const reads = stubApi([floorWith()], []);
 
-    renderFloor();
+    renderFloor(null);
 
-    expect(await screen.findByText(/No conversation yet/)).toBeInTheDocument();
+    expect(await screen.findByText("No conversation yet.")).toBeInTheDocument();
     expect(reads()).toBe(0);
+  });
+
+  it("announces what changed, politely and not on open", async () => {
+    const quiet = floorWith({ runs: [floorWith().runs[0]], requests: [] });
+    stubApi([quiet, floorWith()]);
+    renderFloor();
+    await screen.findByText("No role has asked another for anything yet.");
+    const live = screen.getByTestId("floor-announcement");
+    expect(live).toHaveAttribute("aria-live", "polite");
+    expect(live).toHaveTextContent("");
+
+    act(() => announceAgentRequestHint());
+
+    await waitFor(() =>
+      expect(live).toHaveTextContent(
+        "Orchestrator is working. Developer: waiting for devops. DevOps is working.",
+      ),
+    );
   });
 
   it("keeps the newest read when an older one answers late", async () => {

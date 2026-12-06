@@ -51,18 +51,16 @@ function workspaceNav(base: string): NavGroup[] {
     {
       label: "Workspace",
       items: [
-        { label: "Floor", icon: Network, to: `${base}/floor` },
+        { label: "Floor", icon: Network, to: base, end: true },
         { label: "Code", icon: Code2, to: `${base}/code` },
         { label: "Preview", icon: Monitor, to: `${base}/preview` },
         { label: "Workspace settings", icon: SlidersHorizontal, to: `${base}/settings` },
       ],
     },
-    // Temporary until E3 (the Floor becomes the index) and E4/E5 (Spec, Agent and Verify fold
-    // into the work).
+    // Temporary until E4/E5: Spec, Agent and Verify fold into the work on the Floor.
     {
       label: "Work",
       items: [
-        { label: "Overview", icon: LayoutDashboard, to: base, end: true },
         { label: "Spec", icon: ClipboardList, to: `${base}/spec` },
         { label: "Agent", icon: Bot, to: `${base}/agents` },
         { label: "Verify", icon: ShieldCheck, to: `${base}/verify` },

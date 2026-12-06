@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Monitor, Smartphone, Tablet } from "lucide-react";
+import { Link, useInRouterContext } from "react-router";
 
 import { Tooltip } from "./ui/Tooltip";
 
@@ -17,6 +18,7 @@ import {
   type WorkspaceResponse,
 } from "../lib/api";
 import { useActiveWorktree } from "../lib/activeWorktree";
+import { useWorkspaceHref } from "../lib/workspacePath";
 import { chooseAutoSelection, type SelectionSource } from "./preview/autoSelect";
 import { EntryPointCard } from "./preview/EntryPointCard";
 import { ServiceRow } from "./preview/ServiceRow";
@@ -37,6 +39,11 @@ type PreviewStatusSnapshot = {
 type PreviewPanelProps = {
   workspace: WorkspaceResponse;
   onStatusChange: (snapshot: PreviewStatusSnapshot) => void;
+  /**
+   * Plan 14 E3: the Floor's detail panel. No device sizes (the column is narrow already), a
+   * shorter frame, and a link to the full Preview page.
+   */
+  compact?: boolean;
 };
 
 const deviceOptions: { id: DeviceMode; label: string; icon: typeof Monitor }[] = [
@@ -65,11 +72,13 @@ function environmentMessage(environment: WorkspaceEnvironmentState | null): stri
   }
 }
 
-export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
+export function PreviewPanel({ workspace, onStatusChange, compact = false }: PreviewPanelProps) {
   // Preview follows the shared active-worktree selection (as Terminal/Agents do);
   // null = the base clone / default branch.
   const [activeWorktree] = useActiveWorktree(workspace.id);
   const worktreeId = activeWorktree?.id ?? null;
+  const inRouter = useInRouterContext();
+  const href = useWorkspaceHref();
   const activeBranch = activeWorktree?.branch ?? "base";
 
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -324,6 +333,12 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
             {services.length === 0 ? "No services" : `${runningCount}/${services.length} running`}
             {limit !== null && ` · limit ${limit}`}
           </span>
+          {compact && inRouter && (
+            <Link to={href("preview")} relative="path" className="text-sm text-primary underline">
+              Open in Preview
+            </Link>
+          )}
+          {!compact && (
           <div className="inline-flex rounded-md border border-line bg-white p-1">
             {deviceOptions.map(({ id, label, icon: Icon }) => (
               <Tooltip key={id} content={label} describe={false}>
@@ -343,6 +358,7 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
               </Tooltip>
             ))}
           </div>
+          )}
         </div>
       </div>
 
@@ -414,7 +430,7 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
         <div className="mt-4 flex justify-center overflow-auto rounded-lg border border-line bg-panel p-2">
           <iframe
             key={frameVersion}
-            className={`h-[680px] min-h-[420px] w-full ${deviceWidthClass[deviceMode]} rounded-sm border-0 bg-white`}
+            className={`${compact ? "h-[420px]" : "h-[680px] min-h-[420px]"} w-full ${deviceWidthClass[deviceMode]} rounded-sm border-0 bg-white`}
             src={iframeUrl}
             title={`${selectedService?.name ?? workspace.name} preview`}
           />

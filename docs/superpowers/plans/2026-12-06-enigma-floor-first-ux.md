@@ -145,18 +145,33 @@ Under 1024 px: one column; *Work*, *Floor* and *Detail* are tabs of the page (`T
 
 **Tasks**
 
-- [ ] `routes/workspace/FloorHomeRoute.tsx` on the index route. `floor` redirects to it (keeping `?session=`). The page state lives in the URL: `?session=<uuid>` (E4 adds `?workflow=`), `?run=<uuid>` for the run shown in the detail panel.
-- [ ] `FloorCanvas`: a station becomes a **button** that selects (`aria-pressed`), not a link that leaves. Selecting sets `?run=` to the role's newest run; the orchestrator selects the verification. Each station keeps an "Open full page" link in the detail panel's header.
-- [ ] Detail panel, tab **Activity**: the selected run through the existing `RunView` / `SessionThread`; with nothing selected, the conversation's thread. Tab **Preview**: `PreviewPanel` in a compact mode with "Open in Preview".
-- [ ] The request list under the canvas stays (it is the keyboard and screen-reader path for the lines); it gets a heading and an `InfoTip` (*Request*).
-- [ ] Station tooltips from the glossary (*Orchestrator*: "Code, not a model: it routes requests and runs verification").
-- [ ] A text summary of the Floor for assistive technology: an `aria-live="polite"` line that says what changed ("QA is working", "Developer is waiting for DevOps"), throttled so it never interrupts.
-- [ ] Left column: `SessionList` as it is, under the heading "Work"; "New" focuses the composer. Composer: the existing `PromptComposer`, starting or continuing the selected conversation.
-- [ ] `agents?run=` still opens the Agent page in this step (it moves in E4).
+- [x] `routes/workspace/FloorHomeRoute.tsx` on the index route. `floor` redirects to it (keeping `?session=`). The page state lives in the URL: `?session=<uuid>` (E4 adds `?workflow=`), `?run=<uuid>` for the run shown in the detail panel.
+- [x] `FloorCanvas`: a station becomes a **button** that selects (`aria-pressed`), not a link that leaves. Selecting sets `?run=` to the role's newest run; the orchestrator selects the verification. Each station keeps an "Open full page" link in the detail panel's header.
+- [x] Detail panel, tab **Activity**: the selected run through the existing `RunView` / `SessionThread`; with nothing selected, the conversation's thread. Tab **Preview**: `PreviewPanel` in a compact mode with "Open in Preview".
+- [x] The request list under the canvas stays (it is the keyboard and screen-reader path for the lines); it gets a heading and an `InfoTip` (*Request*).
+- [x] Station tooltips from the glossary (*Orchestrator*: "Code, not a model: it routes requests and runs verification").
+- [x] A text summary of the Floor for assistive technology: an `aria-live="polite"` line that says what changed ("QA is working", "Developer is waiting for DevOps"), throttled so it never interrupts.
+- [x] Left column: `SessionList` as it is, under the heading "Work"; "New" focuses the composer. Composer: the existing `PromptComposer`, starting or continuing the selected conversation.
+- [x] `agents?run=` still opens the Agent page in this step (it moves in E4).
 
 **Verification:** `FloorPanel.test.tsx` updated (stations found by `getByLabelText`, gotcha 49); a test that selecting a station sets `?run=` and renders the run in the detail panel; a test for the one-column layout under 1024 px; by hand in a browser at 1440, 1024 and 390 px, with reduced motion on at the narrow width.
 
 **Exit:** opening a workspace shows the Floor; a person can start a turn, watch a station work and read its run without leaving the page. The main bundle does not grow by more than the page shell (React Flow stays its own chunk, loaded behind a skeleton).
+
+**As built (2026-12-06)**
+
+- **Three columns from 1280 px, not 1024:** the app sidebar takes 240 px, so at 1024 the canvas would have had about 300 px. Columns are 240 px / flexible / 400 px. Below 1280 px the page is the tabs **Floor · Work · Detail** (`Tabs` with `param="pane"`, all kept mounted, the Floor first); selecting a station or a request's run brings the Detail tab forward (`?pane=detail`).
+- **The composer is in the detail panel**, inside `SessionThread` on the Activity tab, not under the canvas: the thread and its composer are one component, and splitting them would have changed the Agent page too. "New session" (Work list or the Activity empty state) creates the conversation, selects it and focuses the composer.
+- **The orchestrator selects with `?verification=<uuid>`**, not `?run=`: the detail panel shows a summary card (status, reviewer run) and links Verify for the evidence (E5 brings the evidence in). `?run=` shows `RunView` with a header: "Back to the conversation" and "Open full page" (`agents?run=` / `verify?run=`). Ids are checked with `RUN_ID_PATTERN`.
+- **The canvas picks its layout from its own width** (`NARROW_BELOW_PX = 760`, a `ResizeObserver` on the section), not the viewport: in the middle column at 1440 px the wide layout was drawn at half size.
+- The conversation picker moved out of `FloorPanel` into the Work column; `FloorPanel` now takes `sessionId`, the selection and `onSelectStation` / `onOpenRun`. A request's row has "Show the {role} run" and "Show the answer's run" buttons. `floorSummary` (in `floorModel.ts`) feeds an `aria-live="polite"` line, skipped on first render and throttled to one announcement per 5 s.
+- **The overview is gone for a ready workspace.** The index renders the Floor; `DashboardOverview` remains only for not-ready states (loading, error, create) with the foundation checks. The Floor's empty state says how to start and carries the `EnvironmentCard` ("Set up environment"). The sidebar's temporary *Work* group lost *Overview*; *Floor* points at the workspace base path (`end`).
+- **Links that work at any depth:** `lib/workspacePath.ts` (`WorkspacePathContext`, `useWorkspaceHref`) builds workspace links from the base path, because a `../agents` link breaks once a page is the index route. `AgentRunLink`, `RunView`, `TurnVerification`, `PhaseRequests` (the floor link is now `?session=` on the workspace page) and the compact `PreviewPanel` use it; outside a workspace it falls back to the old relative form.
+- Extracted for reuse, no behaviour change: `AgentTab/useSessions.ts` (list, paging, create, rename, delete; the Agent page uses it too) and `lib/useMediaQuery.ts`. `PreviewPanel compact` hides the device toggles and links "Open in Preview".
+- The glossary gained Developer, DevOps, QA, Reviewer and Architect; every station is wrapped in a glossary `Tooltip`. A station with nothing to select is `aria-disabled`, not a pressed toggle.
+- The *Needs your review* strip in the layout sketch stays in E5.
+- Tests: `FloorHomeRoute.test.tsx` (5: columns, tabs under 1280 px, a station sets `?run=` and shows the run with its full-page link and Back, a deep link, the empty state with "New session" focusing the composer); `FloorPanel.test.tsx` rewritten for buttons, `aria-pressed`, tooltips, request buttons and the live line; `floorSummary` tests; `App.test.tsx` for the sidebar and the `floor` redirect keeping `?session=`. 485 passed, 1 skipped; lint 0 errors (15 warnings, as on `main`); build passes. The main bundle grew 204.49 → 207.05 kB gzip (the page shell); React Flow stays its own chunk.
+- In a browser (headless Edge, seeded rows deleted afterwards): the `floor?session=` redirect, three columns at 1440 px with a readable canvas, station selection updating the URL and the detail panel, a request's run opening there, the Preview tab, tabs at 1024 and 390 px with no horizontal overflow, no `animateMotion` under reduced motion. A tooltip did not open on a scripted `.focus()` in headless Edge but does on a real `Tab` key.
 
 ---
 

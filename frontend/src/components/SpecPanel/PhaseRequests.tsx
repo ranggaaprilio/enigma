@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 
 import { listAgentRequests, type AgentRequestResponse } from "../../lib/api";
+import { useWorkspaceHref } from "../../lib/workspacePath";
 import { AgentRunLink } from "../AgentRunLink";
 import { cut, plain } from "../FloorPanel/floorModel";
 import { InfoTip } from "../ui/InfoTip";
@@ -39,6 +40,7 @@ export function PhaseRequests({
 }) {
   const [requests, setRequests] = useState<AgentRequestResponse[]>([]);
   const inRouter = useInRouterContext();
+  const href = useWorkspaceHref();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,7 +70,8 @@ export function PhaseRequests({
         </h4>
         {inRouter && (
           <Link
-            to={`../floor?session=${encodeURIComponent(sessionId)}`}
+            // Plan 14 E3: the Floor is the workspace's own page.
+            to={href(`?session=${encodeURIComponent(sessionId)}`)}
             relative="path"
             className="text-xs text-primary underline"
           >

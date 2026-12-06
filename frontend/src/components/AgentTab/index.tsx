@@ -1,18 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bot, MessageSquarePlus } from "lucide-react";
 
-import {
-  createAgentSession,
-  deleteAgentSession,
-  listAgentSessions,
-  updateAgentSession,
-  type AgentSessionResponse,
-} from "../../lib/api";
 import { useActiveWorktree } from "../../lib/activeWorktree";
 import { RunHistory } from "./RunHistory";
 import { RunView } from "./RunView";
 import { SessionList } from "./SessionList";
 import { SessionThread } from "./SessionThread";
+import { useSessions } from "./useSessions";
 
 interface AgentTabProps {
   workspaceId: string | null;
@@ -20,135 +14,49 @@ interface AgentTabProps {
   initialRunId?: string | null;
 }
 
-const PAGE_SIZE = 20;
-
 export function AgentTab({ workspaceId, initialRunId = null }: AgentTabProps) {
   const [activeWorktree] = useActiveWorktree(workspaceId ?? "");
-  const [sessions, setSessions] = useState<AgentSessionResponse[]>([]);
+  const {
+    sessions,
+    loading,
+    error,
+    hasMore,
+    creating,
+    loadMore,
+    create,
+    update: handleSessionUpdated,
+    rename: handleRename,
+    remove,
+  } = useSessions(workspaceId);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [creating, setCreating] = useState(false);
   // A run shown on its own, in place of the session thread.
   const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRunId);
   // Bumped when the shown run finishes, so the setup-run list re-reads its status.
   const [runsVersion, setRunsVersion] = useState(0);
   const handleRunFinished = useCallback(() => setRunsVersion((n) => n + 1), []);
 
+  // Open on the newest session once the list arrives (and after a workspace switch).
   useEffect(() => {
-    if (!workspaceId) {
-      setSessions([]);
-      setSelectedSessionId(null);
-      setOffset(0);
-      setHasMore(false);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    listAgentSessions(workspaceId, undefined, PAGE_SIZE, 0)
-      .then((data) => {
-        if (cancelled) return;
-        setSessions(data);
-        setOffset(data.length);
-        setHasMore(data.length === PAGE_SIZE);
-        setSelectedSessionId((current) => current ?? data[0]?.id ?? null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load sessions");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    setSelectedSessionId(null);
   }, [workspaceId]);
-
-  const loadMore = useCallback(() => {
-    if (!workspaceId || loading || !hasMore) return;
-    setLoading(true);
-    setError(null);
-    listAgentSessions(workspaceId, undefined, PAGE_SIZE, offset)
-      .then((data) => {
-        // `offset` is kept in step with create/delete below, but belt-and-braces: drop any
-        // row already on screen so a shifted window can never produce duplicate React keys.
-        setSessions((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          return [...prev, ...data.filter((s) => !seen.has(s.id))];
-        });
-        setOffset((prev) => prev + data.length);
-        setHasMore(data.length === PAGE_SIZE);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load more sessions");
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [workspaceId, offset, loading, hasMore]);
+  useEffect(() => {
+    setSelectedSessionId((current) => current ?? sessions[0]?.id ?? null);
+  }, [sessions]);
 
   const handleNewSession = useCallback(async () => {
-    if (!workspaceId || creating) return;
-    setCreating(true);
-    setError(null);
-    try {
-      const session = await createAgentSession(workspaceId);
-      setSessions((prev) => [session, ...prev]);
-      // A new session is prepended server-side too, shifting every loaded row down one.
-      // Without this the next page re-fetches a row already on screen (duplicate keys).
-      setOffset((prev) => prev + 1);
-      setSelectedSessionId(session.id);
-      setSelectedRunId(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create session");
-    } finally {
-      setCreating(false);
-    }
-  }, [workspaceId, creating]);
-
-  const handleSessionUpdated = useCallback((updated: AgentSessionResponse) => {
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-  }, []);
-
-  const handleRename = useCallback(
-    async (sessionId: string, title: string) => {
-      if (!workspaceId) return;
-      try {
-        const updated = await updateAgentSession(workspaceId, sessionId, { title });
-        handleSessionUpdated(updated);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to rename session");
-      }
-    },
-    [workspaceId, handleSessionUpdated],
-  );
+    const session = await create();
+    if (!session) return;
+    setSelectedSessionId(session.id);
+    setSelectedRunId(null);
+  }, [create]);
 
   const handleDelete = useCallback(
     async (sessionId: string) => {
-      if (!workspaceId) return;
-      try {
-        await deleteAgentSession(workspaceId, sessionId);
-        // Rows shift up one server-side; without this the next page skips a session.
-        setOffset((prev) => Math.max(0, prev - 1));
-        setSessions((prev) => {
-          const next = prev.filter((s) => s.id !== sessionId);
-          setSelectedSessionId((current) =>
-            current === sessionId ? next[0]?.id ?? null : current,
-          );
-          return next;
-        });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to delete session");
-      }
+      const next = await remove(sessionId);
+      if (!next) return;
+      setSelectedSessionId((current) => (current === sessionId ? next[0]?.id ?? null : current));
     },
-    [workspaceId],
+    [remove],
   );
 
   if (!workspaceId) {

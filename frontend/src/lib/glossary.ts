@@ -9,6 +9,13 @@ export const GLOSSARY = {
   Station: "One role on the Floor; it shows whether that role is idle, working or waiting.",
   Orchestrator:
     "Enigma's own code, not a model: it routes requests between roles and runs verification.",
+  // Plan 14 E3: the roles, one per Floor station.
+  Developer: "The agent you talk to: it reads and changes the code, and can ask the other roles for help.",
+  DevOps:
+    "Sets up what the code needs to run, such as a database or a toolchain, and proposes the commands for it.",
+  QA: "Writes the API probes a change is checked with; the developer cannot change them.",
+  Reviewer: "Reads a verified change and reports findings before a person decides; it never blocks you.",
+  Architect: "Answers a design question with one written decision; only a person changes an approved plan.",
   Work: "One piece of work in this workspace: a quick conversation, a planned Spec Kit workflow or a setup run.",
   Quick: "The agent starts right away; best for a small, clear change.",
   Planned:

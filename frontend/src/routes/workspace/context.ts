@@ -18,14 +18,13 @@ export type WorkspaceState =
   | { status: "error"; message: string };
 
 export type DashboardViewId =
-  | "overview"
+  | "home"
   | "code"
   | "settings"
   | "preview"
   | "spec"
   | "agent"
-  | "verify"
-  | "floor";
+  | "verify";
 export type PreviewStatusSnapshot = {
   /** Count of currently-running services (Epic 11); a single legacy dev server counts as 1. */
   running: number;

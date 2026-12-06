@@ -1,5 +1,4 @@
-import { useMemo } from "react";
-import { Link } from "react-router";
+import { createContext, useContext, useMemo } from "react";
 import {
   BaseEdge,
   Handle,
@@ -21,7 +20,9 @@ import {
 
 import "@xyflow/react/dist/style.css";
 
-import type { FloorModel, StationId, StationState } from "./floorModel";
+import { GLOSSARY, type GlossaryTerm } from "../../lib/glossary";
+import { Tooltip } from "../ui/Tooltip";
+import type { FloorModel, Station, StationId, StationState } from "./floorModel";
 import { toFlow, type FloorEdge, type StationNode } from "./flowElements";
 
 const ICON: Record<StationId, LucideIcon> = {
@@ -50,17 +51,36 @@ const STATE: Record<StationState, { label: string; dot: string }> = {
   waiting: { label: "Waiting", dot: "bg-warn" },
 };
 
-function stationHref(station: StationNode["data"]["station"]): string | null {
-  if (station.runId) return `../agents?run=${encodeURIComponent(station.runId)}`;
-  if (station.verificationId) return `../verify?run=${encodeURIComponent(station.verificationId)}`;
-  return null;
+const TERM: Record<StationId, GlossaryTerm> = {
+  orchestrator: "Orchestrator",
+  developer: "Developer",
+  devops: "DevOps",
+  qa: "QA",
+  reviewer: "Reviewer",
+  architect: "Architect",
+};
+
+/**
+ * Plan 14 E3: a station selects what the detail panel shows instead of leaving the page. React
+ * Flow hands a node only its `data`, so the selection reaches the cards through this context.
+ */
+const SelectionContext = createContext<{
+  selectedId: StationId | null;
+  onSelect: (station: Station) => void;
+}>({ selectedId: null, onSelect: () => undefined });
+
+/** A station has something to show: its role's newest run, or the orchestrator's verification. */
+function isSelectable(station: Station): boolean {
+  return station.runId !== null || station.verificationId !== null;
 }
 
 function StationCard({ data }: NodeProps<StationNode>) {
   const { station, side } = data;
   const Icon = ICON[station.id];
   const state = STATE[station.state];
-  const href = stationHref(station);
+  const { selectedId, onSelect } = useContext(SelectionContext);
+  const selectable = isSelectable(station);
+  const pressed = selectable && selectedId === station.id;
   const body = (
     <>
       <span className={`block h-1 rounded-t-md ${ACCENT[station.id]}`} aria-hidden="true" />
@@ -89,7 +109,9 @@ function StationCard({ data }: NodeProps<StationNode>) {
       </span>
     </>
   );
-  const card = "block rounded-md border border-line bg-white text-left";
+  const card = `block w-full rounded-md border bg-white text-left ${
+    pressed ? "border-ink ring-2 ring-ink" : "border-line"
+  }`;
   // A role faces the orchestrator; the orchestrator has a pair of handles on each side.
   const faces: { position: Position; suffix: string }[] =
     side === "centre"
@@ -100,18 +122,24 @@ function StationCard({ data }: NodeProps<StationNode>) {
       : [{ position: side === "above" ? Position.Bottom : Position.Top, suffix: "" }];
   return (
     <>
-      {href ? (
-        <Link
-          to={href}
-          relative="path"
+      {/* Always a button, so the role's explanation is reachable by keyboard; one with nothing
+          to show yet (a role that never ran) is aria-disabled and does nothing. */}
+      <Tooltip content={GLOSSARY[TERM[station.id]]}>
+        <button
+          type="button"
           aria-label={`${station.label}: ${state.label}. ${station.detail}`}
-          className={`nodrag nopan ${card} transition hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
+          aria-pressed={selectable ? pressed : undefined}
+          aria-disabled={selectable ? undefined : true}
+          onClick={() => {
+            if (selectable) onSelect(station);
+          }}
+          className={`nodrag nopan ${card} transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+            selectable ? "hover:border-line-strong" : "cursor-default"
+          }`}
         >
           {body}
-        </Link>
-      ) : (
-        <div className={card}>{body}</div>
-      )}
+        </button>
+      </Tooltip>
       {faces.map(({ position, suffix }) => (
         <span key={suffix}>
           <Handle type="target" id={`in${suffix}`} position={position} style={{ left: "35%" }} />
@@ -171,25 +199,34 @@ const EDGE_TYPES = { floor: FloorLine };
 
 /**
  * The drawing: one station per role and the lines between them. Read-only (nothing is dragged,
- * connected or zoomed, so the page scrolls through it); a station is a link to its run and a
- * request's line opens its text.
+ * connected or zoomed, so the page scrolls through it); a station selects its run for the detail
+ * panel and a request's line opens its text.
  */
 export function FloorCanvas({
   model,
   narrow,
   reducedMotion,
   onOpenRequest,
+  selectedStationId,
+  onSelectStation,
 }: {
   model: FloorModel;
   narrow: boolean;
   reducedMotion: boolean;
   onOpenRequest: (requestId: string) => void;
+  selectedStationId: StationId | null;
+  onSelectStation: (station: Station) => void;
 }) {
   const { nodes, edges } = useMemo(
     () => toFlow(model, { narrow, reducedMotion }),
     [model, narrow, reducedMotion],
   );
+  const selection = useMemo(
+    () => ({ selectedId: selectedStationId, onSelect: onSelectStation }),
+    [selectedStationId, onSelectStation],
+  );
   return (
+    <SelectionContext.Provider value={selection}>
     <div
       className={`floor-canvas rounded-md border border-line bg-canvas ${narrow ? "h-[640px]" : "h-[380px]"}`}
       role="group"
@@ -220,5 +257,6 @@ export function FloorCanvas({
         preventScrolling={false}
       />
     </div>
+    </SelectionContext.Provider>
   );
 }

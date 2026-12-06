@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useOutletContext, useParams, useSearchParams } from "react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Outlet, useOutletContext, useParams, useSearchParams } from "react-router";
 
 import { useAuth, WorkspaceRoleContext } from "../auth/context";
 import { AgentTab } from "../components/AgentTab";
@@ -7,9 +7,9 @@ import { DashboardShell } from "../components/DashboardShell";
 import { PreviewPanel } from "../components/PreviewPanel";
 import { SpecPanel } from "../components/SpecPanel";
 import { VerificationPanel } from "../components/VerificationPanel";
-import { Spinner } from "../components/ui/Spinner";
 import { CreateWorkspaceWizard } from "../components/workspace/CreateWorkspaceWizard";
 import { RUNTIMES, runtimeLabel } from "../lib/runtime";
+import { WorkspacePathContext } from "../lib/workspacePath";
 import {
   createWorkspace,
   getHealth,
@@ -30,8 +30,8 @@ import {
   type PreviewStatusSnapshot,
   type WorkspaceState,
 } from "./workspace/context";
+import { FloorHomeView } from "./workspace/FloorHomeRoute";
 import { ErrorState, LoadingState } from "./workspace/states";
-import { EnvironmentCard, WorkspaceSummary } from "./workspace/WorkspaceGeneral";
 import { WorkspaceSettingsView } from "./workspace/WorkspaceSettingsRoute";
 
 export function DashboardRoute() {
@@ -165,6 +165,7 @@ export function DashboardRoute() {
   return (
     // Everything below gates its actions on the caller's role in this workspace.
     <WorkspaceRoleContext.Provider value={workspace?.viewer_role ?? null}>
+      <WorkspacePathContext.Provider value={workspaceId ? basePath : null}>
       <DashboardShell
         healthLabel={shellStatus.label}
         healthTone={shellStatus.tone}
@@ -190,6 +191,7 @@ export function DashboardRoute() {
           } satisfies DashboardOutletContext}
         />
       </DashboardShell>
+      </WorkspacePathContext.Provider>
     </WorkspaceRoleContext.Provider>
   );
 }
@@ -205,28 +207,6 @@ function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
       workspace={workspace}
       initialRunId={runId}
     />
-  );
-}
-
-// React Flow is only needed here: its own chunk, loaded when the Floor view opens.
-const FloorPanel = lazy(() =>
-  import("../components/FloorPanel").then((module) => ({ default: module.FloorPanel })),
-);
-
-/** Plan 12 C6: the floor of one conversation, `?session=<id>` or the newest one. */
-function FloorView({ workspace }: { workspace: WorkspaceResponse }) {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requested = searchParams.get("session");
-  const sessionId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
-  return (
-    <Suspense fallback={<Spinner />}>
-      <FloorPanel
-        key={workspace.id}
-        workspaceId={workspace.id}
-        sessionId={sessionId}
-        onSelectSession={(next) => setSearchParams({ session: next })}
-      />
-    </Suspense>
   );
 }
 
@@ -269,11 +249,8 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
     onPreviewStatusChange,
   } = useOutletContext<DashboardOutletContext>();
 
-  if (
-    view === "overview" ||
-    workspaceState.status !== "ready" ||
-    !workspaceState.workspace
-  ) {
+  // Loading, an error, or no workspace: the overview says which (and offers to create one).
+  if (workspaceState.status !== "ready" || !workspaceState.workspace) {
     return (
       <DashboardOverview
         health={health}
@@ -285,6 +262,11 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
   }
 
   const workspace = workspaceState.workspace;
+
+  // Plan 14 E3: the workspace's own page is the Floor.
+  if (view === "home") {
+    return <FloorHomeView workspace={workspace} onPreviewStatusChange={onPreviewStatusChange} />;
+  }
 
   if (view === "code") {
     return <CodeView workspace={workspace} onWorkspaceChanged={onWorkspaceChanged} />;
@@ -318,10 +300,6 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
     return <AgentView workspace={workspace} />;
   }
 
-  if (view === "floor") {
-    return <FloorView workspace={workspace} />;
-  }
-
   return <VerifyView workspace={workspace} />;
 }
 
@@ -336,12 +314,8 @@ function DashboardOverview({
   workspaceStatus: WorkspaceStatus | "none" | "loading";
   onWorkspaceCreated: (workspace: WorkspaceResponse) => Promise<void>;
 }) {
-  const workspace =
-    workspaceState.status === "ready" ? workspaceState.workspace : null;
-
   return (
-    <>
-      <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+    <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="rounded-md border border-line bg-white p-5 shadow-soft">
           <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -350,11 +324,6 @@ function DashboardOverview({
               </p>
               <h3 className="mt-1 text-2xl font-semibold">Project workspace</h3>
             </div>
-            {workspace && (
-              <span className="rounded-md border border-line bg-white px-3 py-2 text-sm capitalize text-ink/70">
-                {workspace.status}
-              </span>
-            )}
           </div>
 
           {workspaceState.status === "loading" && (
@@ -368,29 +337,10 @@ function DashboardOverview({
               onCreated={(created) => void onWorkspaceCreated(created)}
             />
           )}
-          {workspaceState.status === "ready" && workspaceState.workspace && (
-            <div className="space-y-4">
-              <WorkspaceSummary workspace={workspaceState.workspace} />
-              <EnvironmentCard workspace={workspaceState.workspace} agentsPath="agents" />
-            </div>
-          )}
         </div>
 
         <FoundationChecks health={health} workspaceStatus={workspaceStatus} />
-      </section>
-
-      {/* Plan 14 E2: the editors live in Workspace settings; one place to change a setting. */}
-      {workspaceState.status === "ready" && workspaceState.workspace && (
-        <p className="mt-4 rounded-md border border-line bg-white p-4 text-sm text-body">
-          Name, repository, options, budget, environment variables, commands and the audit log
-          are in{" "}
-          <Link to="settings" relative="path" className="font-semibold text-ink underline">
-            Workspace settings
-          </Link>
-          .
-        </p>
-      )}
-    </>
+    </section>
   );
 }
 

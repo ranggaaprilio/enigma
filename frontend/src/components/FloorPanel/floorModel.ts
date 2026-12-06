@@ -190,3 +190,16 @@ export function buildFloor(floor: AgentFloorResponse, lastTool: string | null): 
     links: [...(newest ? requestLinks(newest) : []), ...verificationLinks(verification?.status)],
   };
 }
+
+/** What is moving, in words: "QA is working. Developer: waiting for qa." */
+export function floorSummary(model: FloorModel): string {
+  const moving = model.stations.filter((station) => station.state !== "idle");
+  if (moving.length === 0) return "Nobody is working.";
+  return moving
+    .map((station) =>
+      station.state === "working"
+        ? `${station.label} is working.`
+        : `${station.label}: ${station.detail.charAt(0).toLowerCase()}${station.detail.slice(1)}.`,
+    )
+    .join(" ");
+}
