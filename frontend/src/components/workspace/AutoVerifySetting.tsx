@@ -68,7 +68,7 @@ export function AutoVerifySetting({
       </p>
       {hasTestCommand === false && (
         <p className="mt-1 text-xs text-muted">
-          Auto-verify needs a custom command with role "test". Add one under Commands.
+          Auto-verify needs a custom command with role "test". Add one in the Commands tab.
         </p>
       )}
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}

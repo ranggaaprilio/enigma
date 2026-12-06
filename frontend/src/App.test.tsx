@@ -138,6 +138,11 @@ const fileTree = {
   ],
 };
 
+/** A link in the sidebar (the overview also links to Workspace settings by name). */
+function sidebarLink(name: string) {
+  return within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name });
+}
+
 class MockWebSocket {
   static instances: MockWebSocket[] = [];
 
@@ -640,16 +645,49 @@ describe("App auth routing", () => {
         return fallbackResponse(url);
       }),
     );
-    window.history.pushState({}, "", `${personalBase}/terminal`);
+    window.history.pushState({}, "", `${personalBase}/preview`);
 
     render(<App />);
 
     const overview = await screen.findByRole("link", { name: "Overview" });
     expect(overview).toHaveAttribute("href", personalBase);
-    const files = screen.getByRole("link", { name: "Files" });
-    expect(files).toHaveAttribute("href", `${personalBase}/files`);
-    await userEvent.click(files);
-    await waitFor(() => expect(window.location.pathname).toBe(`${personalBase}/files`));
+    const code = screen.getByRole("link", { name: "Code" });
+    expect(code).toHaveAttribute("href", `${personalBase}/code`);
+    await userEvent.click(code);
+    await waitFor(() => expect(window.location.pathname).toBe(`${personalBase}/code`));
+  });
+
+  // Plan 14 E2: the pages that became tabs keep their old URLs, query included.
+  it.each([
+    ["files", "code", "files"],
+    ["repository", "code", "repository"],
+    ["terminal", "code", "terminal"],
+    ["commands", "settings", "commands"],
+    ["audit", "settings", "audit"],
+  ])("redirects the old %s URL to %s?tab=%s and keeps the query", async (old, page, tab) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse(authUser));
+        }
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([workspace]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+    window.history.pushState({}, "", `${workspaceBase}/${old}?worktree=abc&tab=stale`);
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe(`${workspaceBase}/${page}`));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("tab")).toBe(tab);
+    expect(params.get("worktree")).toBe("abc");
+    expect(await screen.findByRole("tab", { selected: true })).toHaveAccessibleName(
+      new RegExp(`^${tab}$`, "i"),
+    );
   });
 
   it("uses the sidebar as the only view navigation and updates active URLs", async () => {
@@ -669,18 +707,16 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    // Plan 10 A9: the loop first, then the tools a human steps in with, then the record.
+    // Plan 14 E2: four entries, then the temporary Work group (gone after E4/E5).
     const destinations = [
+      ["Floor", `${workspaceBase}/floor`],
+      ["Code", `${workspaceBase}/code`],
+      ["Preview", `${workspaceBase}/preview`],
+      ["Workspace settings", `${workspaceBase}/settings`],
       ["Overview", workspaceBase],
       ["Spec", `${workspaceBase}/spec`],
       ["Agent", `${workspaceBase}/agents`],
       ["Verify", `${workspaceBase}/verify`],
-      ["Repository", `${workspaceBase}/repository`],
-      ["Files", `${workspaceBase}/files`],
-      ["Terminal", `${workspaceBase}/terminal`],
-      ["Preview", `${workspaceBase}/preview`],
-      ["Commands", `${workspaceBase}/commands`],
-      ["Audit", `${workspaceBase}/audit`],
     ] as const;
 
     await screen.findByText("Project workspace");
@@ -698,9 +734,8 @@ describe("App auth routing", () => {
     const follows = (first: Element, second: Element) =>
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     const groupStarts = [
-      ["Loop", "Overview"],
-      ["Tools", "Files"],
-      ["Record", "Audit"],
+      ["Workspace", "Floor"],
+      ["Work", "Overview"],
     ] as const;
     for (const [group, firstLink] of groupStarts) {
       const groupLabel = within(sidebar as HTMLElement).getByText(group);
@@ -708,14 +743,16 @@ describe("App auth routing", () => {
     }
     expect(
       follows(
-        screen.getByRole("link", { name: "Repository" }),
-        within(sidebar as HTMLElement).getByText("Tools"),
+        within(sidebar as HTMLElement).getByRole("link", { name: "Workspace settings" }),
+        within(sidebar as HTMLElement).getByText("Work"),
       ),
     ).toBe(true);
-    expect(within(sidebar as HTMLElement).queryByText("Workspace")).not.toBeInTheDocument();
+    for (const moved of ["Files", "Repository", "Terminal", "Commands", "Audit"]) {
+      expect(within(sidebar as HTMLElement).queryByRole("link", { name: moved })).toBeNull();
+    }
 
     for (const [label, path] of destinations) {
-      const link = screen.getByRole("link", { name: label });
+      const link = within(sidebar as HTMLElement).getByRole("link", { name: label });
       expect(link).toHaveAttribute("href", path);
       await userEvent.click(link);
       await waitFor(() => expect(window.location.pathname).toBe(path));
@@ -737,32 +774,31 @@ describe("App auth routing", () => {
         return fallbackResponse(url);
       }),
     );
-    window.history.pushState({}, "", `${workspaceBase}/terminal`);
+    window.history.pushState({}, "", `${workspaceBase}/code?tab=terminal`);
 
     render(<App />);
 
-    expect(await screen.findByRole("link", { name: "Terminal" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Code" })).toHaveAttribute(
       "aria-current",
       "page",
     );
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
 
-    await userEvent.click(screen.getByRole("link", { name: "Repository" }));
-    await userEvent.click(screen.getByRole("link", { name: "Files" }));
-    expect(window.location.pathname).toBe(`${workspaceBase}/files`);
+    await userEvent.click(screen.getByRole("link", { name: "Preview" }));
+    await userEvent.click(sidebarLink("Workspace settings"));
+    expect(window.location.pathname).toBe(`${workspaceBase}/settings`);
 
     act(() => window.history.back());
 
-    await waitFor(() =>
-      expect(window.location.pathname).toBe(`${workspaceBase}/repository`),
-    );
-    expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
+    await waitFor(() => expect(window.location.pathname).toBe(`${workspaceBase}/preview`));
+    expect(screen.getByRole("link", { name: "Preview" })).toHaveAttribute(
       "aria-current",
       "page",
     );
   });
 
-  it("configures workspace budgets on the overview; usage lives on the team page only", async () => {
-    window.history.pushState({}, "", workspaceBase);
+  it("configures workspace budgets in Workspace settings; usage lives on the team page only", async () => {
+    window.history.pushState({}, "", `${workspaceBase}/settings`);
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
@@ -918,7 +954,8 @@ describe("App auth routing", () => {
       ),
     );
 
-    await userEvent.click(screen.getByRole("link", { name: "Audit" }));
+    await userEvent.click(sidebarLink("Workspace settings"));
+    await userEvent.click(await screen.findByRole("tab", { name: "Audit" }));
     expect(await screen.findByText("repo_commit")).toBeInTheDocument();
     expect(screen.getByText("message: Update README")).toBeInTheDocument();
   });
@@ -1016,7 +1053,8 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("link", { name: "Repository" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Code" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Repository" }));
     expect(await screen.findByRole("button", { name: "Connect repository" })).toBeInTheDocument();
     expect(await screen.findAllByText("README.md")).toHaveLength(2);
     expect(await screen.findByText(/diff --git/)).toBeInTheDocument();
@@ -1078,7 +1116,8 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("link", { name: "Files" }));
+    // Files is Code's first tab.
+    await userEvent.click(await screen.findByRole("link", { name: "Code" }));
     expect(await screen.findByText("src")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Expand src" }));
@@ -1263,7 +1302,8 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("link", { name: "Commands" }));
+    await userEvent.click(await waitFor(() => sidebarLink("Workspace settings")));
+    await userEvent.click(await screen.findByRole("tab", { name: "Commands" }));
     await userEvent.click(await screen.findByRole("button", { name: "New command" }));
     await userEvent.type(screen.getByLabelText("Name"), "Tests");
     await userEvent.type(screen.getByLabelText("Command"), "pnpm test");
@@ -1349,7 +1389,8 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("link", { name: "Terminal" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Code" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Terminal" }));
 
     await waitFor(() =>
       expect(
@@ -1365,6 +1406,16 @@ describe("App auth routing", () => {
           `ws://localhost:8000/workspaces/${workspace.id}/terminal/sessions/${session.id}`,
       ),
     ).toBe(true);
+
+    // Plan 14 E2: switching tabs hides the terminal but keeps it, so its socket stays open
+    // and coming back does not start a second session.
+    const terminalSockets = () =>
+      MockWebSocket.instances.filter((socket) => socket.url.includes("/terminal/sessions/"));
+    const socketsBefore = terminalSockets().length;
+    await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+    expect(terminalSockets()).toHaveLength(socketsBefore);
+    expect(terminalSockets().every((socket) => socket.readyState !== 3)).toBe(true);
   });
 
   it("opens the preview tab, shows a running service, and controls the iframe", async () => {

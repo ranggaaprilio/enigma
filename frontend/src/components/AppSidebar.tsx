@@ -6,14 +6,12 @@ import {
   Code2,
   FolderKanban,
   FolderTree,
-  GitBranch,
   LayoutDashboard,
-  ListChecks,
   Monitor,
   Network,
   Settings,
   ShieldCheck,
-  Terminal,
+  SlidersHorizontal,
   Users,
   Workflow,
 } from "lucide-react";
@@ -48,29 +46,27 @@ type NavGroup = { label: string; items: NavItem[] };
  * in with, then the record. */
 function workspaceNav(base: string): NavGroup[] {
   return [
+    // Plan 14 E2: four entries. Files, Repository and Terminal are tabs of Code; Commands and
+    // Audit are tabs of Workspace settings ("Settings" alone is the platform's, above).
     {
-      label: "Loop",
+      label: "Workspace",
+      items: [
+        { label: "Floor", icon: Network, to: `${base}/floor` },
+        { label: "Code", icon: Code2, to: `${base}/code` },
+        { label: "Preview", icon: Monitor, to: `${base}/preview` },
+        { label: "Workspace settings", icon: SlidersHorizontal, to: `${base}/settings` },
+      ],
+    },
+    // Temporary until E3 (the Floor becomes the index) and E4/E5 (Spec, Agent and Verify fold
+    // into the work).
+    {
+      label: "Work",
       items: [
         { label: "Overview", icon: LayoutDashboard, to: base, end: true },
         { label: "Spec", icon: ClipboardList, to: `${base}/spec` },
         { label: "Agent", icon: Bot, to: `${base}/agents` },
         { label: "Verify", icon: ShieldCheck, to: `${base}/verify` },
-        { label: "Floor", icon: Network, to: `${base}/floor` },
-        { label: "Repository", icon: GitBranch, to: `${base}/repository` },
       ],
-    },
-    {
-      label: "Tools",
-      items: [
-        { label: "Files", icon: FolderTree, to: `${base}/files` },
-        { label: "Terminal", icon: Terminal, to: `${base}/terminal` },
-        { label: "Preview", icon: Monitor, to: `${base}/preview` },
-        { label: "Commands", icon: ListChecks, to: `${base}/commands` },
-      ],
-    },
-    {
-      label: "Record",
-      items: [{ label: "Audit", icon: Code2, to: `${base}/audit` }],
     },
   ];
 }

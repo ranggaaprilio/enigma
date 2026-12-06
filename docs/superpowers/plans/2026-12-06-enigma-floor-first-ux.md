@@ -99,16 +99,27 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 
 **Tasks**
 
-- [ ] `components/ui/Tabs.tsx`: the WAI-ARIA tabs pattern (`tablist` / `tab` / `tabpanel`, arrow keys, `Home` / `End`, roving `tabindex`), the selected tab in the URL (`?tab=`).
-- [ ] `routes/workspace/CodeRoute.tsx` at `code`: tabs **Files · Repository · Terminal**. The terminal keeps its PTY when another tab is shown (render hidden, do not unmount).
-- [ ] `routes/workspace/WorkspaceSettingsRoute.tsx` at `settings`: tabs **General** (metadata, runtime, the four option cards) · **Environment** (env vars, "Set up environment") · **Commands** · **Audit**. Move `WorkspaceSettings`, `WorkspaceOverview`'s content, `RepositoryPanel` and `AuditLogPanel` out of `DashboardRoute.tsx` into their own files as they move; no behaviour change.
-- [ ] Redirects that keep the query: `repository` → `code?tab=repository`, `files` → `code?tab=files`, `terminal` → `code?tab=terminal`, `commands` → `settings?tab=commands`, `audit` → `settings?tab=audit`.
-- [ ] `AppSidebar.workspaceNav`: one group, **Floor · Code · Preview · Workspace settings**, plus the temporary group *Work* (Spec, Agent, Verify). The sidebar label is "Workspace settings" because the top group already has a platform "Settings".
-- [ ] The index route still renders the overview in this step; the sidebar's *Floor* points at `floor`.
+- [x] `components/ui/Tabs.tsx`: the WAI-ARIA tabs pattern (`tablist` / `tab` / `tabpanel`, arrow keys, `Home` / `End`, roving `tabindex`), the selected tab in the URL (`?tab=`).
+- [x] `routes/workspace/CodeRoute.tsx` at `code`: tabs **Files · Repository · Terminal**. The terminal keeps its PTY when another tab is shown (render hidden, do not unmount).
+- [x] `routes/workspace/WorkspaceSettingsRoute.tsx` at `settings`: tabs **General** (metadata, runtime, the four option cards) · **Environment** (env vars, "Set up environment") · **Commands** · **Audit**. Move `WorkspaceSettings`, `WorkspaceOverview`'s content, `RepositoryPanel` and `AuditLogPanel` out of `DashboardRoute.tsx` into their own files as they move; no behaviour change.
+- [x] Redirects that keep the query: `repository` → `code?tab=repository`, `files` → `code?tab=files`, `terminal` → `code?tab=terminal`, `commands` → `settings?tab=commands`, `audit` → `settings?tab=audit`.
+- [x] `AppSidebar.workspaceNav`: one group, **Floor · Code · Preview · Workspace settings**, plus the temporary group *Work* (Spec, Agent, Verify). The sidebar label is "Workspace settings" because the top group already has a platform "Settings".
+- [x] The index route still renders the overview in this step; the sidebar's *Floor* points at `floor`.
 
 **Verification:** route tests for each redirect with a query; `Tabs` keyboard tests; `App.test.tsx` updated for the new nav; by hand, a terminal session survives a tab switch.
 
 **Exit:** the sidebar shows four entries plus the temporary group; every old URL lands on the right tab.
+
+**As built (2026-12-06)**
+
+- `DashboardRoute.tsx` went from 1 596 to 469 lines. The moved code is verbatim; only imports changed. New files under `routes/workspace/`: `context.ts` (the outlet context types, `DashboardViewId`, `RUN_ID_PATTERN`), `states.tsx` (`LoadingState`, `ErrorState`, shared by the pages), `RepositoryPanel.tsx`, `AuditLogPanel.tsx`, `WorkspaceGeneral.tsx` (`WorkspaceSummary`, `EnvironmentCard`, `WorkspaceGeneralSettings`, `WorkspaceEnvironmentSettings`, the budget), `CodeRoute.tsx`, `WorkspaceSettingsRoute.tsx`, `LegacyTabRedirect.tsx`.
+- `Tabs` renders a panel once it has been selected and, with `keepMounted`, keeps it (hidden) after that; only the terminal uses it. Selecting a tab replaces the history entry (`?tab=` is not a navigation of its own), so *Back* leaves the page rather than stepping through tabs.
+- A redirect sets `tab` and keeps every other query parameter; a stale `tab` in the old URL is overwritten.
+- **The *Work* group also holds *Overview*** (not in the task list): the index still renders the overview until E3, and without the entry it was reachable only through the breadcrumb.
+- The overview keeps the summary, "Set up environment" and the foundation checks; its editors (metadata, the option cards, budget, env vars) moved to Workspace settings, and a line links there. The summary is shown in both places until E3 removes the overview.
+- Copy that named an old location now names the new one: "Code › Repository" (create wizard, repository URL hint), "Workspace settings › Commands" (Preview's empty state), "the Commands tab" (auto-verify hint).
+- Tests: 6 for `Tabs` (roles, arrow keys with wrap, `Home`/`End`, the URL, a kept panel); in `App.test.tsx` one per redirect (query kept, the right tab selected), the sidebar order and groups, and the terminal keeping its socket across a tab switch (no new socket, none closed). 470 passed, 1 skipped; lint 0 errors (the 15 warnings are on `main` too); build passes.
+- In a browser (headless Edge, 1440 and 390 px, a stopped workspace with no sandbox): every old URL lands on its tab with the query kept, arrow keys and `End` move the selection and the URL, the tab list fits at 390 px. **The terminal's survival was not checked by hand:** without a sandbox the terminal shows "Workspace directory is not ready" and opens no session; the App test covers it.
 
 ---
 
