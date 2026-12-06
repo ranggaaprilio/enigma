@@ -17,6 +17,7 @@ from app.models import CommandRun, CustomCommand, Workspace
 from app.schemas.commands import CustomCommandCreateRequest
 from app.services.agent_tools import CommandProposal, DangerousCommandError
 from app.services.audit import AuditLogService
+from app.services.command_ports import infer_port
 from app.services.env_templates import enigma_exports, substitute
 from app.services.git_providers import redact_secrets
 from app.services.notifications import NotificationService
@@ -591,6 +592,14 @@ class CommandService:
             raise CommandProposalError(
                 "the app (role 'dev') and support services (role 'custom') must be "
                 "kind 'service', with their port"
+            )
+        # The setup proof waits on a service's port (``setup_proof._service_port``: the declared
+        # one, else inferred from the text); one it can never wait on fails the proof, minutes
+        # later and out of the agent's reach. Refuse it now, so the agent retries with the port.
+        if proposal.kind == "service" and not (proposal.port or infer_port(proposal.command)):
+            raise CommandProposalError(
+                f"'{proposal.name}' is a service but declares no port: give the port it listens "
+                "on, so Enigma can wait for it"
             )
         if proposal.health_path is not None and proposal.kind != "service":
             raise CommandProposalError("health_path is only for a kind 'service' command")

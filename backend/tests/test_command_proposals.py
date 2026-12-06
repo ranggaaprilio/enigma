@@ -234,6 +234,33 @@ async def test_a_support_service_is_custom_with_a_port(db_session):  # noqa: F81
     assert (row.role, row.kind, row.port, row.enabled) == ("custom", "service", 5432, False)
 
 
+@pytest.mark.parametrize("role", ["custom", "dev"])
+async def test_a_service_with_no_port_to_wait_on_is_refused(db_session, role):  # noqa: F811
+    """Found live (Plan 12 C8): a devops run registered Redis without a port; the setup proof
+    can never wait on such a service, so it failed minutes later where the agent could no longer
+    fix it. Refused at once, with a sentence the agent reads, so it retries with the port."""
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    run = await _setup_run(session, user, workspace)
+
+    with pytest.raises(CommandProposalError, match="port"):
+        await _commands(session, session_maker).propose_command_for(
+            workspace, user.id, run.id, _proposal("redis", "redis-server", role, port=None)
+        )
+    assert await _proposed(session, run) == []
+
+
+async def test_a_service_whose_port_the_command_names_needs_no_port_field(db_session):  # noqa: F811
+    session, session_maker = db_session
+    user, workspace = await seed(session)
+    run = await _setup_run(session, user, workspace)
+
+    row, _ = await _commands(session, session_maker).propose_command_for(
+        workspace, user.id, run.id, _proposal("app", "pnpm dev --port 3000", "dev", port=None)
+    )
+    assert (row.port, row.enabled) == (None, False)
+
+
 # --- nothing in the loop uses a proposal yet ---------------------------------------------------
 
 
