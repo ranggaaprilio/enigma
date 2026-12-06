@@ -1,19 +1,37 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { MessageSquarePlus } from "lucide-react";
+import { Network, PanelRightClose, Plus } from "lucide-react";
 
 import { usePermissions } from "../../auth/permissions";
 import { RunView } from "../../components/AgentTab/RunView";
-import { SessionList } from "../../components/AgentTab/SessionList";
 import { SessionThread } from "../../components/AgentTab/SessionThread";
-import { useSessions } from "../../components/AgentTab/useSessions";
 import type { Station } from "../../components/FloorPanel/floorModel";
 import { PreviewPanel } from "../../components/PreviewPanel";
+import { PhaseStepper } from "../../components/SpecPanel/PhaseStepper";
+import { isPhaseName } from "../../components/SpecPanel/phases";
+import { useWorkflow } from "../../components/SpecPanel/useWorkflow";
+import { WorkflowActivity } from "../../components/SpecPanel/WorkflowActivity";
 import { InfoTip } from "../../components/ui/InfoTip";
 import { Tabs } from "../../components/ui/Tabs";
+import { NewWorkComposer } from "../../components/Work/NewWorkComposer";
+import { plannedFloor, runFloor } from "../../components/Work/staticFloor";
+import { useWorkItems } from "../../components/Work/useWorkItems";
+import { WorkList } from "../../components/Work/WorkList";
 import { useActiveWorktree } from "../../lib/activeWorktree";
-import type { AgentSessionResponse, WorkspaceResponse } from "../../lib/api";
+import {
+  createAgentSession,
+  createAgentSessionTurn,
+  createSpecWorkflow,
+  getAgentRun,
+  type AgentRunResponse,
+  type AgentSessionResponse,
+  type SpecPhaseName,
+  type SpecWorkflowCreatePayload,
+  type SpecWorkflowResponse,
+  type WorkspaceResponse,
+} from "../../lib/api";
 import { useMediaQuery } from "../../lib/useMediaQuery";
+import type { WorkItem } from "../../lib/workItems";
 import { useWorkspaceHref } from "../../lib/workspacePath";
 import { RUN_ID_PATTERN, type PreviewStatusSnapshot } from "./context";
 import { EnvironmentCard } from "./WorkspaceGeneral";
@@ -25,9 +43,47 @@ const FloorPanel = lazy(() =>
 
 /** Three columns from here up; below it the page's columns are tabs. */
 const WIDE_QUERY = "(min-width: 1280px)";
+/** Whether the Floor column is open, remembered per browser (Plan 14 E4: the page leads with the
+ * work's activity; the drawing is a side panel). */
+const FLOOR_OPEN_KEY = "enigma.floor-open";
+
+function readFloorOpen(): boolean {
+  try {
+    return window.localStorage.getItem(FLOOR_OPEN_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** What the page shows: a work item, a run on its own (a link to a run with no work item), or
+ * nothing yet. */
+type Selection =
+  | { kind: "quick"; id: string; session: AgentSessionResponse }
+  | { kind: "planned"; id: string; workflow: SpecWorkflowResponse }
+  | { kind: "setup"; id: string; run: AgentRunResponse }
+  | { kind: "run"; id: string; run: AgentRunResponse | null }
+  | { kind: "none" };
+
+/** Every selection parameter, cleared: a new selection never inherits the last one's. */
+const CLEAR = {
+  session: null,
+  workflow: null,
+  phase: null,
+  run: null,
+  verification: null,
+  compose: null,
+} as const;
+
+type Changes = Record<string, string | null>;
 
 function idParam(value: string | null): string | null {
   return value && RUN_ID_PATTERN.test(value) ? value : null;
+}
+
+function paramsFor(item: WorkItem): Changes {
+  if (item.kind === "quick") return { ...CLEAR, session: item.id };
+  if (item.kind === "planned") return { ...CLEAR, workflow: item.id };
+  return { ...CLEAR, run: item.id };
 }
 
 /** A conversation the list has not loaded (a link to an older one) until its thread reads it. */
@@ -43,11 +99,17 @@ function placeholderSession(id: string, workspaceId: string): AgentSessionRespon
   };
 }
 
+function ownerOf(workflows: SpecWorkflowResponse[], sessionId: string) {
+  return workflows.find((workflow) => workflow.phases.some((phase) => phase.session_id === sessionId));
+}
+
 /**
- * Plan 14 E3: the workspace's own page. The work on the left, the Floor of the selected
- * conversation in the middle, and on the right what a station or a request points at. The page
- * state is in the URL: `?session=` (the conversation; the newest when absent), `?run=` (a run
- * shown in the detail panel) or `?verification=` (the orchestrator's verification).
+ * Plan 14 E3/E4: the workspace's own page. Every piece of work on the left, the selected work's
+ * activity (its thread, or its phases and the selected phase) in the middle, and its Floor on the
+ * right, a panel that can be closed to a narrow rail. The page state is
+ * in the URL: `?session=` (a quick conversation), `?workflow=` and `?phase=` (a planned one),
+ * `?run=` (a run in the detail panel; alone it is a setup run, or any run a link names),
+ * `?verification=` (the orchestrator's) and `?compose=1` (the New work box).
  */
 export function FloorHomeView({
   workspace,
@@ -57,42 +119,135 @@ export function FloorHomeView({
   onPreviewStatusChange: (snapshot: PreviewStatusSnapshot) => void;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const sessionsApi = useSessions(workspace.id);
-  const { sessions } = sessionsApi;
+  const work = useWorkItems(workspace.id);
+  const { items, sessionsApi } = work;
   const [linked, setLinked] = useState<AgentSessionResponse | null>(null);
+  const [aloneRun, setAloneRun] = useState<AgentRunResponse | null>(null);
   const wide = useMediaQuery(WIDE_QUERY);
   const href = useWorkspaceHref();
+  const { can } = usePermissions();
   const [activeWorktree] = useActiveWorktree(workspace.id);
   const detailRef = useRef<HTMLDivElement | null>(null);
+  const [floorOpen, setFloorOpenState] = useState(readFloorOpen);
+  const setFloorOpen = (open: boolean) => {
+    setFloorOpenState(open);
+    try {
+      window.localStorage.setItem(FLOOR_OPEN_KEY, open ? "1" : "0");
+    } catch {
+      // private mode: the choice lasts for this page only
+    }
+  };
   const [focusComposer, setFocusComposer] = useState(false);
+  /** A conversation whose first turn was refused: the retry reuses it. */
+  const pendingSession = useRef<AgentSessionResponse | null>(null);
 
-  const sessionId = idParam(searchParams.get("session")) ?? sessions[0]?.id ?? null;
+  const sessionParam = idParam(searchParams.get("session"));
+  const workflowParam = idParam(searchParams.get("workflow"));
   const runId = idParam(searchParams.get("run"));
   const verificationId = runId ? null : idParam(searchParams.get("verification"));
-  const session = sessionId
-    ? (sessions.find((item) => item.id === sessionId) ??
-      (linked?.id === sessionId ? linked : placeholderSession(sessionId, workspace.id)))
-    : null;
+  const compose = searchParams.get("compose") === "1";
+  const phaseParam = searchParams.get("phase");
+  const runAlone = runId !== null && !sessionParam && !workflowParam;
 
   /** Changes the page state; selecting something also brings the detail panel forward. */
   const navigate = useCallback(
-    (changes: Record<string, string | null>, options: { showDetail?: boolean } = {}) => {
-      setSearchParams((current) => {
-        const next = new URLSearchParams(current);
-        for (const [key, value] of Object.entries(changes)) {
-          if (value === null) next.delete(key);
-          else next.set(key, value);
-        }
-        if (options.showDetail) {
-          next.set("pane", "detail");
-          next.set("detail", "activity");
-        }
-        return next;
-      });
+    (changes: Changes, options: { showDetail?: boolean; replace?: boolean } = {}) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          for (const [key, value] of Object.entries(changes)) {
+            if (value === null) next.delete(key);
+            else next.set(key, value);
+          }
+          if (options.showDetail) {
+            next.set("pane", "detail");
+            next.set("detail", "activity");
+          }
+          return next;
+        },
+        options.replace ? { replace: true } : undefined,
+      );
     },
     [setSearchParams],
   );
 
+  // Nothing named: the newest work is selected, and written down, so new activity elsewhere
+  // never moves the page.
+  useEffect(() => {
+    if (!work.loaded || compose || sessionParam || workflowParam || runId) return;
+    const first = items[0];
+    if (first) navigate(paramsFor(first), { replace: true });
+  }, [work.loaded, compose, sessionParam, workflowParam, runId, items, navigate]);
+
+  // A link to a run alone (`agents?run=` before E4): a run of a conversation opens that
+  // conversation, or its workflow when it is an implement phase's; any other run is shown alone.
+  const workflowsRef = useRef(work.workflows);
+  workflowsRef.current = work.workflows;
+  const knownSetup = runAlone && items.some((item) => item.kind === "setup" && item.id === runId);
+  useEffect(() => {
+    if (!runAlone || !runId || knownSetup || !work.loaded) return;
+    let cancelled = false;
+    getAgentRun(workspace.id, runId)
+      .then((run) => {
+        if (cancelled) return;
+        if (run.session_id) {
+          const owner = ownerOf(workflowsRef.current, run.session_id);
+          navigate(owner ? { workflow: owner.id, phase: "implement" } : { session: run.session_id }, {
+            replace: true,
+          });
+          return;
+        }
+        setAloneRun(run);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [runAlone, runId, knownSetup, work.loaded, workspace.id, navigate]);
+
+  const selection = useMemo<Selection>(() => {
+    if (workflowParam) {
+      const item = items.find((entry) => entry.kind === "planned" && entry.id === workflowParam);
+      return item?.kind === "planned" ? { kind: "planned", id: item.id, workflow: item.workflow } : { kind: "none" };
+    }
+    if (sessionParam) {
+      // An implement phase's conversation (an old floor link) is its workflow.
+      const owner = ownerOf(work.workflows, sessionParam);
+      if (owner) return { kind: "planned", id: owner.id, workflow: owner };
+      const session =
+        sessionsApi.sessions.find((item) => item.id === sessionParam) ??
+        (linked?.id === sessionParam ? linked : placeholderSession(sessionParam, workspace.id));
+      return { kind: "quick", id: sessionParam, session };
+    }
+    if (runAlone && runId) {
+      const item = items.find((entry) => entry.kind === "setup" && entry.id === runId);
+      if (item?.kind === "setup") return { kind: "setup", id: item.id, run: item.run };
+      return { kind: "run", id: runId, run: aloneRun?.id === runId ? aloneRun : null };
+    }
+    return { kind: "none" };
+  }, [workflowParam, sessionParam, runAlone, runId, items, work.workflows, sessionsApi.sessions, linked, aloneRun, workspace.id]);
+
+  const showPhase = useCallback(
+    (phase: SpecPhaseName) => navigate({ phase, run: null, verification: null }, { showDetail: true }),
+    [navigate],
+  );
+  const workflowApi = useWorkflow({
+    workspaceId: workspace.id,
+    workflow: selection.kind === "planned" ? selection.workflow : null,
+    onUpdated: work.upsertWorkflow,
+    onShowPhase: showPhase,
+  });
+  const workflow = selection.kind === "planned" ? workflowApi.workflow : null;
+  const selectedPhase: SpecPhaseName | null = workflow
+    ? isPhaseName(phaseParam)
+      ? phaseParam
+      : workflow.current_phase
+    : null;
+
+  const selectItem = useCallback(
+    (item: WorkItem) => navigate(paramsFor(item), { showDetail: true }),
+    [navigate],
+  );
   const selectStation = useCallback(
     (station: Station) =>
       navigate(
@@ -107,32 +262,46 @@ export function FloorHomeView({
     (id: string) => navigate({ run: id, verification: null }, { showDetail: true }),
     [navigate],
   );
-  const showConversation = useCallback(
+  const showSelection = useCallback(
     () => navigate({ run: null, verification: null }),
     [navigate],
   );
-  const selectSession = useCallback(
-    (id: string) => navigate({ session: id, run: null, verification: null }),
-    [navigate],
-  );
-
-  const newConversation = useCallback(async () => {
-    const created = await sessionsApi.create();
-    if (!created) return;
-    navigate({ session: created.id, run: null, verification: null }, { showDetail: true });
+  const newWork = useCallback(() => {
+    navigate({ ...CLEAR, compose: "1" }, { showDetail: true });
     setFocusComposer(true);
-  }, [sessionsApi, navigate]);
+  }, [navigate]);
+
+  const startQuick = useCallback(
+    async (prompt: string) => {
+      const session = pendingSession.current ?? (await createAgentSession(workspace.id));
+      pendingSession.current = session;
+      sessionsApi.prepend(session);
+      await createAgentSessionTurn(workspace.id, session.id, {
+        prompt,
+        worktree_id: activeWorktree?.id ?? null,
+      });
+      pendingSession.current = null;
+      navigate({ ...CLEAR, session: session.id }, { showDetail: true });
+      void work.reload();
+    },
+    [workspace.id, sessionsApi, activeWorktree?.id, navigate, work],
+  );
+  const startPlanned = useCallback(
+    async (payload: SpecWorkflowCreatePayload) => {
+      const created = await createSpecWorkflow(workspace.id, payload);
+      work.upsertWorkflow(created);
+      navigate({ ...CLEAR, workflow: created.id }, { showDetail: true });
+    },
+    [workspace.id, work, navigate],
+  );
 
   const deleteSession = useCallback(
     async (id: string) => {
       const left = await sessionsApi.remove(id);
-      if (left && id === sessionId) {
-        navigate({ session: left[0]?.id ?? null, run: null, verification: null });
-      }
+      if (left && selection.kind === "quick" && id === selection.id) navigate({ ...CLEAR });
     },
-    [sessionsApi, sessionId, navigate],
+    [sessionsApi, selection, navigate],
   );
-
   const handleSessionUpdated = useCallback(
     (updated: AgentSessionResponse) => {
       sessionsApi.update(updated);
@@ -141,19 +310,28 @@ export function FloorHomeView({
     [sessionsApi],
   );
 
-  // "New" puts the cursor in the composer of the conversation it created.
+  const showComposer =
+    compose ||
+    (work.loaded && items.length === 0 && selection.kind === "none" && !runId && !verificationId);
+
+  // "New work" puts the cursor in the box.
   useEffect(() => {
-    if (!focusComposer || !session || runId || verificationId) return;
+    if (!focusComposer || !showComposer) return;
     const frame = window.requestAnimationFrame(() => {
       detailRef.current
-        ?.querySelector<HTMLTextAreaElement>('[data-testid="agent-composer"] textarea')
+        ?.querySelector<HTMLTextAreaElement>('[data-testid="new-work-composer"] textarea')
         ?.focus();
       setFocusComposer(false);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [focusComposer, session, runId, verificationId]);
+  }, [focusComposer, showComposer]);
 
-  const work = (
+  const selectedItemId =
+    selection.kind === "quick" || selection.kind === "planned" || selection.kind === "setup"
+      ? selection.id
+      : null;
+
+  const workColumn = (
     <section aria-labelledby="floor-work-heading" className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-panel">
       <h2
         id="floor-work-heading"
@@ -162,15 +340,14 @@ export function FloorHomeView({
         Work <InfoTip term="Work" />
       </h2>
       <div className="min-h-0 flex-1">
-        <SessionList
-          sessions={sessions}
-          selectedSessionId={sessionId}
-          loading={sessionsApi.loading}
-          error={sessionsApi.error}
+        <WorkList
+          items={items}
+          selectedId={selectedItemId}
+          loading={!work.loaded || sessionsApi.loading}
+          error={work.error}
           hasMore={sessionsApi.hasMore}
-          creating={sessionsApi.creating}
-          onSelect={selectSession}
-          onNewSession={() => void newConversation()}
+          onSelect={selectItem}
+          onNew={newWork}
           onLoadMore={sessionsApi.loadMore}
           onRename={(id, title) => void sessionsApi.rename(id, title)}
           onDelete={(id) => void deleteSession(id)}
@@ -179,49 +356,165 @@ export function FloorHomeView({
     </section>
   );
 
+  const stepper =
+    workflow && selectedPhase ? (
+      <PhaseStepper
+        workflow={workflow}
+        qaBeforeImplement={workspace.qa_before_implement ?? false}
+        selected={selectedPhase}
+        onSelect={showPhase}
+        framed={false}
+      />
+    ) : null;
+
   const floor = (
-    <Suspense fallback={<FloorSkeleton />}>
-      {sessionsApi.loaded || sessionId ? (
-        <FloorPanel
-          key={workspace.id}
-          workspaceId={workspace.id}
-          sessionId={sessionId}
-          selectedRunId={runId}
-          selectedVerificationId={verificationId}
-          onSelectStation={selectStation}
-          onOpenRun={openRun}
-          emptyState={
-            <div className="mt-2 space-y-4">
-              <p className="text-sm text-body">
-                No conversation yet. Start one with <strong>New session</strong> in Work; its roles
-                and requests show up here.
-              </p>
-              <EnvironmentCard workspace={workspace} agentsPath={href("agents")} />
-            </div>
-          }
-        />
-      ) : (
-        <FloorSkeleton />
-      )}
-    </Suspense>
+    <div>
+      <Suspense fallback={<FloorSkeleton />}>
+        {work.loaded || selection.kind !== "none" ? (
+          <FloorCanvasFor
+            key={selection.kind === "none" ? "none" : `${selection.kind}:${selection.id}`}
+            workspace={workspace}
+            selection={selection}
+            workflow={workflow}
+            hasWork={items.length > 0}
+            runId={runId}
+            verificationId={verificationId}
+            onSelectStation={selectStation}
+            onOpenRun={openRun}
+          />
+        ) : (
+          <FloorSkeleton />
+        )}
+      </Suspense>
+    </div>
   );
+
+  // What the detail panel's Activity tab shows, most specific first.
+  const detailRunId = runId ?? (selection.kind === "setup" ? selection.id : null);
+  const backLabel = selection.kind === "planned" ? "Back to the phase" : "Back to the conversation";
+  const canGoBack = runId !== null && (selection.kind === "quick" || selection.kind === "planned");
+  let header: ReactNode = null;
+  let activity: ReactNode;
+  // A thread and a run scroll inside themselves (their composer or header stays put); the
+  // rest scrolls as one.
+  let scrolls = true;
+  if (showComposer) {
+    activity = (
+      <NewWorkComposer
+        workspaceId={workspace.id}
+        worktreeBranch={activeWorktree?.branch ?? null}
+        disabled={!can("agent.run")}
+        onQuick={startQuick}
+        onPlanned={startPlanned}
+      />
+    );
+  } else if (detailRunId) {
+    if (canGoBack) header = <DetailHeader onBack={showSelection} backLabel={backLabel} />;
+    scrolls = false;
+    activity = (
+      <RunView
+        key={detailRunId}
+        workspaceId={workspace.id}
+        runId={detailRunId}
+        onFinished={() => void work.reload()}
+      />
+    );
+  } else if (verificationId) {
+    header = (
+      <DetailHeader
+        fullPage={href(`verify?run=${encodeURIComponent(verificationId)}`)}
+        onBack={selection.kind === "none" ? null : showSelection}
+        backLabel={backLabel}
+      />
+    );
+    activity = (
+      <div className="space-y-2 p-5 text-sm text-body">
+        <h3 className="text-base font-semibold text-ink">Verification</h3>
+        <p>
+          The orchestrator is checking this work: tests, probes and, when the option is on, a
+          review. Its evidence and the decision are on its full page.
+        </p>
+      </div>
+    );
+  } else if (workflow && selectedPhase) {
+    activity = (
+      <WorkflowActivity
+        workspaceId={workspace.id}
+        qaBeforeImplement={workspace.qa_before_implement ?? false}
+        api={workflowApi}
+        phase={selectedPhase}
+      />
+    );
+  } else if (selection.kind === "quick") {
+    scrolls = false;
+    activity = (
+      <SessionThread
+        key={selection.id}
+        workspaceId={workspace.id}
+        session={selection.session}
+        worktreeId={activeWorktree?.id ?? null}
+        worktreeBranch={activeWorktree?.branch ?? null}
+        onSessionUpdated={handleSessionUpdated}
+      />
+    );
+  } else {
+    activity = (
+      <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+        <p className="max-w-xs text-sm text-muted">
+          {work.loaded ? "Select a piece of work, or start one." : "Loading the work…"}
+        </p>
+        {work.loaded && (
+          <button
+            type="button"
+            onClick={newWork}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-active"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New work
+          </button>
+        )}
+      </div>
+    );
+  }
 
   const detail = (
     <div ref={detailRef} className="h-full min-h-0">
-      <DetailPanel
-        workspace={workspace}
-        session={session}
-        runId={runId}
-        verificationId={verificationId}
-        worktreeId={activeWorktree?.id ?? null}
-        worktreeBranch={activeWorktree?.branch ?? null}
-        onShowConversation={showConversation}
-        onNewConversation={() => void newConversation()}
-        onSessionUpdated={handleSessionUpdated}
-        onPreviewStatusChange={onPreviewStatusChange}
-      />
+      <section
+        aria-label="Detail"
+        className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-white"
+      >
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2">
+          <Tabs
+            label="Detail"
+            param="detail"
+            items={[
+              {
+                id: "activity",
+                label: "Activity",
+                content: (
+                  <div className="flex h-[calc(100vh-17rem)] min-h-[440px] flex-col overflow-hidden rounded-md border border-line">
+                    {stepper && <div className="shrink-0 border-b border-line">{stepper}</div>}
+                    {header}
+                    {scrolls ? <div className="min-h-0 flex-1 overflow-y-auto">{activity}</div> : activity}
+                  </div>
+                ),
+              },
+              {
+                id: "preview",
+                label: "Preview",
+                content: (
+                  <PreviewPanel workspace={workspace} onStatusChange={onPreviewStatusChange} compact />
+                ),
+              },
+            ]}
+          />
+        </div>
+      </section>
     </div>
   );
+
+  // The selected work's activity is the page's main column; its phases head the Activity panel.
+  const main = detail;
 
   if (!wide) {
     return (
@@ -230,9 +523,14 @@ export function FloorHomeView({
           label="Workspace"
           param="pane"
           items={[
+            {
+              id: "detail",
+              label: "Detail",
+              content: <div className="h-[calc(100vh-14rem)] min-h-[520px]">{main}</div>,
+              keepMounted: true,
+            },
+            { id: "work", label: "Work", content: <div className="h-[60vh]">{workColumn}</div>, keepMounted: true },
             { id: "floor", label: "Floor", content: floor, keepMounted: true },
-            { id: "work", label: "Work", content: <div className="h-[60vh]">{work}</div>, keepMounted: true },
-            { id: "detail", label: "Detail", content: <div className="h-[calc(100vh-14rem)] min-h-[520px]">{detail}</div>, keepMounted: true },
           ]}
         />
       </div>
@@ -243,12 +541,117 @@ export function FloorHomeView({
     <div
       data-testid="floor-home"
       data-layout="columns"
-      className="grid h-[calc(100vh-10.5rem)] min-h-[600px] grid-cols-[240px_minmax(0,1fr)_400px] gap-4"
+      className={`grid h-[calc(100vh-10.5rem)] min-h-[600px] gap-4 ${
+        floorOpen ? "grid-cols-[256px_minmax(0,1fr)_380px]" : "grid-cols-[256px_minmax(0,1fr)_44px]"
+      }`}
     >
-      {work}
-      <div className="min-h-0 overflow-y-auto">{floor}</div>
-      {detail}
+      {workColumn}
+      {main}
+      {floorOpen ? (
+        <div id="floor-column" className="flex min-h-0 flex-col gap-2">
+          <div className="flex shrink-0 justify-end">
+            <button
+              type="button"
+              onClick={() => setFloorOpen(false)}
+              aria-expanded="true"
+              aria-controls="floor-column"
+              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2 py-1 text-xs font-medium text-body transition hover:bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
+              Hide floor
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">{floor}</div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setFloorOpen(true)}
+          aria-expanded="false"
+          aria-label="Show floor"
+          title="Show floor"
+          className="flex h-full flex-col items-center gap-2 rounded-md border border-line bg-panel py-3 text-xs font-medium text-body transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <Network className="h-4 w-4" aria-hidden="true" />
+          <span className="[writing-mode:vertical-rl]">Floor</span>
+        </button>
+      )}
     </div>
+  );
+}
+
+/** The canvas for the selection: a conversation's floor, or a drawn one (a workflow before
+ * implement, a setup run, a run alone). */
+function FloorCanvasFor({
+  workspace,
+  selection,
+  workflow,
+  hasWork,
+  runId,
+  verificationId,
+  onSelectStation,
+  onOpenRun,
+}: {
+  workspace: WorkspaceResponse;
+  selection: Selection;
+  workflow: SpecWorkflowResponse | null;
+  hasWork: boolean;
+  runId: string | null;
+  verificationId: string | null;
+  onSelectStation: (station: Station) => void;
+  onOpenRun: (runId: string) => void;
+}) {
+  const common = {
+    workspaceId: workspace.id,
+    selectedRunId: runId,
+    selectedVerificationId: verificationId,
+    onSelectStation,
+    onOpenRun,
+  };
+  if (selection.kind === "quick") {
+    return <FloorPanel {...common} sessionId={selection.id} emptyState={null} />;
+  }
+  if (selection.kind === "planned" && workflow) {
+    const implementSession = workflow.phases.find((phase) => phase.phase === "implement")?.session_id;
+    if (implementSession) return <FloorPanel {...common} sessionId={implementSession} emptyState={null} />;
+    return (
+      <FloorPanel
+        {...common}
+        sessionId={null}
+        fixedFloor={plannedFloor(workflow)}
+        note="Roles join when implement starts."
+        emptyState={null}
+      />
+    );
+  }
+  if (selection.kind === "setup" || selection.kind === "run") {
+    return (
+      <FloorPanel
+        {...common}
+        sessionId={null}
+        fixedFloor={selection.run ? runFloor(selection.run) : null}
+        emptyState={<p className="mt-2 text-sm text-muted">Loading the run…</p>}
+      />
+    );
+  }
+  return (
+    <FloorPanel
+      {...common}
+      sessionId={null}
+      emptyState={
+        hasWork ? (
+          <p className="mt-2 text-sm text-body">Start new work in the detail panel; its roles show up here.</p>
+        ) : (
+          <div className="mt-2 space-y-4">
+            <p className="text-sm text-body">
+              No work yet. Start something with <strong>New work</strong>; its roles and requests
+              show up here.
+            </p>
+            <EnvironmentCard workspace={workspace} />
+          </div>
+        )
+      }
+    />
   );
 }
 
@@ -263,125 +666,15 @@ function FloorSkeleton() {
   );
 }
 
-/** The right column: what the selection points at (Activity) and the app (Preview). */
-function DetailPanel({
-  workspace,
-  session,
-  runId,
-  verificationId,
-  worktreeId,
-  worktreeBranch,
-  onShowConversation,
-  onNewConversation,
-  onSessionUpdated,
-  onPreviewStatusChange,
+function DetailHeader({
+  fullPage,
+  onBack,
+  backLabel,
 }: {
-  workspace: WorkspaceResponse;
-  session: AgentSessionResponse | null;
-  runId: string | null;
-  verificationId: string | null;
-  worktreeId: string | null;
-  worktreeBranch: string | null;
-  onShowConversation: () => void;
-  onNewConversation: () => void;
-  onSessionUpdated: (session: AgentSessionResponse) => void;
-  onPreviewStatusChange: (snapshot: PreviewStatusSnapshot) => void;
+  fullPage?: string;
+  onBack: (() => void) | null;
+  backLabel: string;
 }) {
-  const href = useWorkspaceHref();
-  const { can } = usePermissions();
-
-  let header: ReactNode = null;
-  let activity: ReactNode;
-  if (runId) {
-    header = (
-      <DetailHeader
-        fullPage={href(`agents?run=${encodeURIComponent(runId)}`)}
-        onBack={session ? onShowConversation : null}
-      />
-    );
-    activity = <RunView key={runId} workspaceId={workspace.id} runId={runId} />;
-  } else if (verificationId) {
-    header = (
-      <DetailHeader
-        fullPage={href(`verify?run=${encodeURIComponent(verificationId)}`)}
-        onBack={session ? onShowConversation : null}
-      />
-    );
-    activity = (
-      <div className="space-y-2 p-5 text-sm text-body">
-        <h3 className="text-base font-semibold text-ink">Verification</h3>
-        <p>
-          The orchestrator is checking this conversation's work: tests, probes and, when the
-          option is on, a review. Its evidence and the decision are on its full page.
-        </p>
-      </div>
-    );
-  } else if (session) {
-    activity = (
-      <SessionThread
-        key={session.id}
-        workspaceId={workspace.id}
-        session={session}
-        worktreeId={worktreeId}
-        worktreeBranch={worktreeBranch}
-        onSessionUpdated={onSessionUpdated}
-      />
-    );
-  } else {
-    activity = (
-      <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-        <MessageSquarePlus className="h-6 w-6 text-primary" aria-hidden="true" />
-        <p className="max-w-xs text-sm text-muted">
-          Start a session: describe a change and the developer starts on it.
-        </p>
-        {can("agent.run") && (
-          <button
-            type="button"
-            onClick={onNewConversation}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-active"
-          >
-            New session
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <section
-      aria-label="Detail"
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-white"
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2">
-        <Tabs
-          label="Detail"
-          param="detail"
-          items={[
-            {
-              id: "activity",
-              label: "Activity",
-              content: (
-                <div className="flex h-[calc(100vh-17rem)] min-h-[440px] flex-col overflow-hidden rounded-md border border-line">
-                  {header}
-                  {activity}
-                </div>
-              ),
-            },
-            {
-              id: "preview",
-              label: "Preview",
-              content: (
-                <PreviewPanel workspace={workspace} onStatusChange={onPreviewStatusChange} compact />
-              ),
-            },
-          ]}
-        />
-      </div>
-    </section>
-  );
-}
-
-function DetailHeader({ fullPage, onBack }: { fullPage: string; onBack: (() => void) | null }) {
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2 text-sm">
       {onBack ? (
@@ -390,14 +683,16 @@ function DetailHeader({ fullPage, onBack }: { fullPage: string; onBack: (() => v
           onClick={onBack}
           className="text-body underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          Back to the conversation
+          {backLabel}
         </button>
       ) : (
         <span />
       )}
-      <Link to={fullPage} relative="path" className="text-primary underline">
-        Open full page
-      </Link>
+      {fullPage && (
+        <Link to={fullPage} relative="path" className="text-primary underline">
+          Open full page
+        </Link>
+      )}
     </div>
   );
 }

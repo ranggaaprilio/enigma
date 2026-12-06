@@ -1,14 +1,16 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SpecPanel } from "./index";
+import { PhaseStepper } from "./PhaseStepper";
+import { useWorkflow } from "./useWorkflow";
+import { WorkflowActivity } from "./WorkflowActivity";
 import {
   ApiError,
   approveSpecPhase,
   approveSpecQa,
   approveVerificationRun,
-  createSpecWorkflow,
   getSpecArtifact,
   getSpecWorkflow,
   getVerificationRun,
@@ -44,7 +46,6 @@ vi.mock("../../lib/api", async (importOriginal) => {
     retrySpecQa: vi.fn(),
     requestSpecChanges: vi.fn(),
     runSpecPhase: vi.fn(),
-    createSpecWorkflow: vi.fn(),
     listVerificationRuns: vi.fn().mockResolvedValue([]),
     getVerificationRun: vi.fn(),
     approveVerificationRun: vi.fn(),
@@ -111,7 +112,44 @@ function makeWorkflow(
   };
 }
 
-describe("SpecPanel", () => {
+/**
+ * Plan 14 E4: a planned work item as the Floor page shows it: the phase stepper (above the
+ * canvas) and the selected phase (the detail panel), sharing one `useWorkflow`. The harness loads
+ * the workflow list like the page and selects the first; these cases were `SpecPanel`'s.
+ */
+function PlannedItem({ workspace }: { workspace: WorkspaceResponse }) {
+  const [workflow, setWorkflow] = useState<SpecWorkflowResponse | null>(null);
+  const [phase, setPhase] = useState<SpecPhaseName | null>(null);
+  useEffect(() => {
+    void listSpecWorkflows(workspace.id).then((items) => setWorkflow(items[0] ?? null));
+  }, [workspace.id]);
+  const api = useWorkflow({
+    workspaceId: workspace.id,
+    workflow,
+    onUpdated: setWorkflow,
+    onShowPhase: setPhase,
+  });
+  if (!api.workflow) return null;
+  const shown = phase ?? api.workflow.current_phase;
+  return (
+    <>
+      <PhaseStepper
+        workflow={api.workflow}
+        qaBeforeImplement={workspace.qa_before_implement ?? false}
+        selected={shown}
+        onSelect={setPhase}
+      />
+      <WorkflowActivity
+        workspaceId={workspace.id}
+        qaBeforeImplement={workspace.qa_before_implement ?? false}
+        api={api}
+        phase={shown}
+      />
+    </>
+  );
+}
+
+describe("a planned work item (was SpecPanel)", () => {
   afterEach(() => {
     vi.clearAllMocks();
   });
@@ -150,7 +188,7 @@ describe("SpecPanel", () => {
     vi.mocked(stopSpecPhase).mockResolvedValue({ ...implement, status: "error" });
     const user = userEvent.setup();
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     expect(await screen.findByText("Redis on 6379")).toBeInTheDocument();
     expect(screen.getByText("1,500 tokens · $0.0120")).toBeInTheDocument();
@@ -160,17 +198,7 @@ describe("SpecPanel", () => {
     );
   });
 
-  it("opens the workflow a review-queue link names", async () => {
-    const first = makeWorkflow("plan", { plan: "awaiting_review" });
-    const second = { ...makeWorkflow("tasks", {}), id: "wf-2", feature_name: "Export CSV" };
-    vi.mocked(listSpecWorkflows).mockResolvedValue([first, second]);
-
-    render(<SpecPanel workspace={workspace} initialWorkflowId="wf-2" />);
-
-    expect(await screen.findByRole("heading", { name: "Export CSV", level: 2 })).toBeInTheDocument();
-  });
-
-  it("renders the full phase stepper", async () => {
+  it("renders the full phase stepper, the current phase marked", async () => {
     vi.mocked(listSpecWorkflows).mockResolvedValue([
       makeWorkflow("specify", { specify: "awaiting_review" }),
     ]);
@@ -180,12 +208,16 @@ describe("SpecPanel", () => {
       content: "# Spec",
     });
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
     for (const label of ["Constitution", "Specify", "Clarify", "Plan", "Analyze", "Tasks", "Implement"]) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
+    const nav = screen.getByRole("navigation", { name: "Phases" });
+    const current = nav.querySelector('[aria-current="step"]');
+    expect(current).toHaveAccessibleName("Specify, waiting for review");
+    expect(current).toHaveAttribute("aria-pressed", "true");
   });
 
   it("hard-blocks the implement Run button until plan and tasks are approved", async () => {
@@ -193,7 +225,7 @@ describe("SpecPanel", () => {
       makeWorkflow("implement", { plan: "pending", tasks: "pending" }),
     ]);
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
     const runButton = screen.getByRole("button", { name: "Run" });
@@ -208,7 +240,7 @@ describe("SpecPanel", () => {
       makeWorkflow("implement", { plan: "approved", tasks: "approved" }),
     ]);
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
@@ -222,7 +254,7 @@ describe("SpecPanel", () => {
       new ApiError("Too many requests. Please slow down.", 429, 20),
     );
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
@@ -244,11 +276,36 @@ describe("SpecPanel", () => {
       content: "# Plan",
     });
 
-    render(<SpecPanel workspace={workspace} />);
+    render(<PlannedItem workspace={workspace} />);
 
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
-    expect(screen.getByRole("button", { name: /approve/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /request changes/i })).toBeInTheDocument();
+  });
+
+  it("shows the next phase, with its Run button, after an approval", async () => {
+    vi.mocked(listSpecWorkflows).mockResolvedValue([
+      makeWorkflow("specify", { constitution: "completed", specify: "awaiting_review" }),
+    ]);
+    vi.mocked(getSpecArtifact).mockResolvedValue({
+      phase: "specify",
+      path: "specs/001-add-sso-login/spec.md",
+      content: "# Spec",
+    });
+    vi.mocked(approveSpecPhase).mockResolvedValue({} as never);
+    vi.mocked(getSpecWorkflow).mockResolvedValue({
+      ...makeWorkflow("specify", { constitution: "completed", specify: "approved" }),
+      updated_at: "2026-06-27T00:01:00Z",
+    });
+
+    render(<PlannedItem workspace={workspace} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Clarify, not run" })).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
   });
 
   describe("implement verification (Plan 3)", () => {
@@ -289,44 +346,6 @@ describe("SpecPanel", () => {
       };
     }
 
-    it("sends optional verification criteria when starting a workflow", async () => {
-      vi.mocked(listSpecWorkflows).mockResolvedValue([]);
-      vi.mocked(createSpecWorkflow).mockResolvedValue(verifiedWorkflow());
-      const user = userEvent.setup();
-
-      render(<SpecPanel workspace={workspace} />);
-      await user.type(await screen.findByPlaceholderText(/Feature name/), "Add SSO login");
-      await user.type(screen.getByPlaceholderText(/Describe what you want built/), "We need SSO");
-      await user.type(screen.getByLabelText("Verification test command (optional)"), "pytest -q");
-      await user.click(screen.getByRole("button", { name: /Start spec workflow/ }));
-
-      await waitFor(() =>
-        expect(createSpecWorkflow).toHaveBeenCalledWith(workspace.id, {
-          feature_name: "Add SSO login",
-          description: "We need SSO",
-          verification: { test_command: "pytest -q", max_iterations: 2 },
-        }),
-      );
-    });
-
-    it("omits verification when no test command is given", async () => {
-      vi.mocked(listSpecWorkflows).mockResolvedValue([]);
-      vi.mocked(createSpecWorkflow).mockResolvedValue(verifiedWorkflow());
-      const user = userEvent.setup();
-
-      render(<SpecPanel workspace={workspace} />);
-      await user.type(await screen.findByPlaceholderText(/Feature name/), "Add SSO login");
-      await user.type(screen.getByPlaceholderText(/Describe what you want built/), "We need SSO");
-      await user.click(screen.getByRole("button", { name: /Start spec workflow/ }));
-
-      await waitFor(() =>
-        expect(createSpecWorkflow).toHaveBeenCalledWith(workspace.id, {
-          feature_name: "Add SSO login",
-          description: "We need SSO",
-        }),
-      );
-    });
-
     it("gates implement through its verification evidence", async () => {
       vi.mocked(listSpecWorkflows).mockResolvedValue([verifiedWorkflow()]);
       vi.mocked(listVerificationRuns).mockResolvedValue([linkedRun()]);
@@ -335,7 +354,7 @@ describe("SpecPanel", () => {
       vi.mocked(getSpecWorkflow).mockResolvedValue(verifiedWorkflow());
       const user = userEvent.setup();
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       const evidence = await screen.findByRole("region", { name: "Evidence" });
       expect(listVerificationRuns).toHaveBeenCalledWith(workspace.id, 1, "wf-1");
@@ -357,7 +376,7 @@ describe("SpecPanel", () => {
       vi.mocked(getSpecWorkflow).mockResolvedValue(verifiedWorkflow());
       const user = userEvent.setup();
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       await user.click(await screen.findByRole("button", { name: "Stop" }));
       await waitFor(() => expect(stopVerificationRun).toHaveBeenCalledWith(workspace.id, "vr-1"));
@@ -370,7 +389,7 @@ describe("SpecPanel", () => {
       vi.mocked(verifySpecImplement).mockResolvedValue({ ...linkedRun({ id: "vr-2", status: "planning" }) });
       const user = userEvent.setup();
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       await user.click(await screen.findByRole("button", { name: "Re-run verification" }));
       await waitFor(() => expect(verifySpecImplement).toHaveBeenCalledWith(workspace.id, "wf-1"));
@@ -398,7 +417,7 @@ describe("SpecPanel", () => {
       vi.mocked(getSpecWorkflow).mockResolvedValue(completedWorkflow({ pull_request: PR }));
       const user = userEvent.setup();
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       await user.click(await screen.findByRole("button", { name: "Open pull request" }));
 
@@ -411,7 +430,7 @@ describe("SpecPanel", () => {
     it("shows the linked pull request instead of the button", async () => {
       vi.mocked(listSpecWorkflows).mockResolvedValue([completedWorkflow({ pull_request: PR })]);
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       expect(await screen.findByRole("link", { name: /PR #12/ })).toHaveAttribute("href", PR.url);
       expect(screen.queryByRole("button", { name: "Open pull request" })).not.toBeInTheDocument();
@@ -424,7 +443,7 @@ describe("SpecPanel", () => {
       );
       const user = userEvent.setup();
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       await user.click(await screen.findByRole("button", { name: "Open pull request" }));
 
@@ -439,7 +458,7 @@ describe("SpecPanel", () => {
         makeWorkflow("specify", { specify: "awaiting_review" }),
       ]);
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
       expect(screen.queryByRole("button", { name: "Open pull request" })).not.toBeInTheDocument();
@@ -466,7 +485,7 @@ describe("SpecPanel", () => {
     it("shows no QA card and leaves implement unlocked with the option off", async () => {
       vi.mocked(listSpecWorkflows).mockResolvedValue([gated({ qa_status: "none" })]);
 
-      render(<SpecPanel workspace={workspace} />);
+      render(<PlannedItem workspace={workspace} />);
 
       expect(await screen.findByRole("button", { name: "Run" })).toBeEnabled();
       expect(screen.queryByRole("region", { name: "QA probes" })).not.toBeInTheDocument();
@@ -477,7 +496,7 @@ describe("SpecPanel", () => {
       vi.mocked(listSpecWorkflows).mockResolvedValue([proposed]);
       vi.mocked(approveSpecQa).mockResolvedValue({ ...proposed, qa_status: "approved" });
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       const card = await screen.findByRole("region", { name: "QA probes" });
       expect(card).toHaveTextContent("Waiting for your approval");
@@ -503,7 +522,7 @@ describe("SpecPanel", () => {
       vi.mocked(listSpecWorkflows).mockResolvedValue([proposed]);
       vi.mocked(approveSpecQa).mockResolvedValue({ ...proposed, qa_status: "approved" });
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
       await userEvent.click(screen.getByRole("button", { name: "Remove probe 1" }));
@@ -536,7 +555,7 @@ describe("SpecPanel", () => {
         qa_agent_run_id: "8f2c1a52-6f0e-4a8e-9f51-3f3c2b1a0d11",
       });
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       const card = await screen.findByRole("region", { name: "QA probes" });
       expect(card).toHaveTextContent("The QA run proposed no probes.");
@@ -556,7 +575,7 @@ describe("SpecPanel", () => {
       );
       vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       expect(await screen.findByRole("button", { name: "Re-run" })).toBeEnabled();
     });
@@ -568,7 +587,7 @@ describe("SpecPanel", () => {
       );
       vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       expect(await screen.findByRole("button", { name: "Re-run" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Run QA" })).toBeInTheDocument();
@@ -583,7 +602,7 @@ describe("SpecPanel", () => {
       );
       vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       const card = await screen.findByRole("region", { name: "QA probes" });
       expect(card).toHaveTextContent("Approved");
@@ -597,7 +616,7 @@ describe("SpecPanel", () => {
         new ApiError("There are no proposed QA probes to approve.", 409),
       );
 
-      render(<SpecPanel workspace={qaWorkspace} />);
+      render(<PlannedItem workspace={qaWorkspace} />);
 
       await userEvent.click(await screen.findByRole("button", { name: "Approve probes" }));
 

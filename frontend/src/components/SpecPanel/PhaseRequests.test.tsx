@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe("PhaseRequests", () => {
-  it("lists the conversation's requests as text and links to the floor", async () => {
+  it("lists the conversation's requests as text and links each handler run", async () => {
     vi.mocked(listAgentRequests).mockResolvedValue([
       request({ need: "Redis‮ on 6379", result: "<b>up</b>" }),
     ]);
@@ -59,9 +59,11 @@ describe("PhaseRequests", () => {
     // Agent text: control characters removed, never rendered as markup.
     expect(screen.getByText("Redis on 6379")).toBeInTheDocument();
     expect(screen.getByText("<b>up</b>")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /floor/i })).toHaveAttribute(
+    // Plan 14 E4: the phase sits beside its floor; a handler run opens on the Floor page.
+    expect(screen.queryByRole("link", { name: /floor/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open its run" })).toHaveAttribute(
       "href",
-      `/workspaces/ws-1?session=${SESSION}`,
+      "/workspaces/ws-1?run=33333333-3333-4333-8333-333333333333",
     );
     expect(listAgentRequests).toHaveBeenCalledWith("ws-1", SESSION, expect.anything());
   });

@@ -129,6 +129,8 @@ export function FloorPanel({
   onSelectStation,
   onOpenRun,
   emptyState,
+  fixedFloor,
+  note,
 }: {
   workspaceId: string;
   /** The conversation drawn; null when the workspace has none (`emptyState` is shown). */
@@ -138,8 +140,17 @@ export function FloorPanel({
   onSelectStation: (station: Station) => void;
   onOpenRun: (runId: string) => void;
   emptyState: ReactNode;
+  /**
+   * Plan 14 E4: draw this instead of reading a conversation's floor (a workflow before
+   * implement, a setup run alone). Nothing is fetched or polled; null draws `emptyState`.
+   */
+  fixedFloor?: AgentFloorResponse | null;
+  /** One line under the description (a planned item: when the roles join). */
+  note?: ReactNode;
 }) {
-  const [floor, setFloor] = useState<AgentFloorResponse | null>(null);
+  const [fetched, setFloor] = useState<AgentFloorResponse | null>(null);
+  const fixed = fixedFloor !== undefined;
+  const floor = fixed ? fixedFloor : fetched;
   const [failed, setFailed] = useState(false);
   /** The conversation is gone (deleted, or a link to another workspace's): nothing to retry. */
   const [missing, setMissing] = useState(false);
@@ -153,7 +164,7 @@ export function FloorPanel({
   const [width, setWidth] = useState<number | null>(null);
   const narrow = width !== null ? width < NARROW_BELOW_PX : narrowViewport;
 
-  const selected = sessionId;
+  const selected = fixed ? (fixedFloor ? "fixed" : null) : sessionId;
 
   useEffect(() => {
     const element = sectionRef.current;
@@ -172,7 +183,7 @@ export function FloorPanel({
     // older answer (or one for a conversation the person has left) must not win.
     latest.current += 1;
     const read = latest.current;
-    if (!selected) return;
+    if (!selected || fixed) return;
     try {
       const next = await getAgentFloor(workspaceId, selected);
       if (latest.current !== read) return;
@@ -187,7 +198,7 @@ export function FloorPanel({
       setFailed(true);
       setPollRetry((count) => count + 1);
     }
-  }, [workspaceId, selected]);
+  }, [workspaceId, selected, fixed]);
 
   useEffect(() => {
     setFloor(null);
@@ -217,11 +228,11 @@ export function FloorPanel({
     )?.id ?? null;
 
   useEffect(() => {
-    if (!selected || missing) return;
+    if (!selected || missing || fixed) return;
     const timer = window.setTimeout(() => void refresh(), busy ? BUSY_POLL_MS : IDLE_POLL_MS);
     return () => window.clearTimeout(timer);
     // `floor` re-arms the timer after every refresh, `pollRetry` after a failed one.
-  }, [selected, missing, busy, floor, pollRetry, refresh]);
+  }, [selected, missing, fixed, busy, floor, pollRetry, refresh]);
 
   if (!selected) {
     return (
@@ -244,6 +255,7 @@ export function FloorPanel({
           Who is working, who asked whom for what, and where the work is in the loop. Select a
           role to see its run.
         </p>
+        {note && <p className="mt-1 text-sm text-body">{note}</p>}
       </div>
       <p aria-live="polite" className="sr-only" data-testid="floor-announcement">
         {announcement}

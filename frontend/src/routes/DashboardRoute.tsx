@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useOutletContext, useParams, useSearchParams } from "react-router";
 
 import { useAuth, WorkspaceRoleContext } from "../auth/context";
-import { AgentTab } from "../components/AgentTab";
 import { DashboardShell } from "../components/DashboardShell";
 import { PreviewPanel } from "../components/PreviewPanel";
-import { SpecPanel } from "../components/SpecPanel";
 import { VerificationPanel } from "../components/VerificationPanel";
 import { CreateWorkspaceWizard } from "../components/workspace/CreateWorkspaceWizard";
 import { RUNTIMES, runtimeLabel } from "../lib/runtime";
@@ -210,34 +208,6 @@ function VerifyView({ workspace }: { workspace: WorkspaceResponse }) {
   );
 }
 
-/** The Agent tab, opened on `?run=<id>` when a link names a run (a setup run has no session). */
-function AgentView({ workspace }: { workspace: WorkspaceResponse }) {
-  const [searchParams] = useSearchParams();
-  const requested = searchParams.get("run");
-  const runId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
-  return (
-    <AgentTab
-      key={`${workspace.id}:${runId ?? ""}`}
-      workspaceId={workspace.id}
-      initialRunId={runId}
-    />
-  );
-}
-
-/** The Spec Kit panel, opened on `?workflow=<id>` when a link (the review queue) names one. */
-function SpecView({ workspace }: { workspace: WorkspaceResponse }) {
-  const [searchParams] = useSearchParams();
-  const requested = searchParams.get("workflow");
-  const workflowId = requested && RUN_ID_PATTERN.test(requested) ? requested : null;
-  return (
-    <SpecPanel
-      key={`${workspace.id}:${workflowId ?? ""}`}
-      workspace={workspace}
-      initialWorkflowId={workflowId}
-    />
-  );
-}
-
 export function DashboardView({ view }: { view: DashboardViewId }) {
   const {
     health,
@@ -290,14 +260,6 @@ export function DashboardView({ view }: { view: DashboardViewId }) {
         onStatusChange={onPreviewStatusChange}
       />
     );
-  }
-
-  if (view === "spec") {
-    return <SpecView workspace={workspace} />;
-  }
-
-  if (view === "agent") {
-    return <AgentView workspace={workspace} />;
   }
 
   return <VerifyView workspace={workspace} />;

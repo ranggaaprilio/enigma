@@ -667,7 +667,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(await screen.findByText(/Written by the QA role/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "its run" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${qaRun}`,
+      `/workspaces/${WORKSPACE_ID}?run=${qaRun}`,
     );
   });
 
@@ -734,7 +734,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(screen.getByText(/also changed 2 files/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "its run" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${reviewerRun}`,
+      `/workspaces/${WORKSPACE_ID}?run=${reviewerRun}`,
     );
   });
 
@@ -785,7 +785,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open its run" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${reviewerRun}`,
+      `/workspaces/${WORKSPACE_ID}?run=${reviewerRun}`,
     );
   });
 
@@ -894,7 +894,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     expect(screen.getAllByText("Setup").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole("link", { name: "Open setup run" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${setupRunId}`,
+      `/workspaces/${WORKSPACE_ID}?run=${setupRunId}`,
     );
     const evidence = screen.getByRole("region", { name: "Evidence" });
     expect(within(evidence).getByText("install")).toBeInTheDocument();

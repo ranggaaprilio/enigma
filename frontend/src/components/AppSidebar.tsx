@@ -1,8 +1,6 @@
 import { type ComponentType, Fragment, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import {
-  Bot,
-  ClipboardList,
   Code2,
   FolderKanban,
   FolderTree,
@@ -57,14 +55,10 @@ function workspaceNav(base: string): NavGroup[] {
         { label: "Workspace settings", icon: SlidersHorizontal, to: `${base}/settings` },
       ],
     },
-    // Temporary until E4/E5: Spec, Agent and Verify fold into the work on the Floor.
+    // Temporary until E5: Verify folds into the work on the Floor (Spec and Agent did in E4).
     {
       label: "Work",
-      items: [
-        { label: "Spec", icon: ClipboardList, to: `${base}/spec` },
-        { label: "Agent", icon: Bot, to: `${base}/agents` },
-        { label: "Verify", icon: ShieldCheck, to: `${base}/verify` },
-      ],
+      items: [{ label: "Verify", icon: ShieldCheck, to: `${base}/verify` }],
     },
   ];
 }

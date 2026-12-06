@@ -314,6 +314,12 @@ function fallbackResponse(url: string) {
   if (url.includes("/repo/worktrees") || url.includes("/repo/pull-requests")) {
     return Promise.resolve(jsonResponse([]));
   }
+  // The Floor page (the workspace index) reads its conversation's floor.
+  if (url.includes("/agent/floor")) {
+    return Promise.resolve(
+      jsonResponse({ session_id: "", runs: [], requests: [], verification: null, probes_count: 0 }),
+    );
+  }
   // Collection endpoints every panel loads on mount. Each of these renders its result
   // immediately (`.map`, `[0]`, `.length`), so an unstubbed one used to crash the view the
   // moment the sidebar navigated to it.
@@ -693,6 +699,15 @@ describe("App auth routing", () => {
 
   // Plan 14 E3: the Floor is the index; a bookmarked `…/floor?session=…` keeps working.
   it("redirects the old floor URL to the workspace page and keeps the conversation", async () => {
+    // The conversation's floor is drawn by React Flow, which needs a ResizeObserver (gotcha 49).
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
@@ -715,6 +730,31 @@ describe("App auth routing", () => {
     await waitFor(() => expect(sidebarLink("Floor")).toHaveAttribute("aria-current", "page"));
   });
 
+  it.each([
+    ["spec", "workflow"],
+    ["agents", "run"],
+  ])("redirects the old %s URL to the workspace page and keeps ?%s=", async (page, param) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse(authUser));
+        }
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([workspace]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+    const id = "c1b2c3d4-0000-4000-8000-000000000005";
+    window.history.pushState({}, "", `${workspaceBase}/${page}?${param}=${id}`);
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe(workspaceBase));
+    expect(new URLSearchParams(window.location.search).get(param)).toBe(id);
+  });
+
   it("uses the sidebar as the only view navigation and updates active URLs", async () => {
     vi.stubGlobal(
       "fetch",
@@ -732,15 +772,13 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    // Plan 14 E2/E3: four entries (the Floor is the index), then the temporary Work group
-    // (gone after E4/E5).
+    // Plan 14 E2–E4: four entries (the Floor is the index), then the temporary Work group
+    // (Verify only; gone after E5).
     const destinations = [
       ["Floor", workspaceBase],
       ["Code", `${workspaceBase}/code`],
       ["Preview", `${workspaceBase}/preview`],
       ["Workspace settings", `${workspaceBase}/settings`],
-      ["Spec", `${workspaceBase}/spec`],
-      ["Agent", `${workspaceBase}/agents`],
       ["Verify", `${workspaceBase}/verify`],
     ] as const;
 
@@ -758,7 +796,7 @@ describe("App auth routing", () => {
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     const groupStarts = [
       ["Workspace", "Floor"],
-      ["Work", "Spec"],
+      ["Work", "Verify"],
     ] as const;
     for (const [group, firstLink] of groupStarts) {
       const groupLabel = within(sidebar as HTMLElement).getByText(group);
@@ -770,7 +808,7 @@ describe("App auth routing", () => {
         within(sidebar as HTMLElement).getByText("Work"),
       ),
     ).toBe(true);
-    for (const moved of ["Overview", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
+    for (const moved of ["Overview", "Spec", "Agent", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
       expect(within(sidebar as HTMLElement).queryByRole("link", { name: moved })).toBeNull();
     }
 
@@ -1172,8 +1210,9 @@ describe("App auth routing", () => {
 
   // Skipped since it was written (5b4d09f) and now also out of date: the one-shot
   // "Prompt" + "Run" composer it drives was replaced by the session-based agent tab
-  // (SessionList + SessionThread + PromptComposer). Those flows are covered directly by
-  // SessionThread.test.tsx, SessionList.test.tsx and RunHistory.test.tsx; re-enabling this
+  // (SessionList + SessionThread + PromptComposer), itself replaced by the Floor page's Work list
+  // and New work box (Plan 14 E4). Those flows are covered directly by SessionThread.test.tsx,
+  // WorkList.test.tsx, NewWorkComposer.test.tsx and FloorHomeRoute.test.tsx; re-enabling this
   // would mean writing a new end-to-end session test rather than repairing this one.
   it.skip("starts an agent run, renders streamed output, and stops it", async () => {
     vi.stubGlobal("WebSocket", MockWebSocket);

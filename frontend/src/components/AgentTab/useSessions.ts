@@ -103,6 +103,12 @@ export function useSessions(workspaceId: string | null) {
     }
   }, [workspaceId, creating]);
 
+  /** Adds a session created elsewhere (the New work composer) at the top. */
+  const prepend = useCallback((session: AgentSessionResponse) => {
+    setSessions((prev) => (prev.some((s) => s.id === session.id) ? prev : [session, ...prev]));
+    setOffset((prev) => prev + 1);
+  }, []);
+
   const update = useCallback((updated: AgentSessionResponse) => {
     setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
   }, []);
@@ -138,5 +144,18 @@ export function useSessions(workspaceId: string | null) {
     [workspaceId, sessions],
   );
 
-  return { sessions, loading, loaded, error, hasMore, creating, loadMore, create, update, rename, remove };
+  return {
+    sessions,
+    loading,
+    loaded,
+    error,
+    hasMore,
+    creating,
+    loadMore,
+    create,
+    prepend,
+    update,
+    rename,
+    remove,
+  };
 }

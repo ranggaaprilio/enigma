@@ -50,13 +50,14 @@ export default function App() {
 // Plan 14 E2: Files, Repository and Terminal are tabs of Code; Commands and Audit are tabs of
 // Workspace settings. Their old URLs redirect there and keep their query.
 // Plan 14 E3: the index is the Floor; `floor` redirects to it with its query (`?session=`).
+// Plan 14 E4: Spec and Agent are work on the Floor; `spec?workflow=` and `agents?run=` redirect.
 const dashboardViews = (
   <>
     <Route index element={<DashboardView view="home" />} />
     <Route path="code" element={<DashboardView view="code" />} />
     <Route path="settings" element={<DashboardView view="settings" />} />
-    <Route path="spec" element={<DashboardView view="spec" />} />
-    <Route path="agents" element={<DashboardView view="agent" />} />
+    <Route path="spec" element={<FloorRedirect />} />
+    <Route path="agents" element={<FloorRedirect />} />
     <Route path="verify" element={<DashboardView view="verify" />} />
     <Route path="floor" element={<FloorRedirect />} />
     <Route path="preview" element={<DashboardView view="preview" />} />

@@ -232,7 +232,7 @@ export function SessionThread({
                 setDraftTitle(session.title ?? "");
                 setEditingTitle(true);
               }}
-              className="group flex items-center gap-1.5 text-left"
+              className="group flex min-w-0 max-w-full items-center gap-1.5 text-left"
               aria-label="Rename session"
             >
               <h3 className="truncate text-base font-semibold text-ink">{title}</h3>
