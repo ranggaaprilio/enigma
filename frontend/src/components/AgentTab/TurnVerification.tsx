@@ -10,6 +10,7 @@ import {
   type VerificationRunStatus,
   type VerifyAgentRunPayload,
 } from "../../lib/api";
+import { useWorkspaceHref } from "../../lib/workspacePath";
 import { ACTIVE_STATUSES } from "./useRunVerifications";
 
 const CHIP: Record<VerificationRunStatus, { label: string; className: string }> = {
@@ -26,6 +27,7 @@ const CHIP: Record<VerificationRunStatus, { label: string; className: string }> 
 
 function VerificationChip({ verification }: { verification: VerificationRunResponse }) {
   const inRouter = useInRouterContext();
+  const href = useWorkspaceHref();
   const { label, className } = CHIP[verification.status];
   const classes = `inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-xs font-medium ${className}`;
   const content = (
@@ -48,7 +50,7 @@ function VerificationChip({ verification }: { verification: VerificationRunRespo
   return (
     <Tooltip content="Open the verification evidence">
       <Link
-        to={`../verify?run=${encodeURIComponent(verification.id)}`}
+        to={href(`verify?run=${encodeURIComponent(verification.id)}`)}
         relative="path"
         className={`${classes} transition hover:bg-panel`}
         aria-label={`Verification: ${label}`}

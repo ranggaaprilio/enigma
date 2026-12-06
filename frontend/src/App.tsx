@@ -30,7 +30,7 @@ import { SettingsRoute } from "./routes/SettingsRoute";
 import { SetupRoute } from "./routes/SetupRoute";
 import { TeamMembersRoute } from "./routes/TeamMembersRoute";
 import { TeamRoute } from "./routes/TeamRoute";
-import { LegacyTabRedirect } from "./routes/workspace/LegacyTabRedirect";
+import { FloorRedirect, LegacyTabRedirect } from "./routes/workspace/LegacyTabRedirect";
 
 export default function App() {
   return (
@@ -49,15 +49,16 @@ export default function App() {
 // The workspace dashboard's views, shared by the team and the personal workspace routes.
 // Plan 14 E2: Files, Repository and Terminal are tabs of Code; Commands and Audit are tabs of
 // Workspace settings. Their old URLs redirect there and keep their query.
+// Plan 14 E3: the index is the Floor; `floor` redirects to it with its query (`?session=`).
 const dashboardViews = (
   <>
-    <Route index element={<DashboardView view="overview" />} />
+    <Route index element={<DashboardView view="home" />} />
     <Route path="code" element={<DashboardView view="code" />} />
     <Route path="settings" element={<DashboardView view="settings" />} />
     <Route path="spec" element={<DashboardView view="spec" />} />
     <Route path="agents" element={<DashboardView view="agent" />} />
     <Route path="verify" element={<DashboardView view="verify" />} />
-    <Route path="floor" element={<DashboardView view="floor" />} />
+    <Route path="floor" element={<FloorRedirect />} />
     <Route path="preview" element={<DashboardView view="preview" />} />
     <Route path="files" element={<LegacyTabRedirect to="code" tab="files" />} />
     <Route path="repository" element={<LegacyTabRedirect to="code" tab="repository" />} />

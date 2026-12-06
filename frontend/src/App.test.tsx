@@ -649,8 +649,9 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    const overview = await screen.findByRole("link", { name: "Overview" });
-    expect(overview).toHaveAttribute("href", personalBase);
+    // Plan 14 E3: the Floor is the workspace's own page.
+    const floor = await waitFor(() => sidebarLink("Floor"));
+    expect(floor).toHaveAttribute("href", personalBase);
     const code = screen.getByRole("link", { name: "Code" });
     expect(code).toHaveAttribute("href", `${personalBase}/code`);
     await userEvent.click(code);
@@ -690,6 +691,30 @@ describe("App auth routing", () => {
     );
   });
 
+  // Plan 14 E3: the Floor is the index; a bookmarked `…/floor?session=…` keeps working.
+  it("redirects the old floor URL to the workspace page and keeps the conversation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse(authUser));
+        }
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([workspace]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+    const session = "a1b2c3d4-0000-4000-8000-000000000001";
+    window.history.pushState({}, "", `${workspaceBase}/floor?session=${session}`);
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe(workspaceBase));
+    expect(new URLSearchParams(window.location.search).get("session")).toBe(session);
+    await waitFor(() => expect(sidebarLink("Floor")).toHaveAttribute("aria-current", "page"));
+  });
+
   it("uses the sidebar as the only view navigation and updates active URLs", async () => {
     vi.stubGlobal(
       "fetch",
@@ -707,22 +732,20 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    // Plan 14 E2: four entries, then the temporary Work group (gone after E4/E5).
+    // Plan 14 E2/E3: four entries (the Floor is the index), then the temporary Work group
+    // (gone after E4/E5).
     const destinations = [
-      ["Floor", `${workspaceBase}/floor`],
+      ["Floor", workspaceBase],
       ["Code", `${workspaceBase}/code`],
       ["Preview", `${workspaceBase}/preview`],
       ["Workspace settings", `${workspaceBase}/settings`],
-      ["Overview", workspaceBase],
       ["Spec", `${workspaceBase}/spec`],
       ["Agent", `${workspaceBase}/agents`],
       ["Verify", `${workspaceBase}/verify`],
     ] as const;
 
     await screen.findByText("Project workspace");
-    expect(screen.queryByRole("button", { name: "Overview" })).not.toBeInTheDocument();
-
-    const sidebar = screen.getByRole("link", { name: "Overview" }).closest("nav");
+    const sidebar = screen.getByRole("navigation", { name: "Main" });
     expect(sidebar).not.toBeNull();
     const destinationLabels = new Set<string>(destinations.map(([label]) => label));
     const sidebarOrder = within(sidebar as HTMLElement)
@@ -735,7 +758,7 @@ describe("App auth routing", () => {
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     const groupStarts = [
       ["Workspace", "Floor"],
-      ["Work", "Overview"],
+      ["Work", "Spec"],
     ] as const;
     for (const [group, firstLink] of groupStarts) {
       const groupLabel = within(sidebar as HTMLElement).getByText(group);
@@ -747,7 +770,7 @@ describe("App auth routing", () => {
         within(sidebar as HTMLElement).getByText("Work"),
       ),
     ).toBe(true);
-    for (const moved of ["Files", "Repository", "Terminal", "Commands", "Audit"]) {
+    for (const moved of ["Overview", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
       expect(within(sidebar as HTMLElement).queryByRole("link", { name: moved })).toBeNull();
     }
 
@@ -877,7 +900,7 @@ describe("App auth routing", () => {
       "href",
       "/projects",
     );
-    expect(within(sidebar).getByRole("link", { name: "Overview" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("link", { name: "Floor" })).toHaveAttribute(
       "href",
       workspaceBase,
     );

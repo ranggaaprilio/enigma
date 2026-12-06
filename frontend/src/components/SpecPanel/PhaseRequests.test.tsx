@@ -61,7 +61,7 @@ describe("PhaseRequests", () => {
     expect(screen.getByText("<b>up</b>")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /floor/i })).toHaveAttribute(
       "href",
-      `/workspaces/ws-1/floor?session=${SESSION}`,
+      `/workspaces/ws-1?session=${SESSION}`,
     );
     expect(listAgentRequests).toHaveBeenCalledWith("ws-1", SESSION, expect.anything());
   });

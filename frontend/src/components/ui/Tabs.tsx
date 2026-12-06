@@ -19,10 +19,19 @@ export type TabItem = {
  * lives in `?tab=` (other query parameters are kept), so a tab can be linked to; an unknown or
  * missing value selects the first tab.
  */
-export function Tabs({ label, items }: { label: string; items: TabItem[] }) {
+export function Tabs({
+  label,
+  items,
+  param = "tab",
+}: {
+  label: string;
+  items: TabItem[];
+  /** The query parameter that holds the selection: two tab sets on one page need two names. */
+  param?: string;
+}) {
   const baseId = useId();
   const [searchParams, setSearchParams] = useSearchParams();
-  const requested = searchParams.get("tab");
+  const requested = searchParams.get(param);
   const selected = items.find((item) => item.id === requested) ?? items[0];
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [visited, setVisited] = useState<Set<string>>(() => new Set([selected.id]));
@@ -37,7 +46,7 @@ export function Tabs({ label, items }: { label: string; items: TabItem[] }) {
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
-        next.set("tab", id);
+        next.set(param, id);
         return next;
       },
       { replace: true },

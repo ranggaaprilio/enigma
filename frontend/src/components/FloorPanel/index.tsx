@@ -1,41 +1,53 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
   getAgentFloor,
-  listAgentSessions,
   type AgentFloorResponse,
   type AgentRequestResponse,
-  type AgentSessionResponse,
 } from "../../lib/api";
 import { onAgentRequestHint } from "../../lib/agentRequestHint";
 import { useAgentRunStream } from "../../lib/useAgentRunStream";
-import { AgentRunLink } from "../AgentRunLink";
+import { useMediaQuery } from "../../lib/useMediaQuery";
 import { InfoTip } from "../ui/InfoTip";
 import { FloorCanvas } from "./FloorCanvas";
-import { buildFloor, lastToolCall, plain } from "./floorModel";
+import { buildFloor, floorSummary, lastToolCall, plain, type Station } from "./floorModel";
 
 /** While something moves the hints and the run's stream do the work; this is the fallback. */
 const BUSY_POLL_MS = 10_000;
 const IDLE_POLL_MS = 30_000;
-const SESSION_LIMIT = 20;
+/**
+ * Plan 14 E3: below this canvas width the roles are laid out around the orchestrator. The wide
+ * row is 1 000 px; in the Floor page's middle column it would be drawn at half size.
+ */
+const NARROW_BELOW_PX = 760;
+/** A screen reader hears at most one floor summary in this long (it never interrupts). */
+const ANNOUNCE_EVERY_MS = 5_000;
 
-function useMediaQuery(query: string): boolean {
-  const read = () => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
-  const [matches, setMatches] = useState(read);
+/**
+ * The summary for an `aria-live="polite"` region: empty until something changes after the first
+ * read (opening the page is not news), then at most one update per `ANNOUNCE_EVERY_MS`, always
+ * ending on the newest text.
+ */
+function useThrottledAnnouncement(text: string | null): string {
+  const [announced, setAnnounced] = useState("");
+  const first = useRef<string | null>(null);
+  const lastAt = useRef(0);
   useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
-
-function sessionLabel(session: AgentSessionResponse): string {
-  return session.title?.trim() || `Conversation of ${new Date(session.created_at).toLocaleString()}`;
+    if (text === null) return;
+    if (first.current === null) {
+      first.current = text;
+      return;
+    }
+    if (text === announced || (text === first.current && announced === "")) return;
+    const wait = Math.max(0, lastAt.current + ANNOUNCE_EVERY_MS - Date.now());
+    const timer = window.setTimeout(() => {
+      lastAt.current = Date.now();
+      setAnnounced(text);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [text, announced]);
+  return announced;
 }
 
 /** One request, opened: `need` and `result` are an agent's text and stay text nodes. */
@@ -43,11 +55,14 @@ function RequestRow({
   request,
   open,
   onToggle,
+  onOpenRun,
 }: {
   request: AgentRequestResponse;
   open: boolean;
   onToggle: () => void;
+  onOpenRun: (runId: string) => void;
 }) {
+  const runButton = "text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
   return (
     <li className="rounded-md border border-line bg-white">
       <button
@@ -74,12 +89,22 @@ function RequestRow({
           )}
           <p className="flex flex-wrap gap-3 text-xs">
             {request.handler_run_id && (
-              <AgentRunLink runId={request.handler_run_id}>
-                Open the {request.to_role} run
-              </AgentRunLink>
+              <button
+                type="button"
+                className={runButton}
+                onClick={() => onOpenRun(request.handler_run_id as string)}
+              >
+                Show the {request.to_role} run
+              </button>
             )}
             {request.answer_run_id && (
-              <AgentRunLink runId={request.answer_run_id}>Open the answer's run</AgentRunLink>
+              <button
+                type="button"
+                className={runButton}
+                onClick={() => onOpenRun(request.answer_run_id as string)}
+              >
+                Show the answer's run
+              </button>
             )}
           </p>
         </div>
@@ -92,38 +117,54 @@ function RequestRow({
  * Plan 12 C6: the floor of one conversation. Postgres is the authority: the floor endpoint is
  * read on open, on every `agent_request` hint (and stream reconnect), when the active run
  * ends, and on a slow poll; the active run's stream only adds its last tool call.
+ *
+ * Plan 14 E3: the Floor page chooses the conversation and owns the selection; a station or a
+ * request's run is shown in its detail panel, not on another page.
  */
 export function FloorPanel({
   workspaceId,
   sessionId,
-  onSelectSession,
+  selectedRunId,
+  selectedVerificationId,
+  onSelectStation,
+  onOpenRun,
+  emptyState,
 }: {
   workspaceId: string;
-  /** From `?session=`; null shows the newest conversation. */
+  /** The conversation drawn; null when the workspace has none (`emptyState` is shown). */
   sessionId: string | null;
-  onSelectSession: (sessionId: string) => void;
+  selectedRunId: string | null;
+  selectedVerificationId: string | null;
+  onSelectStation: (station: Station) => void;
+  onOpenRun: (runId: string) => void;
+  emptyState: ReactNode;
 }) {
-  const [sessions, setSessions] = useState<AgentSessionResponse[] | null>(null);
   const [floor, setFloor] = useState<AgentFloorResponse | null>(null);
   const [failed, setFailed] = useState(false);
   /** The conversation is gone (deleted, or a link to another workspace's): nothing to retry. */
   const [missing, setMissing] = useState(false);
   const [pollRetry, setPollRetry] = useState(0);
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
-  const narrow = useMediaQuery("(max-width: 767px)");
+  const narrowViewport = useMediaQuery("(max-width: 767px)");
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // The layout follows the space the canvas has, not the window: the Floor page is three
+  // columns wide. Where nothing measures (jsdom) the window's width decides, as before.
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  const narrow = width !== null ? width < NARROW_BELOW_PX : narrowViewport;
+
+  const selected = sessionId;
 
   useEffect(() => {
-    const controller = new AbortController();
-    listAgentSessions(workspaceId, controller.signal, SESSION_LIMIT)
-      .then(setSessions)
-      .catch(() => {
-        if (!controller.signal.aborted) setSessions([]);
-      });
-    return () => controller.abort();
-  }, [workspaceId]);
-
-  const selected = sessionId ?? sessions?.[0]?.id ?? null;
+    const element = sectionRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const measured = entries[0]?.contentRect?.width;
+      if (typeof measured === "number" && measured > 0) setWidth(measured);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [selected]);
   const latest = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -167,6 +208,13 @@ export function FloorPanel({
   const lastTool = useMemo(() => lastToolCall(events), [events]);
   const model = useMemo(() => (floor ? buildFloor(floor, lastTool) : null), [floor, lastTool]);
   const busy = model?.stations.some((station) => station.state !== "idle") ?? false;
+  const announcement = useThrottledAnnouncement(model ? floorSummary(model) : null);
+  const selectedStationId =
+    model?.stations.find(
+      (station) =>
+        (selectedRunId !== null && station.runId === selectedRunId) ||
+        (selectedVerificationId !== null && station.verificationId === selectedVerificationId),
+    )?.id ?? null;
 
   useEffect(() => {
     if (!selected || missing) return;
@@ -175,48 +223,31 @@ export function FloorPanel({
     // `floor` re-arms the timer after every refresh, `pollRetry` after a failed one.
   }, [selected, missing, busy, floor, pollRetry, refresh]);
 
-  if (sessions !== null && !selected) {
+  if (!selected) {
     return (
-      <section className="rounded-md border border-line bg-white p-5">
-        <h2 className="text-base font-semibold text-ink">Floor</h2>
-        <p className="mt-2 text-sm text-body">
-          No conversation yet. Start one in the Agent tab; its roles and requests show up here.
-        </p>
+      <section aria-label="Floor" className="rounded-md border border-line bg-white p-5">
+        <h2 className="flex items-center gap-1 text-base font-semibold text-ink">
+          Floor <InfoTip term="Floor" />
+        </h2>
+        {emptyState}
       </section>
     );
   }
 
   return (
-    <section aria-label="Floor" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-1 text-base font-semibold text-ink">
-            Floor <InfoTip term="Floor" />
-          </h2>
-          <p className="text-sm text-muted">
-            Who is working, who asked whom for what, and where the work is in the loop.
-          </p>
-        </div>
-        {sessions && sessions.length > 0 && selected && (
-          <label className="flex items-center gap-2 text-sm text-body">
-            Conversation
-            <select
-              value={selected}
-              onChange={(event) => onSelectSession(event.target.value)}
-              className="max-w-[16rem] rounded-md border border-line bg-white px-2 py-1.5 text-sm text-ink"
-            >
-              {!sessions.some((session) => session.id === selected) && (
-                <option value={selected}>Linked conversation</option>
-              )}
-              {sessions.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {sessionLabel(session)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+    <section ref={sectionRef} aria-label="Floor" className="space-y-4">
+      <div>
+        <h2 className="flex items-center gap-1 text-base font-semibold text-ink">
+          Floor <InfoTip term="Floor" />
+        </h2>
+        <p className="text-sm text-muted">
+          Who is working, who asked whom for what, and where the work is in the loop. Select a
+          role to see its run.
+        </p>
       </div>
+      <p aria-live="polite" className="sr-only" data-testid="floor-announcement">
+        {announcement}
+      </p>
 
       {missing && (
         <p role="alert" className="text-sm text-body">
@@ -237,6 +268,8 @@ export function FloorPanel({
             narrow={narrow}
             reducedMotion={reducedMotion}
             onOpenRequest={setOpenRequestId}
+            selectedStationId={selectedStationId}
+            onSelectStation={onSelectStation}
           />
           <div>
             <h3 className="flex items-center gap-1 text-sm font-semibold text-ink">
@@ -254,6 +287,7 @@ export function FloorPanel({
                     onToggle={() =>
                       setOpenRequestId((current) => (current === request.id ? null : request.id))
                     }
+                    onOpenRun={onOpenRun}
                   />
                 ))}
               </ul>

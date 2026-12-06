@@ -9,6 +9,7 @@ import {
   type AgentRunStatus,
 } from "../../lib/api";
 import { useAgentRunStream } from "../../lib/useAgentRunStream";
+import { useWorkspaceHref } from "../../lib/workspacePath";
 import { usePermissions } from "../../auth/permissions";
 import { Notice } from "./Notice";
 import { TurnView } from "./TurnView";
@@ -27,6 +28,7 @@ export function RunView({
 }) {
   const { can } = usePermissions();
   const inRouter = useInRouterContext();
+  const href = useWorkspaceHref();
   const [run, setRun] = useState<AgentRunDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -138,7 +140,7 @@ export function RunView({
               <span>
                 Enigma now runs the proposed commands. The proof and its approval are in{" "}
                 {inRouter ? (
-                  <Link to="../verify" relative="path" className="text-primary underline">
+                  <Link to={href("verify")} relative="path" className="text-primary underline">
                     Verify
                   </Link>
                 ) : (
