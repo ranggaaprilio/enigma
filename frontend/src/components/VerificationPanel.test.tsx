@@ -99,7 +99,7 @@ afterEach(() => {
 describe("VerificationPanel", () => {
   it("opens on the run it was given rather than the newest one", async () => {
     const fetchMock = stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`))
+      if (url.endsWith(`${BASE}?limit=100`))
         return jsonResponse([run({ id: "r2", plan_ref: "newest" }), run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
       if (url.endsWith(`${BASE}/r2`)) return jsonResponse(detail({ id: "r2", plan_ref: "newest" }));
@@ -115,7 +115,7 @@ describe("VerificationPanel", () => {
 
   it("lists runs and shows the selected run's test and observation evidence", async () => {
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
       return undefined;
     });
@@ -136,7 +136,7 @@ describe("VerificationPanel", () => {
   });
 
   it("shows an empty state when there are no runs", async () => {
-    stubFetch((url) => (url.endsWith(`${BASE}?limit=20`) ? jsonResponse([]) : undefined));
+    stubFetch((url) => (url.endsWith(`${BASE}?limit=100`) ? jsonResponse([]) : undefined));
 
     render(<VerificationPanel workspace={workspace} />);
 
@@ -147,7 +147,7 @@ describe("VerificationPanel", () => {
     const user = userEvent.setup();
     const created = detail({ id: "r2", plan_ref: "specs/002/plan.md", evidence: [] });
     const fetchMock = stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([]);
       if (url.endsWith(BASE) && init?.method === "POST") return jsonResponse(created, 201);
       if (url.endsWith(`${BASE}/r2`)) return jsonResponse(created);
       return undefined;
@@ -155,6 +155,7 @@ describe("VerificationPanel", () => {
 
     render(<VerificationPanel workspace={workspace} />);
     await screen.findByText(/No verification runs yet/);
+    await user.click(screen.getByRole("button", { name: "Verify…" }));
 
     await user.type(screen.getByLabelText("Plan reference"), "specs/002/plan.md");
     await user.type(screen.getByLabelText("Test command"), "pytest -q");
@@ -181,7 +182,7 @@ describe("VerificationPanel", () => {
   it("reports a conflict when a run is already active", async () => {
     const user = userEvent.setup();
     stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([]);
       if (url.endsWith(BASE) && init?.method === "POST") {
         return jsonResponse({ detail: "Workspace already has an active verification run" }, 409);
       }
@@ -190,6 +191,7 @@ describe("VerificationPanel", () => {
 
     render(<VerificationPanel workspace={workspace} />);
     await screen.findByText(/No verification runs yet/);
+    await user.click(screen.getByRole("button", { name: "Verify…" }));
     await user.type(screen.getByLabelText("Plan reference"), "p");
     await user.type(screen.getByLabelText("Test command"), "t");
     await user.click(screen.getByRole("button", { name: "Run verification" }));
@@ -203,7 +205,7 @@ describe("VerificationPanel", () => {
     const user = userEvent.setup();
     let status: VerificationRunResponse["status"] = "review";
     stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status })]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status })]);
       if (url.endsWith(`${BASE}/r1/approve`) && init?.method === "POST") {
         status = "approved";
         return jsonResponse(run({ status }));
@@ -224,7 +226,7 @@ describe("VerificationPanel", () => {
   it("rejects a run awaiting review", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1/reject`) && init?.method === "POST") {
         return jsonResponse(run({ status: "rejected" }));
       }
@@ -245,7 +247,7 @@ describe("VerificationPanel", () => {
 
   it("hides the gate for runs that are not awaiting review", async () => {
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status: "approved" })]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status: "approved" })]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ status: "approved" }));
       return undefined;
     });
@@ -275,7 +277,7 @@ describe("VerificationPanel", () => {
     const r2 = run({ id: "r2", plan_ref: "specs/r2/plan.md" });
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith(`${BASE}?limit=20`)) return Promise.resolve(jsonResponse([run(), r2]));
+      if (url.endsWith(`${BASE}?limit=100`)) return Promise.resolve(jsonResponse([run(), r2]));
       if (url.endsWith(`${BASE}/r1`)) return Promise.resolve(jsonResponse(detail()));
       if (url.endsWith(`${BASE}/r2`)) {
         // Hold r2's detail so the old run's detail is still in state while r2 is selected.
@@ -304,7 +306,7 @@ describe("VerificationPanel", () => {
     const user = userEvent.setup();
     let status: VerificationRunResponse["status"] = "testing";
     const fetchMock = stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status })]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status })]);
       if (url.endsWith(`${BASE}/r1/stop`) && init?.method === "POST") {
         status = "rejected";
         return jsonResponse(run({ status }));
@@ -330,7 +332,7 @@ describe("VerificationPanel", () => {
 
   it("offers Stop only while a run is in flight", async () => {
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
       return undefined;
     });
@@ -345,7 +347,7 @@ describe("VerificationPanel", () => {
     const user = userEvent.setup();
     let detailCalls = 0;
     stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status: "testing" })]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status: "testing" })]);
       if (url.endsWith(`${BASE}/r1/stop`) && init?.method === "POST") {
         return jsonResponse({ detail: "Verification run is not active (status=review)" }, 409);
       }
@@ -395,7 +397,7 @@ describe("VerificationPanel", () => {
     it("shows the captured screenshot", async () => {
       const { create } = stubObjectUrls();
       const fetchMock = stubFetch((url) => {
-        if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+        if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
         if (url.endsWith(`${BASE}/r1/evidence/e2/screenshot`)) {
           return {
             ok: true,
@@ -421,7 +423,7 @@ describe("VerificationPanel", () => {
 
     it("explains a screenshot that could not be taken, without fetching one", async () => {
       const fetchMock = stubFetch((url) => {
-        if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+        if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
         if (url.endsWith(`${BASE}/r1`)) {
           return jsonResponse(
             observed({ screenshot_captured: false, screenshot_error: "artifact storage is not configured" }),
@@ -447,7 +449,7 @@ describe("VerificationPanel", () => {
     const user = userEvent.setup();
     let detailCalls = 0;
     stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1/approve`) && init?.method === "POST") {
         return jsonResponse({ detail: "Verification run is not awaiting review (status=approved)" }, 409);
       }
@@ -473,7 +475,7 @@ describe("VerificationPanel", () => {
       let status: VerificationRunResponse["status"] = "testing";
       let detailCalls = 0;
       stubFetch((url) => {
-        if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status: "testing" })]);
+        if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status: "testing" })]);
         if (url.endsWith(`${BASE}/r1`)) {
           detailCalls += 1;
           return jsonResponse(detail({ status, evidence: [] }));
@@ -505,7 +507,7 @@ describe("VerificationPanel", () => {
   it("shows fix attempts and the failing test output", async () => {
     const user = userEvent.setup();
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) {
         return jsonResponse(
           detail({
@@ -560,7 +562,7 @@ describe("VerificationPanel", () => {
     try {
       let detailCalls = 0;
       stubFetch((url) => {
-        if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run({ status: "testing" })]);
+        if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run({ status: "testing" })]);
         if (url.endsWith(`${BASE}/r1`)) {
           detailCalls += 1;
           if (detailCalls === 2) return jsonResponse({ detail: "Bad gateway" }, 502);
@@ -611,9 +613,10 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     created_at: "2026-12-04T00:00:30Z",
   };
 
-  it("shows the runs before the manual form, which stays collapsed", async () => {
+  it("shows the evidence first; the manual form opens only from Verify…", async () => {
+    const user = userEvent.setup();
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
       return undefined;
     });
@@ -621,21 +624,78 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     render(<VerificationPanel workspace={workspace} />);
     await screen.findByRole("region", { name: "Evidence" });
 
-    const runButton = screen.getByRole("button", { name: /specs\/001-login\/plan\.md/ });
-    const planInput = screen.getByLabelText("Plan reference");
-    expect(
-      runButton.compareDocumentPosition(planInput) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(screen.getByText("New verification run").closest("details")).not.toHaveAttribute("open");
+    const verify = screen.getByRole("button", { name: "Verify…" });
+    expect(verify).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Plan reference")).not.toBeInTheDocument();
+    await user.click(verify);
+    expect(verify).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Plan reference")).toBeInTheDocument();
+    expect(screen.getByText(/not linked to this work/)).toBeInTheDocument();
   });
 
-  it("opens the form when there is no run to show yet", async () => {
-    stubFetch((url) => (url.endsWith(`${BASE}?limit=20`) ? jsonResponse([]) : undefined));
+  it("keeps the form closed when there is no run, too", async () => {
+    stubFetch((url) => (url.endsWith(`${BASE}?limit=100`) ? jsonResponse([]) : undefined));
 
     render(<VerificationPanel workspace={workspace} />);
     await screen.findByText(/No verification runs yet/);
 
-    expect(screen.getByText("New verification run").closest("details")).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Verify…" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("lists only the shown work's runs, plus the one a link names, and reports a selection", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    stubFetch((url) => {
+      if (url.endsWith(`${BASE}?limit=100`)) {
+        return jsonResponse([
+          run({ id: "mine", plan_ref: "mine", source_agent_run_id: "turn-1" }),
+          run({ id: "other", plan_ref: "other", source_agent_run_id: "turn-9" }),
+          run({ id: "named", plan_ref: "named" }),
+        ]);
+      }
+      if (url.endsWith(`${BASE}/mine`)) return jsonResponse(detail({ id: "mine", plan_ref: "mine" }));
+      if (url.endsWith(`${BASE}/named`)) return jsonResponse(detail({ id: "named", plan_ref: "named" }));
+      return undefined;
+    });
+
+    render(
+      <VerificationPanel
+        workspace={workspace}
+        initialRunId="named"
+        belongs={(entry) => entry.source_agent_run_id === "turn-1"}
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: /^mine/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^named/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("button", { name: /^other/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^mine/ }));
+    expect(onSelect).toHaveBeenCalledWith("mine");
+  });
+
+  it("asks the server for a workflow's runs only and reports a decided gate", async () => {
+    const user = userEvent.setup();
+    const onGateChanged = vi.fn();
+    const fetchMock = stubFetch((url, init) => {
+      if (url.endsWith(`${BASE}?limit=100&spec_workflow_id=wf-1`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail());
+      if (url.endsWith(`${BASE}/r1/approve`) && init?.method === "POST") {
+        return jsonResponse(run({ status: "approved" }));
+      }
+      return undefined;
+    });
+
+    render(
+      <VerificationPanel workspace={workspace} specWorkflowId="wf-1" onGateChanged={onGateChanged} />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+    await waitFor(() =>
+      expect(onGateChanged).toHaveBeenCalledWith(expect.objectContaining({ status: "approved" })),
+    );
+    expect(fetchMock.mock.calls.every(([url]) => !String(url).endsWith(`${BASE}?limit=100`))).toBe(true);
   });
 
   it("says who wrote the probes and links to that run", async () => {
@@ -648,7 +708,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
       },
     };
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [written] }));
       return undefined;
     });
@@ -678,7 +738,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
   ])("names no author for %s", async (_name, source) => {
     const evidence = { ...PROBES, detail: { ...PROBES.detail, probes_source: source } };
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [evidence] }));
       return undefined;
     });
@@ -710,7 +770,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
       created_at: "2026-11-26T00:00:30Z",
     };
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [review] }));
       return undefined;
     });
@@ -748,7 +808,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
       created_at: "2026-11-26T00:00:30Z",
     };
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [refused] }));
       return undefined;
     });
@@ -765,7 +825,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     const reviewerRun = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
     const reviewing = { status: "reviewing" as const, reviewer_run_id: reviewerRun };
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run(reviewing)]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run(reviewing)]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ ...reviewing, evidence: [] }));
       return undefined;
     });
@@ -791,7 +851,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
 
   it("renders API probes as a table with what the app answered", async () => {
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([run()]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([run()]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse(detail({ evidence: [PROBES] }));
       return undefined;
     });
@@ -824,7 +884,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     const user = userEvent.setup();
     const created = detail({ id: "r2", plan_ref: "notes api", evidence: [] });
     const fetchMock = stubFetch((url, init) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([]);
       if (url.endsWith(BASE) && init?.method === "POST") return jsonResponse(created, 201);
       if (url.endsWith(`${BASE}/r2`)) return jsonResponse(created);
       return undefined;
@@ -832,6 +892,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
 
     render(<VerificationPanel workspace={workspace} />);
     await screen.findByText(/No verification runs yet/);
+    await user.click(screen.getByRole("button", { name: "Verify…" }));
 
     await user.type(screen.getByLabelText("Plan reference"), "notes api");
     await user.type(screen.getByLabelText("Test command"), "pytest -q");
@@ -860,7 +921,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
     const setupRunId = "33333333-3333-4333-8333-333333333333";
     const proof = run({ kind: "setup", setup_agent_run_id: setupRunId, plan_ref: "Setup proof" });
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([proof]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([proof]);
       if (url.endsWith(`${BASE}/r1`))
         return jsonResponse({
           ...proof,
@@ -910,7 +971,7 @@ describe("VerificationPanel evidence-first layout, probes and setup proofs", () 
       plan_ref: "Setup proof",
     });
     stubFetch((url) => {
-      if (url.endsWith(`${BASE}?limit=20`)) return jsonResponse([proof]);
+      if (url.endsWith(`${BASE}?limit=100`)) return jsonResponse([proof]);
       if (url.endsWith(`${BASE}/r1`)) return jsonResponse({ ...proof, evidence: [] });
       return undefined;
     });

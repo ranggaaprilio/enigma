@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Network, PanelRightClose, Plus } from "lucide-react";
 
 import { usePermissions } from "../../auth/permissions";
@@ -13,8 +13,11 @@ import { useWorkflow } from "../../components/SpecPanel/useWorkflow";
 import { WorkflowActivity } from "../../components/SpecPanel/WorkflowActivity";
 import { InfoTip } from "../../components/ui/InfoTip";
 import { Tabs } from "../../components/ui/Tabs";
+import { VerificationPanel } from "../../components/VerificationPanel";
 import { NewWorkComposer } from "../../components/Work/NewWorkComposer";
+import { ReviewStrip } from "../../components/Work/ReviewStrip";
 import { plannedFloor, runFloor } from "../../components/Work/staticFloor";
+import { useWorkGates } from "../../components/Work/useWorkGates";
 import { useWorkItems } from "../../components/Work/useWorkItems";
 import { WorkList } from "../../components/Work/WorkList";
 import { useActiveWorktree } from "../../lib/activeWorktree";
@@ -23,16 +26,19 @@ import {
   createAgentSessionTurn,
   createSpecWorkflow,
   getAgentRun,
+  getAgentSession,
+  getVerificationRun,
   type AgentRunResponse,
   type AgentSessionResponse,
   type SpecPhaseName,
   type SpecWorkflowCreatePayload,
   type SpecWorkflowResponse,
+  type VerificationRunResponse,
   type WorkspaceResponse,
 } from "../../lib/api";
 import { useMediaQuery } from "../../lib/useMediaQuery";
+import { applyGates, sameRef, type Gate, type WorkRef } from "../../lib/workGates";
 import type { WorkItem } from "../../lib/workItems";
-import { useWorkspaceHref } from "../../lib/workspacePath";
 import { RUN_ID_PATTERN, type PreviewStatusSnapshot } from "./context";
 import { EnvironmentCard } from "./WorkspaceGeneral";
 
@@ -80,11 +86,13 @@ function idParam(value: string | null): string | null {
   return value && RUN_ID_PATTERN.test(value) ? value : null;
 }
 
-function paramsFor(item: WorkItem): Changes {
+function paramsFor(item: WorkRef): Changes {
   if (item.kind === "quick") return { ...CLEAR, session: item.id };
   if (item.kind === "planned") return { ...CLEAR, workflow: item.id };
   return { ...CLEAR, run: item.id };
 }
+
+type DetailTab = "activity" | "evidence";
 
 /** A conversation the list has not loaded (a link to an older one) until its thread reads it. */
 function placeholderSession(id: string, workspaceId: string): AgentSessionResponse {
@@ -120,12 +128,21 @@ export function FloorHomeView({
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const work = useWorkItems(workspace.id);
-  const { items, sessionsApi } = work;
+  const { sessionsApi } = work;
+  const { can } = usePermissions();
+  const canDrive = can("agent.run");
+  const gatesApi = useWorkGates({
+    workspaceId: workspace.id,
+    canDrive,
+    workflows: work.workflows,
+    recentRuns: work.recentRuns,
+  });
+  const { gates } = gatesApi;
+  // Plan 14 E5: *Needs you* also comes from the gates waiting for this person.
+  const items = useMemo(() => applyGates(work.items, gates), [work.items, gates]);
   const [linked, setLinked] = useState<AgentSessionResponse | null>(null);
   const [aloneRun, setAloneRun] = useState<AgentRunResponse | null>(null);
   const wide = useMediaQuery(WIDE_QUERY);
-  const href = useWorkspaceHref();
-  const { can } = usePermissions();
   const [activeWorktree] = useActiveWorktree(workspace.id);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const [floorOpen, setFloorOpenState] = useState(readFloorOpen);
@@ -144,14 +161,20 @@ export function FloorHomeView({
   const sessionParam = idParam(searchParams.get("session"));
   const workflowParam = idParam(searchParams.get("workflow"));
   const runId = idParam(searchParams.get("run"));
-  const verificationId = runId ? null : idParam(searchParams.get("verification"));
+  /** The verification run shown in the Evidence tab (Plan 14 E5). */
+  const evidenceRunId = idParam(searchParams.get("verification"));
+  /** The same run as a selected station: a run station wins. */
+  const verificationId = runId ? null : evidenceRunId;
   const compose = searchParams.get("compose") === "1";
   const phaseParam = searchParams.get("phase");
   const runAlone = runId !== null && !sessionParam && !workflowParam;
 
   /** Changes the page state; selecting something also brings the detail panel forward. */
   const navigate = useCallback(
-    (changes: Changes, options: { showDetail?: boolean; replace?: boolean } = {}) => {
+    (
+      changes: Changes,
+      options: { showDetail?: boolean; replace?: boolean; tab?: DetailTab } = {},
+    ) => {
       setSearchParams(
         (current) => {
           const next = new URLSearchParams(current);
@@ -161,7 +184,7 @@ export function FloorHomeView({
           }
           if (options.showDetail) {
             next.set("pane", "detail");
-            next.set("detail", "activity");
+            next.set("detail", options.tab ?? "activity");
           }
           return next;
         },
@@ -174,15 +197,48 @@ export function FloorHomeView({
   // Nothing named: the newest work is selected, and written down, so new activity elsewhere
   // never moves the page.
   useEffect(() => {
-    if (!work.loaded || compose || sessionParam || workflowParam || runId) return;
+    if (!work.loaded || compose || sessionParam || workflowParam || runId || evidenceRunId) return;
     const first = items[0];
     if (first) navigate(paramsFor(first), { replace: true });
-  }, [work.loaded, compose, sessionParam, workflowParam, runId, items, navigate]);
+  }, [work.loaded, compose, sessionParam, workflowParam, runId, evidenceRunId, items, navigate]);
+
+  // A link to a verification run alone (`verify?run=` before E5, the review queue): the page
+  // finds the work it judges from the run's links. A run started by hand has none and is shown
+  // on its own in the Evidence tab.
+  const evidenceAlone = evidenceRunId !== null && !sessionParam && !workflowParam && !runId;
+  const workflowsRef = useRef(work.workflows);
+  workflowsRef.current = work.workflows;
+  const knownRunsRef = useRef(gatesApi.verificationRuns);
+  knownRunsRef.current = gatesApi.verificationRuns;
+  useEffect(() => {
+    if (!evidenceAlone || !evidenceRunId || !work.loaded || !canDrive) return;
+    let cancelled = false;
+    const resolve = async (): Promise<Changes | null> => {
+      const run =
+        knownRunsRef.current.find((entry) => entry.id === evidenceRunId) ??
+        (await getVerificationRun(workspace.id, evidenceRunId));
+      if (run.spec_workflow_id) return { workflow: run.spec_workflow_id, phase: "implement" };
+      if (run.setup_agent_run_id) return { run: run.setup_agent_run_id };
+      if (!run.source_agent_run_id) return null;
+      const source = await getAgentRun(workspace.id, run.source_agent_run_id);
+      if (!source.session_id) return { run: source.id };
+      const owner = ownerOf(workflowsRef.current, source.session_id);
+      return owner ? { workflow: owner.id, phase: "implement" } : { session: source.session_id };
+    };
+    resolve()
+      .then((changes) => {
+        if (!cancelled && changes) {
+          navigate(changes, { replace: true, showDetail: true, tab: "evidence" });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [evidenceAlone, evidenceRunId, work.loaded, canDrive, workspace.id, navigate]);
 
   // A link to a run alone (`agents?run=` before E4): a run of a conversation opens that
   // conversation, or its workflow when it is an implement phase's; any other run is shown alone.
-  const workflowsRef = useRef(work.workflows);
-  workflowsRef.current = work.workflows;
   const knownSetup = runAlone && items.some((item) => item.kind === "setup" && item.id === runId);
   useEffect(() => {
     if (!runAlone || !runId || knownSetup || !work.loaded) return;
@@ -250,14 +306,42 @@ export function FloorHomeView({
   );
   const selectStation = useCallback(
     (station: Station) =>
-      navigate(
-        station.runId
-          ? { run: station.runId, verification: null }
-          : { run: null, verification: station.verificationId },
-        { showDetail: true },
-      ),
+      station.runId
+        ? navigate({ run: station.runId, verification: null }, { showDetail: true })
+        : // The orchestrator's verification run: its evidence (Plan 14 E5).
+          navigate(
+            { run: null, verification: station.verificationId },
+            { showDetail: true, tab: "evidence" },
+          ),
     [navigate],
   );
+  /** A gate on the review strip: its work item, on the tab where it is decided. */
+  const openGate = useCallback(
+    (gate: Gate) => {
+      const { item, ref } = gate;
+      if (item.type === "verification_run") {
+        navigate(
+          { ...(ref ? paramsFor(ref) : CLEAR), verification: item.id },
+          { showDetail: true, tab: "evidence" },
+        );
+        return;
+      }
+      if (!ref) return;
+      navigate(
+        { ...paramsFor(ref), phase: item.type === "spec_phase" ? item.phase : null },
+        { showDetail: true },
+      );
+    },
+    [navigate],
+  );
+  const selectEvidence = useCallback(
+    (id: string) => navigate({ verification: id }, { replace: true }),
+    [navigate],
+  );
+  const gateChanged = useCallback(() => {
+    void gatesApi.reload();
+    void work.reload();
+  }, [gatesApi, work]);
   const openRun = useCallback(
     (id: string) => navigate({ run: id, verification: null }, { showDetail: true }),
     [navigate],
@@ -312,7 +396,7 @@ export function FloorHomeView({
 
   const showComposer =
     compose ||
-    (work.loaded && items.length === 0 && selection.kind === "none" && !runId && !verificationId);
+    (work.loaded && items.length === 0 && selection.kind === "none" && !runId && !evidenceRunId);
 
   // "New work" puts the cursor in the box.
   useEffect(() => {
@@ -419,23 +503,6 @@ export function FloorHomeView({
         onFinished={() => void work.reload()}
       />
     );
-  } else if (verificationId) {
-    header = (
-      <DetailHeader
-        fullPage={href(`verify?run=${encodeURIComponent(verificationId)}`)}
-        onBack={selection.kind === "none" ? null : showSelection}
-        backLabel={backLabel}
-      />
-    );
-    activity = (
-      <div className="space-y-2 p-5 text-sm text-body">
-        <h3 className="text-base font-semibold text-ink">Verification</h3>
-        <p>
-          The orchestrator is checking this work: tests, probes and, when the option is on, a
-          review. Its evidence and the decision are on its full page.
-        </p>
-      </div>
-    );
   } else if (workflow && selectedPhase) {
     activity = (
       <WorkflowActivity
@@ -477,6 +544,16 @@ export function FloorHomeView({
     );
   }
 
+  // The verification runs of the selected work waiting for this person: the Evidence tab says
+  // how many in its name, never by a bare dot.
+  const waiting =
+    selection.kind === "quick" || selection.kind === "planned" || selection.kind === "setup"
+      ? gates.filter(
+          (gate) =>
+            gate.item.type === "verification_run" && sameRef(gate.ref, selection.kind, selection.id),
+        ).length
+      : 0;
+
   const detail = (
     <div ref={detailRef} className="h-full min-h-0">
       <section
@@ -500,6 +577,23 @@ export function FloorHomeView({
                 ),
               },
               {
+                id: "evidence",
+                label: waiting > 0 ? `Evidence, ${waiting} waiting` : "Evidence",
+                content: (
+                  <div className="rounded-md border border-line">
+                    <WorkEvidence
+                      key={selection.kind === "none" ? "none" : `${selection.kind}:${selection.id}`}
+                      workspace={workspace}
+                      selection={selection}
+                      runId={evidenceRunId}
+                      refreshKey={gatesApi.version}
+                      onSelect={selectEvidence}
+                      onGateChanged={gateChanged}
+                    />
+                  </div>
+                ),
+              },
+              {
                 id: "preview",
                 label: "Preview",
                 content: (
@@ -515,10 +609,12 @@ export function FloorHomeView({
 
   // The selected work's activity is the page's main column; its phases head the Activity panel.
   const main = detail;
+  const strip = <ReviewStrip gates={gates} onOpen={openGate} />;
 
   if (!wide) {
     return (
       <div data-testid="floor-home" data-layout="tabs">
+        {strip}
         <Tabs
           label="Workspace"
           param="pane"
@@ -538,9 +634,9 @@ export function FloorHomeView({
   }
 
   return (
+    <div data-testid="floor-home" data-layout="columns">
+    {strip}
     <div
-      data-testid="floor-home"
-      data-layout="columns"
       className={`grid h-[calc(100vh-10.5rem)] min-h-[600px] gap-4 ${
         floorOpen ? "grid-cols-[256px_minmax(0,1fr)_380px]" : "grid-cols-[256px_minmax(0,1fr)_44px]"
       }`}
@@ -577,6 +673,70 @@ export function FloorHomeView({
         </button>
       )}
     </div>
+    </div>
+  );
+}
+
+/** Plan 14 E5: the Evidence tab, the verification runs of the selected work. A conversation's
+ * runs are its turns'; a planned item's are its workflow's; a setup item's is its proof. With
+ * nothing selected (a run started by hand, or a link to one) every run of the workspace is
+ * listed, the named one selected. */
+function WorkEvidence({
+  workspace,
+  selection,
+  runId,
+  refreshKey,
+  onSelect,
+  onGateChanged,
+}: {
+  workspace: WorkspaceResponse;
+  selection: Selection;
+  runId: string | null;
+  refreshKey: number;
+  onSelect: (id: string) => void;
+  onGateChanged: () => void;
+}) {
+  const sessionId = selection.kind === "quick" ? selection.id : null;
+  const [turnIds, setTurnIds] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    getAgentSession(workspace.id, sessionId)
+      .then((session) => {
+        if (!cancelled) setTurnIds(new Set(session.turns.map((turn) => turn.id)));
+      })
+      .catch(() => {
+        if (!cancelled) setTurnIds(new Set());
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `refreshKey`: a new turn may have been verified since.
+  }, [workspace.id, sessionId, refreshKey]);
+
+  let belongs: ((run: VerificationRunResponse) => boolean) | undefined;
+  if (selection.kind === "quick") {
+    const ids = turnIds;
+    belongs = (run) => ids !== null && run.source_agent_run_id !== null && ids.has(run.source_agent_run_id);
+  } else if (selection.kind === "planned") {
+    belongs = (run) => run.spec_workflow_id === selection.id;
+  } else if (selection.kind === "setup" || selection.kind === "run") {
+    belongs = (run) => run.setup_agent_run_id === selection.id || run.source_agent_run_id === selection.id;
+  }
+
+  if (selection.kind === "quick" && turnIds === null) {
+    return <p className="p-4 text-sm text-muted">Loading the evidence…</p>;
+  }
+  return (
+    <VerificationPanel
+      workspace={workspace}
+      initialRunId={runId}
+      specWorkflowId={selection.kind === "planned" ? selection.id : undefined}
+      belongs={belongs}
+      onSelect={onSelect}
+      onGateChanged={() => onGateChanged()}
+      refreshKey={refreshKey}
+    />
   );
 }
 
@@ -666,33 +826,16 @@ function FloorSkeleton() {
   );
 }
 
-function DetailHeader({
-  fullPage,
-  onBack,
-  backLabel,
-}: {
-  fullPage?: string;
-  onBack: (() => void) | null;
-  backLabel: string;
-}) {
+function DetailHeader({ onBack, backLabel }: { onBack: () => void; backLabel: string }) {
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2 text-sm">
-      {onBack ? (
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-body underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          {backLabel}
-        </button>
-      ) : (
-        <span />
-      )}
-      {fullPage && (
-        <Link to={fullPage} relative="path" className="text-primary underline">
-          Open full page
-        </Link>
-      )}
+    <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-4 py-2 text-sm">
+      <button
+        type="button"
+        onClick={onBack}
+        className="text-body underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        {backLabel}
+      </button>
     </div>
   );
 }

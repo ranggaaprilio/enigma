@@ -224,17 +224,31 @@ Under 1024 px: one column; *Work*, *Floor* and *Detail* are tabs of the page (`T
 
 **Tasks**
 
-- [ ] Detail panel, tab **Evidence**: the selected work item's verification runs (newest first) with the existing evidence cards (`ProbeEvidence`, `ReviewFindings`, test output tail, screenshot) and the gate buttons Approve / Reject / Stop. The tab shows a count badge with text ("Evidence, 1 waiting"), not a bare dot.
-- [ ] **Needs your review** strip above the canvas: this workspace's entries of `GET /dashboard/review-queue` (verification runs in `review`, phases at `awaiting_review`, proposed QA probes). Each selects its work item and opens the right tab. Empty: the strip is not rendered. It is a labelled `region`; a new entry is announced politely.
-- [ ] The Work list's *Needs you* status comes from the same data.
-- [ ] Manual verification (today's form in a `<details>`): an action "Verify…" in the Evidence tab's header, opening the form with `ProbeEditor` in the panel.
-- [ ] Setup proofs: under their setup item, the gate labelled "Approve environment" with an `InfoTip` (*Setup proof*).
-- [ ] A viewer (no `can_drive`) gets no verification data from the floor endpoint (gotcha 49): the Evidence tab says so in one sentence instead of showing an empty list.
-- [ ] Redirect `verify` → index with `?verification=<uuid>` (the page finds the work item from the run's links); the temporary sidebar group goes. `ReviewQueue.gatePath` and `FloorCanvas` build the new URL.
+- [x] Detail panel, tab **Evidence**: the selected work item's verification runs (newest first) with the existing evidence cards (`ProbeEvidence`, `ReviewFindings`, test output tail, screenshot) and the gate buttons Approve / Reject / Stop. The tab shows a count badge with text ("Evidence, 1 waiting"), not a bare dot.
+- [x] **Needs your review** strip above the canvas: this workspace's entries of `GET /dashboard/review-queue` (verification runs in `review`, phases at `awaiting_review`, proposed QA probes). Each selects its work item and opens the right tab. Empty: the strip is not rendered. It is a labelled `region`; a new entry is announced politely.
+- [x] The Work list's *Needs you* status comes from the same data.
+- [x] Manual verification (today's form in a `<details>`): an action "Verify…" in the Evidence tab's header, opening the form with `ProbeEditor` in the panel.
+- [x] Setup proofs: under their setup item, the gate labelled "Approve environment" with an `InfoTip` (*Setup proof*).
+- [x] A viewer (no `can_drive`) gets no verification data from the floor endpoint (gotcha 49): the Evidence tab says so in one sentence instead of showing an empty list.
+- [x] Redirect `verify` → index with `?verification=<uuid>` (the page finds the work item from the run's links); the temporary sidebar group goes. `ReviewQueue.gatePath` and `FloorCanvas` build the new URL.
 
 **Verification:** `VerificationPanel.test.tsx` cases ported; a test per gate kind that the strip entry opens the right item and tab; the viewer case; by hand, the C5 reviewer example and one setup proof, approved from the Floor.
 
 **Exit:** the sidebar is Floor · Code · Preview · Workspace settings; a gate can be found, read and decided without leaving the Floor; the home page's review queue links land on the right work item.
+
+---
+
+**As built (2026-12-06)**
+
+- **Gates are data** (`lib/workGates.ts`, unit-tested): each entry of `GET /dashboard/review-queue` for this workspace is matched to its work item — a phase or QA probes to the workflow, a verification run to `spec_workflow_id`, else the setup run named by the run's `setup_agent_run_id` (the queue has no setup link, so `useWorkGates` also reads `GET /verification/runs?limit=100`), else the conversation of its `source_agent_run_id` (from the recent developer runs `useWorkItems` already reads; an implement phase's conversation is its workflow). An entry whose work cannot be found keeps `ref: null` and opens by `?verification=`. `components/Work/useWorkGates.ts` polls both every 15 s; a viewer never asks for the runs.
+- **Needs you is additive:** an item a gate waits on is *Needs you* unless it is working; a workflow still says *Needs you* from its own status too, because after an approval the next step (run the next phase) is the person's even though no gate lists it.
+- **The strip** (`Work/ReviewStrip.tsx`) sits above the three columns (and above the tabs under 1280 px): a `section` labelled by its heading "Needs your review" (with the *Gate* glossary mark and "N waiting"), one button per gate (icon + label + title). A verification opens its item on the **Evidence** tab with `?verification=`; a phase opens its workflow at that phase on Activity; QA probes open the workflow. A persistent `aria-live="polite"` line announces only entries that arrive after the first read.
+- **Evidence tab:** "Evidence" or "Evidence, N waiting" (the selected item's verification runs in `review`). It is `VerificationPanel`, now filtered (`belongs`: a conversation's turns via `GET /agent/sessions/{id}`, a workflow's runs by `spec_workflow_id` from the server, a setup run's proof), stacked for the panel's width, in step with `?verification=` both ways, re-read on every gate poll, and reporting a decided gate so the strip and the list refresh. With nothing selected (a hand-started run) every run is listed. The orchestrator station opens this tab.
+- **Manual verification:** *Verify…* in the tab's header (`aria-expanded`) opens the old form with `ProbeEditor`; it says a run started by hand is not linked to the work (the create route takes no link).
+- **Viewer:** the tab is `VerificationPanel`'s own sentence ("You need permission to run agents in this workspace to view verification runs."); no verification request is made.
+- **Redirect:** `verify?run=<id>` → index `?verification=<id>&detail=evidence` (`VerifyRedirect`); the page reads the run (from the list, else `GET /verification/runs/{id}`) and replaces the URL with its work item. `ReviewQueue.gatePath` builds the new URL (and `&phase=` for a phase); `TurnVerification`'s chip and the setup `RunView` link to the Evidence tab. The temporary sidebar group and the `verify` view are gone; `VerificationPanel` lives only in the tab (and `VerificationRunView` in implement's phase detail).
+- **Tests:** `workGates.test.ts` (3); `VerificationPanel.test.tsx` ported (the two layout cases replaced by: form only from *Verify…*, closed with no run either, the per-work filter plus the named run, the server filter and the gate callback); `FloorHomeRoute.test.tsx` +7 (no strip when nothing waits; a verification marks its conversation *Needs you* and opens it on "Evidence, 1 waiting"; a `?verification=` link resolves to its conversation; a setup proof opens its setup item with "Approve environment"; a phase and QA probes open their workflow; the viewer sentence with no verification request); `App.test.tsx` the `verify?run=` redirect and the four-entry sidebar. 504 passed, 1 skipped; lint 0 errors (15 warnings, as on `main`); main bundle 210.34 → 212.30 kB gzip.
+- **Not yet done:** the by-hand check against a live sandbox (the C5 reviewer example and one setup proof, approved from the Floor).
 
 ---
 

@@ -58,12 +58,12 @@ describe("ReviewQueue", () => {
     const run = await screen.findByRole("link", { name: /Checkout totals add up/ });
     expect(run).toHaveAttribute(
       "href",
-      "/workspaces/ws-1/verify?run=11111111-1111-4111-8111-111111111111",
+      "/workspaces/ws-1?verification=11111111-1111-4111-8111-111111111111&detail=evidence",
     );
     expect(run).toHaveTextContent("Verification");
     expect(run).toHaveTextContent("Shop");
     const phase = screen.getByRole("link", { name: /Export CSV/ });
-    expect(phase).toHaveAttribute("href", "/workspaces/ws-2?workflow=wf-1");
+    expect(phase).toHaveAttribute("href", "/workspaces/ws-2?workflow=wf-1&phase=plan");
     expect(phase).toHaveTextContent("Spec Kit · plan");
     expect(screen.getByText("2 waiting")).toBeInTheDocument();
   });

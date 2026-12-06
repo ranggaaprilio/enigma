@@ -165,11 +165,33 @@ type Stub = {
   sessions?: unknown[];
   workflows?: SpecWorkflowResponse[];
   setupRuns?: unknown[];
+  /** Recent developer runs (they map a run to its conversation). */
+  recentRuns?: unknown[];
+  /** The review queue's items (every workspace's). */
+  queue?: unknown[];
+  verificationRuns?: Record<string, unknown>[];
+  /** A conversation's turns. */
+  turns?: unknown[];
 };
 
-function stubApi({ sessions = [], workflows = [], setupRuns = [] }: Stub = {}) {
+function stubApi({
+  sessions = [],
+  workflows = [],
+  setupRuns = [],
+  recentRuns = [],
+  queue = [],
+  verificationRuns = [],
+  turns = [],
+}: Stub = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
+    if (url.endsWith("/dashboard/review-queue")) return jsonResponse({ items: queue });
+    const verification = url.match(/\/verification\/runs\/([0-9a-f-]+)$/);
+    if (verification) {
+      const found = verificationRuns.find((item) => item.id === verification[1]);
+      return jsonResponse(found ? { ...found, evidence: [] } : {});
+    }
+    if (url.includes("/verification/runs")) return jsonResponse(verificationRuns);
     if (url.endsWith(`/agent/sessions`) && method === "POST") {
       return jsonResponse(session(NEW_SESSION_ID, null, "2026-12-06T10:00:00Z"), 201);
     }
@@ -182,17 +204,16 @@ function stubApi({ sessions = [], workflows = [], setupRuns = [] }: Stub = {}) {
     if (method === "DELETE") return jsonResponse({ ok: true });
     if (url.includes("/agent/sessions?")) return jsonResponse(sessions);
     const detail = url.match(/\/agent\/sessions\/([0-9a-f-]+)$/);
-    if (detail) return jsonResponse({ ...session(detail[1], "Add a cache"), turns: [] });
+    if (detail) return jsonResponse({ ...session(detail[1], "Add a cache"), turns });
     if (url.includes("/agent/floor")) return jsonResponse(FLOOR);
     if (url.includes("/agent/runs?") && url.includes("role=devops")) return jsonResponse(setupRuns);
-    if (url.includes("/agent/runs?")) return jsonResponse([]);
+    if (url.includes("/agent/runs?")) return jsonResponse(recentRuns);
     if (url.includes(`/agent/runs/${RUN_SETUP}`)) return jsonResponse(SETUP_RUN);
     if (url.includes(`/agent/runs/${RUN_DEV}`)) return jsonResponse(run(RUN_DEV));
     const flow = url.match(/\/spec\/workflows\/([0-9a-f-]+)$/);
     if (flow) return jsonResponse(workflows.find((item) => item.id === flow[1]) ?? {});
     if (url.endsWith("/spec/workflows")) return jsonResponse(workflows);
     if (url.includes("/artifact")) return jsonResponse({ phase: "specify", path: "spec.md", content: "# Spec" });
-    if (url.includes("/verification/runs")) return jsonResponse([]);
     if (url.includes("/agent/requests")) return jsonResponse([]);
     return jsonResponse({});
   });
@@ -216,10 +237,10 @@ function Location() {
   return <output data-testid="location">{location.search}</output>;
 }
 
-function renderPage(search = "") {
+function renderPage(search = "", role: "owner" | "team_viewer" = "owner") {
   return render(
     <MemoryRouter initialEntries={[`/workspaces/${WS}${search}`]}>
-      <WorkspaceRoleContext.Provider value="owner">
+      <WorkspaceRoleContext.Provider value={role}>
         <WorkspacePathContext.Provider value={`/workspaces/${WS}`}>
           <Routes>
             <Route
@@ -478,5 +499,142 @@ describe("FloorHomeView", () => {
       ),
     );
     await waitFor(() => expect(search().get("session")).toBeNull());
+  });
+
+  describe("gates and evidence (Plan 14 E5)", () => {
+    const VR_QUICK = "d1b2c3d4-0000-4000-8000-000000000011";
+    const VR_SETUP = "d1b2c3d4-0000-4000-8000-000000000012";
+    const queued = (overrides: Record<string, unknown>) => ({
+      type: "verification_run",
+      id: VR_QUICK,
+      workspace_id: WS,
+      workspace_name: "Demo",
+      title: "Add a cache",
+      source: "agent_run",
+      source_agent_run_id: RUN_DEV,
+      spec_workflow_id: null,
+      phase: null,
+      updated_at: "2026-12-05T10:02:00Z",
+      ...overrides,
+    });
+    const verification = (id: string, overrides: Record<string, unknown> = {}) => ({
+      id,
+      workspace_id: WS,
+      plan_ref: "Add a cache",
+      status: "review",
+      source_agent_run_id: RUN_DEV,
+      spec_workflow_id: null,
+      kind: "change",
+      setup_agent_run_id: null,
+      created_at: "2026-12-05T10:02:00Z",
+      updated_at: "2026-12-05T10:02:00Z",
+      ...overrides,
+    });
+    const strip = () => screen.getByRole("region", { name: /Needs your review/ });
+
+    it("shows no strip when nothing waits", async () => {
+      stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+      renderPage();
+      await screen.findByRole("button", { name: /Add a cache/ });
+      expect(screen.queryByRole("region", { name: /Needs your review/ })).not.toBeInTheDocument();
+    });
+
+    it("a waiting verification marks its conversation and opens it on the Evidence tab", async () => {
+      stubApi({
+        sessions: [session(SESSION_ID, "Add a cache"), session(NEW_SESSION_ID, "Other", "2026-12-06T10:00:00Z")],
+        recentRuns: [run(RUN_DEV)],
+        queue: [queued({}), queued({ id: "other-ws", workspace_id: "elsewhere" })],
+        verificationRuns: [verification(VR_QUICK)],
+        turns: [run(RUN_DEV)],
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      const item = await screen.findByRole("button", { name: /Add a cache/ });
+      await waitFor(() => expect(item).toHaveTextContent("Needs you"));
+      await waitFor(() => expect(strip()).toHaveTextContent("1 waiting"));
+
+      await user.click(within(strip()).getByRole("button", { name: /Verification · Add a cache/ }));
+
+      await waitFor(() => expect(search().get("session")).toBe(SESSION_ID));
+      expect(search().get("verification")).toBe(VR_QUICK);
+      expect(search().get("detail")).toBe("evidence");
+      expect(await screen.findByRole("tab", { name: "Evidence, 1 waiting" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    });
+
+    it("finds the conversation of a verification link it has not loaded (the old verify?run= URL)", async () => {
+      stubApi({
+        sessions: [session(SESSION_ID, "Add a cache")],
+        verificationRuns: [verification(VR_QUICK, { status: "approved" })],
+        turns: [run(RUN_DEV)],
+      });
+      renderPage(`?verification=${VR_QUICK}&detail=evidence`);
+
+      await waitFor(() => expect(search().get("session")).toBe(SESSION_ID));
+      expect(search().get("verification")).toBe(VR_QUICK);
+      expect(await screen.findByRole("tab", { name: "Evidence" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("a setup proof opens its setup item, asking to approve the environment", async () => {
+      stubApi({
+        setupRuns: [SETUP_RUN],
+        queue: [queued({ id: VR_SETUP, source: "setup", source_agent_run_id: null, title: "Setup proof" })],
+        verificationRuns: [
+          verification(VR_SETUP, { kind: "setup", source_agent_run_id: null, setup_agent_run_id: RUN_SETUP }),
+        ],
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await within(await screen.findByRole("region", { name: /Needs your review/ })).findByRole("button", { name: /Setup proof/ }));
+
+      await waitFor(() => expect(search().get("run")).toBe(RUN_SETUP));
+      expect(search().get("verification")).toBe(VR_SETUP);
+      expect(await screen.findByRole("button", { name: "Approve environment" })).toBeInTheDocument();
+    });
+
+    it.each([
+      ["spec_phase", "plan", /Phase: plan/],
+      ["spec_qa", null, /QA probes/],
+    ] as const)("a %s gate opens its workflow on the Activity tab", async (type, phase, name) => {
+      stubApi({
+        workflows: [workflow(WF_1, "Export CSV", "2026-12-04T10:00:00Z")],
+        queue: [
+          queued({
+            type,
+            id: type === "spec_qa" ? WF_1 : "p-plan",
+            source: "spec_workflow",
+            source_agent_run_id: null,
+            spec_workflow_id: WF_1,
+            phase,
+            title: "Export CSV",
+          }),
+        ],
+      });
+      const user = userEvent.setup();
+      renderPage(`?compose=1`);
+
+      await user.click(await within(await screen.findByRole("region", { name: /Needs your review/ })).findByRole("button", { name }));
+
+      await waitFor(() => expect(search().get("workflow")).toBe(WF_1));
+      expect(search().get("phase")).toBe(phase);
+      expect(search().get("detail")).toBe("activity");
+      expect(search().get("compose")).toBeNull();
+    });
+
+    it("tells a viewer, in one sentence, that verification is not theirs to see", async () => {
+      const fetchMock = stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+      const user = userEvent.setup();
+      renderPage(`?session=${SESSION_ID}`, "team_viewer");
+
+      await user.click(await screen.findByRole("tab", { name: "Evidence" }));
+
+      expect(await screen.findByText(/need permission to run agents/)).toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/verification/runs"))).toBe(false);
+    });
   });
 });

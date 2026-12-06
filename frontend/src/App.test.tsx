@@ -755,6 +755,31 @@ describe("App auth routing", () => {
     expect(new URLSearchParams(window.location.search).get(param)).toBe(id);
   });
 
+  it("redirects the old verify?run= URL to the Floor's Evidence tab with ?verification=", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(jsonResponse(authUser));
+        }
+        if (url.endsWith("/workspaces")) {
+          return Promise.resolve(jsonResponse([workspace]));
+        }
+        return fallbackResponse(url);
+      }),
+    );
+    const id = "c1b2c3d4-0000-4000-8000-000000000006";
+    window.history.pushState({}, "", `${workspaceBase}/verify?run=${id}`);
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe(workspaceBase));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("verification")).toBe(id);
+    expect(params.get("detail")).toBe("evidence");
+    expect(params.get("run")).toBeNull();
+  });
+
   it("uses the sidebar as the only view navigation and updates active URLs", async () => {
     vi.stubGlobal(
       "fetch",
@@ -772,14 +797,12 @@ describe("App auth routing", () => {
 
     render(<App />);
 
-    // Plan 14 E2–E4: four entries (the Floor is the index), then the temporary Work group
-    // (Verify only; gone after E5).
+    // Plan 14 E2–E5: four entries, the Floor first (it is the index).
     const destinations = [
       ["Floor", workspaceBase],
       ["Code", `${workspaceBase}/code`],
       ["Preview", `${workspaceBase}/preview`],
       ["Workspace settings", `${workspaceBase}/settings`],
-      ["Verify", `${workspaceBase}/verify`],
     ] as const;
 
     await screen.findByText("Project workspace");
@@ -794,21 +817,9 @@ describe("App auth routing", () => {
 
     const follows = (first: Element, second: Element) =>
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const groupStarts = [
-      ["Workspace", "Floor"],
-      ["Work", "Verify"],
-    ] as const;
-    for (const [group, firstLink] of groupStarts) {
-      const groupLabel = within(sidebar as HTMLElement).getByText(group);
-      expect(follows(groupLabel, screen.getByRole("link", { name: firstLink }))).toBe(true);
-    }
-    expect(
-      follows(
-        within(sidebar as HTMLElement).getByRole("link", { name: "Workspace settings" }),
-        within(sidebar as HTMLElement).getByText("Work"),
-      ),
-    ).toBe(true);
-    for (const moved of ["Overview", "Spec", "Agent", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
+    const groupLabel = within(sidebar as HTMLElement).getByText("Workspace");
+    expect(follows(groupLabel, screen.getByRole("link", { name: "Floor" }))).toBe(true);
+    for (const moved of ["Overview", "Spec", "Agent", "Verify", "Files", "Repository", "Terminal", "Commands", "Audit"]) {
       expect(within(sidebar as HTMLElement).queryByRole("link", { name: moved })).toBeNull();
     }
 

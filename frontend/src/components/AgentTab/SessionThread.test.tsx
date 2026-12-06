@@ -293,7 +293,7 @@ describe("SessionThread verification", () => {
               />
             }
           />
-          <Route path="/workspaces/:workspaceId/verify" element={<LocationProbe />} />
+          <Route path="/workspaces/:workspaceId" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -434,7 +434,7 @@ describe("SessionThread verification", () => {
 
     await userEvent.click(chip);
     expect(await screen.findByTestId("location")).toHaveTextContent(
-      `/workspaces/${WS}/verify?run=vr-new`,
+      `/workspaces/${WS}?verification=vr-new&detail=evidence`,
     );
   });
 

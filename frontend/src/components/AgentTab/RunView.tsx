@@ -138,13 +138,17 @@ export function RunView({
           {isSetup && run?.status === "completed" && (
             <Notice tone="neutral">
               <span>
-                Enigma now runs the proposed commands. The proof and its approval are in{" "}
+                Enigma now runs the proposed commands. The proof and its approval are in the{" "}
                 {inRouter ? (
-                  <Link to={href("verify")} relative="path" className="text-primary underline">
-                    Verify
+                  <Link
+                    to={href(`?run=${encodeURIComponent(runId)}&detail=evidence`)}
+                    relative="path"
+                    className="text-primary underline"
+                  >
+                    Evidence tab
                   </Link>
                 ) : (
-                  "Verify"
+                  "Evidence tab"
                 )}
                 .
               </span>

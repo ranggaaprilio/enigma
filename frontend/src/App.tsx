@@ -30,7 +30,7 @@ import { SettingsRoute } from "./routes/SettingsRoute";
 import { SetupRoute } from "./routes/SetupRoute";
 import { TeamMembersRoute } from "./routes/TeamMembersRoute";
 import { TeamRoute } from "./routes/TeamRoute";
-import { FloorRedirect, LegacyTabRedirect } from "./routes/workspace/LegacyTabRedirect";
+import { FloorRedirect, LegacyTabRedirect, VerifyRedirect } from "./routes/workspace/LegacyTabRedirect";
 
 export default function App() {
   return (
@@ -51,6 +51,7 @@ export default function App() {
 // Workspace settings. Their old URLs redirect there and keep their query.
 // Plan 14 E3: the index is the Floor; `floor` redirects to it with its query (`?session=`).
 // Plan 14 E4: Spec and Agent are work on the Floor; `spec?workflow=` and `agents?run=` redirect.
+// Plan 14 E5: Verify is the Floor's Evidence tab; `verify?run=` redirects to `?verification=`.
 const dashboardViews = (
   <>
     <Route index element={<DashboardView view="home" />} />
@@ -58,7 +59,7 @@ const dashboardViews = (
     <Route path="settings" element={<DashboardView view="settings" />} />
     <Route path="spec" element={<FloorRedirect />} />
     <Route path="agents" element={<FloorRedirect />} />
-    <Route path="verify" element={<DashboardView view="verify" />} />
+    <Route path="verify" element={<VerifyRedirect />} />
     <Route path="floor" element={<FloorRedirect />} />
     <Route path="preview" element={<DashboardView view="preview" />} />
     <Route path="files" element={<LegacyTabRedirect to="code" tab="files" />} />
