@@ -16,7 +16,6 @@ import {
   type VerificationRunStatus,
   type WorkspaceResponse,
 } from "../lib/api";
-import { Link, useInRouterContext } from "react-router";
 
 import { usePermissions } from "../auth/permissions";
 import { AgentRunLink } from "./AgentRunLink";
@@ -580,7 +579,7 @@ function EvidenceCard({
           </code>
         )}
         {typeof d.exit_code === "number" && <p>Exit code {d.exit_code}</p>}
-        {agentStatus && <AgentRunNote status={agentStatus} />}
+        {agentStatus && <AgentRunNote status={agentStatus} runId={reviewerRunId(d.agent_run_id)} />}
         {typeof d.timeout === "number" && <p>Timeout {d.timeout}s</p>}
         {stringField(d, "description") && <p>{stringField(d, "description")}</p>}
         {url &&
@@ -659,17 +658,13 @@ function EvidenceScreenshot({
   );
 }
 
-/** The fix agent's outcome, linking to the Agent view where its run can be inspected. */
-function AgentRunNote({ status }: { status: string }) {
-  const inRouter = useInRouterContext();
+/** The fix agent's outcome, linking to its run (Plan 14 E4: shown on the Floor page). */
+function AgentRunNote({ status, runId }: { status: string; runId: string | null }) {
   const label = `Agent run ${status}`;
-  if (!inRouter) return <p>{label}</p>;
+  if (!runId) return <p>{label}</p>;
   return (
     <p>
-      {label} ·{" "}
-      <Link to="../agents" relative="path" className="text-primary underline">
-        Open Agent
-      </Link>
+      {label} · <AgentRunLink runId={runId}>Open its run</AgentRunLink>
     </p>
   );
 }

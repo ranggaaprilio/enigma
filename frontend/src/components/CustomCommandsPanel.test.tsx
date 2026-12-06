@@ -486,7 +486,7 @@ describe("CustomCommandsPanel setup runs (Plan 11 B7)", () => {
     expect(screen.getByText(/enabled when the owner approves its setup proof/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open setup run" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${SETUP_RUN_ID}`,
+      `/workspaces/${WORKSPACE_ID}?run=${SETUP_RUN_ID}`,
     );
   });
 
@@ -519,7 +519,7 @@ describe("CustomCommandsPanel setup runs (Plan 11 B7)", () => {
 
     expect(await screen.findByRole("link", { name: "View progress" })).toHaveAttribute(
       "href",
-      `/workspaces/${WORKSPACE_ID}/agents?run=${SETUP_RUN_ID}`,
+      `/workspaces/${WORKSPACE_ID}?run=${SETUP_RUN_ID}`,
     );
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/agent/setup-runs"),

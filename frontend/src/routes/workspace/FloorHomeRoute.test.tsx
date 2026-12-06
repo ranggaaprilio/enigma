@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceRoleContext } from "../../auth/context";
-import type { AgentFloorResponse, WorkspaceResponse } from "../../lib/api";
+import type { AgentFloorResponse, SpecWorkflowResponse, WorkspaceResponse } from "../../lib/api";
 import { WorkspacePathContext } from "../../lib/workspacePath";
 import { FloorHomeView } from "./FloorHomeRoute";
 
@@ -11,6 +12,9 @@ const WS = "3e15be87-2551-4d70-b972-33fdf68c49eb";
 const SESSION_ID = "a1b2c3d4-0000-4000-8000-000000000001";
 const NEW_SESSION_ID = "a1b2c3d4-0000-4000-8000-000000000002";
 const RUN_DEV = "b1b2c3d4-0000-4000-8000-000000000003";
+const RUN_SETUP = "b1b2c3d4-0000-4000-8000-000000000004";
+const WF_1 = "c1b2c3d4-0000-4000-8000-000000000005";
+const WF_2 = "c1b2c3d4-0000-4000-8000-000000000006";
 
 const workspace = {
   id: WS,
@@ -20,14 +24,14 @@ const workspace = {
   viewer_role: "owner",
 } as unknown as WorkspaceResponse;
 
-const session = (id: string, title: string) => ({
+const session = (id: string, title: string | null, updated = "2026-12-05T10:00:00Z") => ({
   id,
   workspace_id: WS,
   user_id: "u1",
   title,
   status: "active",
-  created_at: "2026-12-05T10:00:00Z",
-  updated_at: "2026-12-05T10:00:00Z",
+  created_at: updated,
+  updated_at: updated,
 });
 
 const FLOOR: AgentFloorResponse = {
@@ -46,8 +50,8 @@ const FLOOR: AgentFloorResponse = {
   probes_count: 0,
 };
 
-const RUN = {
-  id: RUN_DEV,
+const run = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
   workspace_id: WS,
   user_id: "u1",
   session_id: SESSION_ID,
@@ -64,7 +68,74 @@ const RUN = {
   completed_at: "2026-12-05T10:01:00Z",
   error_message: null,
   events: [],
-};
+  ...overrides,
+});
+
+const SETUP_RUN = run(RUN_SETUP, {
+  session_id: null,
+  role: "devops",
+  prompt: "",
+  started_at: "2026-12-01T10:00:00Z",
+  completed_at: "2026-12-01T10:05:00Z",
+  events: [
+    {
+      id: "ev-1",
+      agent_run_id: RUN_SETUP,
+      event_type: "output_text",
+      content: "Installed dependencies and proposed 3 commands.",
+      metadata: {},
+      tool_call_id: null,
+      created_at: "2026-12-01T10:04:00Z",
+    },
+  ],
+});
+
+const PHASES = ["constitution", "specify", "clarify", "plan", "analyze", "tasks", "implement"];
+
+function workflow(id: string, name: string, updated: string): SpecWorkflowResponse {
+  return {
+    id,
+    workspace_id: WS,
+    user_id: "u1",
+    feature_name: name,
+    feature_slug: "001-x",
+    description: "",
+    branch: "001-x",
+    spec_dir: "specs/001-x",
+    worktree_path: null,
+    status: "awaiting_review",
+    current_phase: "specify",
+    created_at: updated,
+    updated_at: updated,
+    phases: PHASES.map((phase, index) => ({
+      id: `${id}-p${index}`,
+      workflow_id: id,
+      phase: phase as SpecWorkflowResponse["current_phase"],
+      status: phase === "specify" ? "awaiting_review" : phase === "constitution" ? "approved" : "pending",
+      artifact_path: null,
+      agent_run_id: null,
+      reviewed_by: null,
+      reviewed_at: null,
+      review_notes: null,
+      attempt: 1,
+      created_at: updated,
+      updated_at: updated,
+    })),
+  };
+}
+
+class MockWebSocket {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onopen: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  readyState = 1;
+  constructor(public url: string) {}
+  close() {
+    this.readyState = 3;
+  }
+  send() {}
+}
 
 beforeAll(() => {
   // React Flow's jsdom shims (gotcha 49), as in FloorPanel.test.tsx.
@@ -86,21 +157,43 @@ beforeAll(() => {
   });
 });
 
-function jsonResponse(payload: unknown) {
-  return Promise.resolve({ ok: true, status: 200, json: async () => payload });
+function jsonResponse(payload: unknown, status = 200) {
+  return Promise.resolve({ ok: true, status, json: async () => payload });
 }
 
-function stubApi(sessions: unknown[]) {
+type Stub = {
+  sessions?: unknown[];
+  workflows?: SpecWorkflowResponse[];
+  setupRuns?: unknown[];
+};
+
+function stubApi({ sessions = [], workflows = [], setupRuns = [] }: Stub = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-    if (url.endsWith(`/workspaces/${WS}/agent/sessions`) && init?.method === "POST") {
-      return jsonResponse(session(NEW_SESSION_ID, "New one"));
+    const method = init?.method ?? "GET";
+    if (url.endsWith(`/agent/sessions`) && method === "POST") {
+      return jsonResponse(session(NEW_SESSION_ID, null, "2026-12-06T10:00:00Z"), 201);
     }
+    if (url.includes("/turns") && method === "POST") {
+      return jsonResponse(run("b1b2c3d4-0000-4000-8000-000000000009", { session_id: NEW_SESSION_ID }), 201);
+    }
+    if (url.endsWith("/spec/workflows") && method === "POST") {
+      return jsonResponse(workflow(WF_2, "Export CSV", "2026-12-06T10:00:00Z"), 201);
+    }
+    if (method === "DELETE") return jsonResponse({ ok: true });
     if (url.includes("/agent/sessions?")) return jsonResponse(sessions);
     const detail = url.match(/\/agent\/sessions\/([0-9a-f-]+)$/);
     if (detail) return jsonResponse({ ...session(detail[1], "Add a cache"), turns: [] });
     if (url.includes("/agent/floor")) return jsonResponse(FLOOR);
-    if (url.includes(`/agent/runs/${RUN_DEV}`)) return jsonResponse(RUN);
+    if (url.includes("/agent/runs?") && url.includes("role=devops")) return jsonResponse(setupRuns);
+    if (url.includes("/agent/runs?")) return jsonResponse([]);
+    if (url.includes(`/agent/runs/${RUN_SETUP}`)) return jsonResponse(SETUP_RUN);
+    if (url.includes(`/agent/runs/${RUN_DEV}`)) return jsonResponse(run(RUN_DEV));
+    const flow = url.match(/\/spec\/workflows\/([0-9a-f-]+)$/);
+    if (flow) return jsonResponse(workflows.find((item) => item.id === flow[1]) ?? {});
+    if (url.endsWith("/spec/workflows")) return jsonResponse(workflows);
+    if (url.includes("/artifact")) return jsonResponse({ phase: "specify", path: "spec.md", content: "# Spec" });
     if (url.includes("/verification/runs")) return jsonResponse([]);
+    if (url.includes("/agent/requests")) return jsonResponse([]);
     return jsonResponse({});
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -146,18 +239,21 @@ function renderPage(search = "") {
 }
 
 const search = () => new URLSearchParams(screen.getByTestId("location").textContent ?? "");
+const detail = () => screen.getByRole("region", { name: "Detail" });
 
 beforeEach(() => {
   stubWidth(true);
+  vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 describe("FloorHomeView", () => {
-  it("shows the work, the Floor and the detail side by side on a wide screen", async () => {
-    stubApi([session(SESSION_ID, "Add a cache")]);
+  it("shows the work, the Floor and the detail side by side, the newest work selected", async () => {
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
 
     renderPage();
 
@@ -165,28 +261,29 @@ describe("FloorHomeView", () => {
     expect(page).toHaveAttribute("data-layout", "columns");
     expect(screen.getByRole("heading", { name: /^Work/ })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Floor" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Detail" })).toBeInTheDocument();
     expect(screen.queryByRole("tablist", { name: "Workspace" })).toBeNull();
-    // Nothing selected: the detail panel shows the conversation, with its composer.
-    expect(await screen.findByTestId("agent-composer")).toBeInTheDocument();
+    // The newest work is selected and written down; its thread and composer are in the panel.
+    await waitFor(() => expect(search().get("session")).toBe(SESSION_ID));
+    expect(await within(detail()).findByText(/What should the agent work on/)).toBeInTheDocument();
+    expect(within(detail()).getByTestId("agent-composer")).toBeInTheDocument();
   });
 
-  it("makes the columns tabs under 1280 px, the Floor first", async () => {
+  it("makes the columns tabs under 1280 px, the work's activity first", async () => {
     stubWidth(false);
-    stubApi([session(SESSION_ID, "Add a cache")]);
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
 
     renderPage();
 
     expect(await screen.findByTestId("floor-home")).toHaveAttribute("data-layout", "tabs");
     const tabs = within(screen.getByRole("tablist", { name: "Workspace" })).getAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Floor", "Work", "Detail"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Detail", "Work", "Floor"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
   });
 
   it("selecting a station shows its run in the detail panel and puts it in the URL", async () => {
     stubWidth(false);
-    stubApi([session(SESSION_ID, "Add a cache")]);
-    renderPage();
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+    renderPage(`?session=${SESSION_ID}&pane=floor`);
 
     fireEvent.click(await screen.findByLabelText(/^Developer:/));
 
@@ -194,18 +291,43 @@ describe("FloorHomeView", () => {
     // On a narrow screen the detail tab comes forward.
     expect(search().get("pane")).toBe("detail");
     expect(await screen.findByRole("heading", { name: "Agent run" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      `/workspaces/${WS}/agents?run=${RUN_DEV}`,
-    );
     expect(screen.getByLabelText(/^Developer:/)).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Back to the conversation" }));
     await waitFor(() => expect(search().get("run")).toBeNull());
+    expect(search().get("session")).toBe(SESSION_ID);
+  });
+
+  it("the Floor is a side panel that can be closed to a rail, and the choice is remembered", async () => {
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+    renderPage(`?session=${SESSION_ID}`);
+
+    expect(await screen.findByRole("region", { name: "Floor" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide floor" }));
+
+    expect(screen.queryByRole("region", { name: "Floor" })).toBeNull();
+    const show = screen.getByRole("button", { name: "Show floor" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    expect(window.localStorage.getItem("enigma.floor-open")).toBe("0");
+    // The conversation stays where it was.
+    expect(within(detail()).getByTestId("agent-composer")).toBeInTheDocument();
+
+    fireEvent.click(show);
+    expect(await screen.findByRole("region", { name: "Floor" })).toBeInTheDocument();
+    expect(window.localStorage.getItem("enigma.floor-open")).toBe("1");
+  });
+
+  it("opens with the Floor closed when it was closed last time", async () => {
+    window.localStorage.setItem("enigma.floor-open", "0");
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+    renderPage(`?session=${SESSION_ID}`);
+
+    expect(await screen.findByRole("button", { name: "Show floor" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Floor" })).toBeNull();
   });
 
   it("opens the conversation and run named in the URL", async () => {
-    const fetchMock = stubApi([session(SESSION_ID, "Add a cache")]);
+    const fetchMock = stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
 
     renderPage(`?session=${SESSION_ID}&run=${RUN_DEV}`);
 
@@ -217,20 +339,144 @@ describe("FloorHomeView", () => {
     );
   });
 
-  it("guides a workspace with no conversation, and New focuses the composer", async () => {
-    stubApi([]);
+  it("opens the conversation of a run a link names alone (the old agents?run= URL)", async () => {
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+
+    renderPage(`?run=${RUN_DEV}`);
+
+    await waitFor(() => expect(search().get("session")).toBe(SESSION_ID));
+    expect(search().get("run")).toBe(RUN_DEV);
+    expect(await screen.findByRole("heading", { name: "Agent run" })).toBeInTheDocument();
+  });
+
+  it("offers the New work box when there is no work, and Quick starts a conversation", async () => {
+    const fetchMock = stubApi();
+    const user = userEvent.setup();
 
     renderPage();
 
-    expect(await screen.findByText(/No conversation yet/)).toBeInTheDocument();
-    // The detail panel's button; the Work list has its own "New session" too.
-    fireEvent.click(within(screen.getByRole("region", { name: "Detail" })).getByRole("button", { name: "New session" }));
+    const floor = await screen.findByRole("region", { name: "Floor" });
+    expect(await within(floor).findByText(/No work yet. Start something with/)).toBeInTheDocument();
+    expect(within(floor).getByRole("button", { name: /Set up environment/ })).toBeInTheDocument();
+    const box = await within(detail()).findByTestId("new-work-composer");
+    await user.type(within(box).getByLabelText("What should the agent do?"), "Add a cache");
+    await user.click(within(box).getByRole("button", { name: "Start" }));
 
     await waitFor(() => expect(search().get("session")).toBe(NEW_SESSION_ID));
+    const turn = fetchMock.mock.calls.find(([url, init]) => String(url).includes("/turns") && init?.method === "POST");
+    expect(turn?.[0]).toContain(`/agent/sessions/${NEW_SESSION_ID}/turns`);
+    expect(JSON.parse(String(turn?.[1]?.body))).toMatchObject({ prompt: "Add a cache" });
+    // The server titles a conversation from its first prompt; the thread's read updates the row.
+    expect(
+      await within(screen.getByRole("list", { name: "Work items" })).findByText("Add a cache"),
+    ).toBeInTheDocument();
+  });
+
+  it("New work opens the box with the cursor in it", async () => {
+    stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(search().get("session")).toBe(SESSION_ID));
+
+    await user.click(screen.getByTestId("new-work"));
+
+    await waitFor(() => expect(search().get("compose")).toBe("1"));
+    expect(search().get("session")).toBeNull();
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(screen.getByTestId("agent-composer")).getByRole("textbox"),
+        within(screen.getByTestId("new-work-composer")).getByRole("textbox"),
       ),
     );
+  });
+
+  it("Planned starts a Spec Kit workflow and selects it", async () => {
+    const fetchMock = stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+    window.localStorage.setItem(`enigma.work-mode:${WS}`, "planned");
+    const user = userEvent.setup();
+    renderPage("?compose=1");
+
+    const box = await within(detail()).findByTestId("new-work-composer");
+    await user.type(within(box).getByLabelText("Feature name"), "Export CSV");
+    await user.type(within(box).getByLabelText("Describe what you want built"), "Download as CSV");
+    await user.click(within(box).getByRole("button", { name: "Start planned work" }));
+
+    await waitFor(() => expect(search().get("workflow")).toBe(WF_2));
+    const created = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith("/spec/workflows") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({
+      feature_name: "Export CSV",
+      description: "Download as CSV",
+    });
+    expect(await screen.findByRole("navigation", { name: "Phases" })).toBeInTheDocument();
+  });
+
+  it("opens the workflow a review-queue link names: its phases above the Floor, the phase in the panel", async () => {
+    stubApi({
+      sessions: [session(SESSION_ID, "Add a cache")],
+      workflows: [
+        workflow(WF_1, "Add SSO login", "2026-12-05T11:00:00Z"),
+        workflow(WF_2, "Export CSV", "2026-12-04T11:00:00Z"),
+      ],
+    });
+
+    renderPage(`?workflow=${WF_2}`);
+
+    expect(await within(detail()).findByRole("heading", { name: "Export CSV" })).toBeInTheDocument();
+    const phases = screen.getByRole("navigation", { name: "Phases" });
+    expect(within(phases).getByRole("button", { name: "Specify, waiting for review" })).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(screen.getByText("Roles join when implement starts.")).toBeInTheDocument();
+    expect(await within(detail()).findByRole("heading", { name: "Specify" })).toBeInTheDocument();
+
+    fireEvent.click(within(phases).getByRole("button", { name: "Plan, not run" }));
+    await waitFor(() => expect(search().get("phase")).toBe("plan"));
+    expect(await within(detail()).findByRole("heading", { name: "Plan" })).toBeInTheDocument();
+  });
+
+  it("lists setup runs, which have no conversation, and shows the selected one's progress", async () => {
+    stubApi({ sessions: [session(SESSION_ID, "Fix parser")], setupRuns: [SETUP_RUN] });
+    const user = userEvent.setup();
+    renderPage(`?session=${SESSION_ID}`);
+
+    await user.click(await screen.findByRole("button", { name: /Set up environment/ }));
+
+    await waitFor(() => expect(search().get("run")).toBe(RUN_SETUP));
+    expect(await screen.findByText("Installed dependencies and proposed 3 commands.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Setup run" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^DevOps:/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Fix parser/ }));
+    expect(await within(detail()).findByText(/What should the agent work on/)).toBeInTheDocument();
+  });
+
+  it("opens on the setup run a link names", async () => {
+    const fetchMock = stubApi({ sessions: [session(SESSION_ID, "Fix parser")], setupRuns: [SETUP_RUN] });
+
+    renderPage(`?run=${RUN_SETUP}`);
+
+    expect(await screen.findByText("Installed dependencies and proposed 3 commands.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Setup run" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Set up environment/ })).toHaveAttribute("aria-current", "true");
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/agent/runs/${RUN_SETUP}`), expect.anything());
+  });
+
+  it("deletes a conversation after confirmation", async () => {
+    const fetchMock = stubApi({ sessions: [session(SESSION_ID, "Doomed")] });
+    const user = userEvent.setup();
+    renderPage(`?session=${SESSION_ID}`);
+
+    await user.click(await screen.findByLabelText("Delete session"));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/agent/sessions/${SESSION_ID}`),
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    await waitFor(() => expect(search().get("session")).toBeNull());
   });
 });

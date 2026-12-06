@@ -53,7 +53,7 @@ describe("SetupEnvironmentAction", () => {
     await userEvent.click(screen.getByRole("button", { name: "Set up environment" }));
 
     const link = await screen.findByRole("link", { name: "View progress" });
-    expect(link).toHaveAttribute("href", `/workspaces/${WORKSPACE_ID}/agents?run=${RUN_ID}`);
+    expect(link).toHaveAttribute("href", `/workspaces/${WORKSPACE_ID}?run=${RUN_ID}`);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(new RegExp(`/workspaces/${WORKSPACE_ID}/agent/setup-runs$`)),
       expect.objectContaining({ method: "POST" }),

@@ -57,14 +57,8 @@ export function WorkspaceSummary({ workspace }: { workspace: WorkspaceResponse }
   );
 }
 
-/** "Set up environment". `agentsPath` is the Agent page relative to the page it renders on. */
-export function EnvironmentCard({
-  workspace,
-  agentsPath,
-}: {
-  workspace: WorkspaceResponse;
-  agentsPath: string;
-}) {
+/** "Set up environment"; its progress link opens the run on the Floor page. */
+export function EnvironmentCard({ workspace }: { workspace: WorkspaceResponse }) {
   return (
     <div className="rounded-md border border-line bg-white p-4">
       <p className="text-sm font-semibold">Environment</p>
@@ -72,7 +66,7 @@ export function EnvironmentCard({
         Let the agent install what the repository needs and propose its install, dev and test
         commands. Enigma then runs them, and the owner approves the result in Verify.
       </p>
-      <SetupEnvironmentAction workspaceId={workspace.id} agentsPath={agentsPath} />
+      <SetupEnvironmentAction workspaceId={workspace.id} />
     </div>
   );
 }
@@ -112,7 +106,7 @@ export function WorkspaceEnvironmentSettings({
 }) {
   return (
     <section className="grid gap-4">
-      <EnvironmentCard workspace={workspace} agentsPath="../agents" />
+      <EnvironmentCard workspace={workspace} />
       <EnvVarEditor
         workspace={workspace}
         envVars={envVars}

@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useInRouterContext } from "react-router";
 
 import { listAgentRequests, type AgentRequestResponse } from "../../lib/api";
-import { useWorkspaceHref } from "../../lib/workspacePath";
 import { AgentRunLink } from "../AgentRunLink";
 import { cut, plain } from "../FloorPanel/floorModel";
 import { InfoTip } from "../ui/InfoTip";
@@ -39,8 +37,6 @@ export function PhaseRequests({
   live?: boolean;
 }) {
   const [requests, setRequests] = useState<AgentRequestResponse[]>([]);
-  const inRouter = useInRouterContext();
-  const href = useWorkspaceHref();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,21 +60,10 @@ export function PhaseRequests({
   if (requests.length === 0) return null;
   return (
     <div className="mt-4 rounded-md border border-line p-4" data-testid="spec-phase-requests">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="flex items-center gap-1 text-sm font-semibold text-ink">
-          Requests to other roles <InfoTip term="Request" />
-        </h4>
-        {inRouter && (
-          <Link
-            // Plan 14 E3: the Floor is the workspace's own page.
-            to={href(`?session=${encodeURIComponent(sessionId)}`)}
-            relative="path"
-            className="text-xs text-primary underline"
-          >
-            Watch on the floor
-          </Link>
-        )}
-      </div>
+      {/* Plan 14 E4: the phase is shown beside its conversation's floor, so no link to it. */}
+      <h4 className="flex items-center gap-1 text-sm font-semibold text-ink">
+        Requests to other roles <InfoTip term="Request" />
+      </h4>
       <ul className="mt-3 flex flex-col gap-3">
         {requests.map((item) => (
           <li key={item.id} className="rounded-md border border-line bg-white p-3 text-sm">

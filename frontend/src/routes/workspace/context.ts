@@ -17,14 +17,7 @@ export type WorkspaceState =
   | { status: "ready"; workspace: WorkspaceResponse | null; envVars: WorkspaceEnvVarResponse[] }
   | { status: "error"; message: string };
 
-export type DashboardViewId =
-  | "home"
-  | "code"
-  | "settings"
-  | "preview"
-  | "spec"
-  | "agent"
-  | "verify";
+export type DashboardViewId = "home" | "code" | "settings" | "preview" | "verify";
 export type PreviewStatusSnapshot = {
   /** Count of currently-running services (Epic 11); a single legacy dev server counts as 1. */
   running: number;
