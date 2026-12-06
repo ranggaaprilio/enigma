@@ -624,7 +624,7 @@ export function CustomCommandsPanel({ workspace }: { workspace: WorkspaceRespons
                     <p className="mt-2 text-xs text-ink/70">
                       {selectedCommand.enabled
                         ? "A setup run proposed this command."
-                        : "A setup run proposed this command. It is enabled when the owner approves its setup proof in Verify."}{" "}
+                        : "A setup run proposed this command. It is enabled when the owner approves its setup proof (on the Floor, the setup item's Evidence tab)."}{" "}
                       <AgentRunLink runId={selectedCommand.proposed_by_agent_run_id}>
                         Open setup run
                       </AgentRunLink>{" "}
