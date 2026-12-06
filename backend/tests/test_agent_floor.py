@@ -23,6 +23,8 @@ from app.models import (
     AgentRun,
     AgentSession,
     Project,
+    SpecPhase,
+    SpecWorkflow,
     Team,
     TeamMember,
     VerificationEvidence,
@@ -291,6 +293,139 @@ async def test_a_session_of_another_workspace_is_not_found(api):
 
     assert response.status_code == 404
     assert "Redis" not in response.text
+
+
+async def _spec_floor(session):
+    """A Spec Kit implement conversation whose workflow is being verified, with a fix running.
+
+    The verification is linked to the workflow, not to a run, and the fix run has no session.
+    """
+    user, workspace = await seed(session)
+    conversation = AgentSession(workspace_id=workspace.id, user_id=user.id, created_at=T0)
+    other = AgentSession(workspace_id=workspace.id, user_id=user.id, created_at=T0)
+    session.add_all([conversation, other])
+    await session.flush()
+    workflow = SpecWorkflow(
+        workspace_id=workspace.id,
+        user_id=user.id,
+        feature_name="Users",
+        description="users api",
+        feature_slug="001-users",
+        branch="001-users",
+        spec_dir="specs/001-users",
+    )
+    session.add(workflow)
+    await session.flush()
+    implement = _run(user, workspace, minute=0, session_id=conversation.id)
+    fix = _run(user, workspace, minute=2, status="executing")
+    done_fix = _run(user, workspace, minute=1)
+    session.add_all([implement, fix, done_fix])
+    await session.flush()
+    session.add(
+        SpecPhase(
+            workflow_id=workflow.id,
+            phase="implement",
+            status="awaiting_review",
+            agent_run_id=implement.id,
+            session_id=conversation.id,
+        )
+    )
+    stale = VerificationRun(
+        workspace_id=workspace.id,
+        plan_ref="earlier attempt",
+        status="rejected",
+        spec_workflow_id=workflow.id,
+        created_at=T0 - timedelta(minutes=5),
+    )
+    verification = VerificationRun(
+        workspace_id=workspace.id,
+        plan_ref="spec",
+        status="fixing",
+        spec_workflow_id=workflow.id,
+        agent_run_id=fix.id,
+        iteration=1,
+        created_at=T0 + timedelta(minutes=1),
+    )
+    session.add_all([stale, verification])
+    await session.flush()
+    session.add(
+        VerificationEvidence(
+            run_id=verification.id,
+            kind="fix",
+            status="passed",
+            detail={"agent_run_id": str(done_fix.id)},
+            created_at=T0 + timedelta(minutes=2),
+        )
+    )
+    await session.commit()
+    return {
+        "user": user,
+        "workspace": workspace,
+        "conversation": conversation,
+        "other": other,
+        "implement": implement,
+        "fix": fix,
+        "done_fix": done_fix,
+        "verification": verification,
+    }
+
+
+async def test_a_spec_kit_implement_floor_holds_its_workflows_verification_and_fix_runs(api):
+    f = await _spec_floor(api)
+    await _as(f["user"])
+
+    response = await _get(f["workspace"].id, f["conversation"].id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verification = body["verification"]
+    assert verification["id"] == str(f["verification"].id)
+    assert verification["status"] == "fixing"
+    assert verification["source_agent_run_id"] is None
+    assert verification["evidence"] == [
+        {"kind": "fix", "status": "passed", "agent_run_id": str(f["done_fix"].id)}
+    ]
+    assert "fix_run_id" not in verification
+    # Both fix runs have no session; they are found through the verification.
+    assert [run["id"] for run in body["runs"]] == [
+        str(f["implement"].id),
+        str(f["done_fix"].id),
+        str(f["fix"].id),
+    ]
+
+
+async def test_another_conversation_does_not_get_the_workflows_verification(api):
+    f = await _spec_floor(api)
+    await _as(f["user"])
+
+    response = await _get(f["workspace"].id, f["other"].id)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["verification"] is None
+    assert response.json()["runs"] == []
+
+
+async def test_a_viewer_gets_no_spec_kit_verification_and_no_fix_runs(api):
+    session = api
+    f = await _spec_floor(session)
+    viewer, _ = await seed(session)
+    project = Project(name="P", slug=f"p-{uuid4().hex[:6]}")
+    session.add(project)
+    await session.flush()
+    team = Team(project_id=project.id, name="T", slug=f"t-{uuid4().hex[:6]}")
+    session.add(team)
+    await session.flush()
+    session.add(TeamMember(team_id=team.id, user_id=viewer.id, role="viewer"))
+    f["workspace"].team_id = team.id
+    await session.commit()
+    await _as(viewer)
+
+    response = await _get(f["workspace"].id, f["conversation"].id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["verification"] is None
+    assert [run["id"] for run in body["runs"]] == [str(f["implement"].id)]
 
 
 async def test_the_floor_needs_a_session_id(api):
