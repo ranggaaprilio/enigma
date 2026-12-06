@@ -1,6 +1,7 @@
 import asyncio
 import time
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -88,6 +89,17 @@ class AgentSessionArchivedError(Exception):
 class AgentSessionReadOnlyError(Exception):
     """Plan 12 C8: the conversation belongs to a Spec Kit phase (HTTP 409). A person continues
     that work with *Request changes*, never with a turn of their own."""
+
+
+def _without_nul(value: Any) -> Any:
+    """``value`` with every NUL character removed from its strings, nested ones included."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_without_nul(key): _without_nul(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_without_nul(item) for item in value]
+    return value
 
 
 class AgentRuntime:
@@ -1072,6 +1084,9 @@ class AgentService:
         content: str,
         metadata: dict,
     ) -> AgentEvent:
+        # Postgres text and JSONB cannot hold NUL; a tool's output can (a binary file).
+        content = _without_nul(content)
+        metadata = _without_nul(metadata)
         raw_tool_call_id = metadata.get("tool_call_id")
         tool_call_id = str(raw_tool_call_id) if raw_tool_call_id is not None else None
         event = AgentEvent(
