@@ -64,7 +64,7 @@ export function EnvironmentCard({ workspace }: { workspace: WorkspaceResponse })
       <p className="text-sm font-semibold">Environment</p>
       <p className="mb-3 mt-1 text-sm text-ink/60">
         Let the agent install what the repository needs and propose its install, dev and test
-        commands. Enigma then runs them, and the owner approves the result in Verify.
+        commands. Enigma then runs them, and the owner approves the result on the Floor.
       </p>
       <SetupEnvironmentAction workspaceId={workspace.id} />
     </div>

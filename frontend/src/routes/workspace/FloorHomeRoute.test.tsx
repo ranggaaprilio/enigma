@@ -172,6 +172,8 @@ type Stub = {
   verificationRuns?: Record<string, unknown>[];
   /** A conversation's turns. */
   turns?: unknown[];
+  /** The workspace's custom commands. */
+  commands?: { enabled: boolean }[];
 };
 
 function stubApi({
@@ -182,10 +184,12 @@ function stubApi({
   queue = [],
   verificationRuns = [],
   turns = [],
+  commands = [],
 }: Stub = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url.endsWith("/dashboard/review-queue")) return jsonResponse({ items: queue });
+    if (url.endsWith("/commands")) return jsonResponse(commands);
     const verification = url.match(/\/verification\/runs\/([0-9a-f-]+)$/);
     if (verification) {
       const found = verificationRuns.find((item) => item.id === verification[1]);
@@ -265,6 +269,8 @@ const detail = () => screen.getByRole("region", { name: "Detail" });
 beforeEach(() => {
   stubWidth(true);
   vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
+  // The tour (E6) is tested on its own below; elsewhere it has been seen.
+  window.localStorage.setItem("enigma.tour-seen", "1");
 });
 
 afterEach(() => {
@@ -377,8 +383,9 @@ describe("FloorHomeView", () => {
     renderPage();
 
     const floor = await screen.findByRole("region", { name: "Floor" });
-    expect(await within(floor).findByText(/No work yet. Start something with/)).toBeInTheDocument();
-    expect(within(floor).getByRole("button", { name: /Set up environment/ })).toBeInTheDocument();
+    expect(await within(floor).findByText(/No work yet. The steps to get started are in the detail panel/)).toBeInTheDocument();
+    // E6: setting up is step 1 of the empty state, in the detail panel.
+    expect(await within(detail()).findByRole("button", { name: /Set up environment/ })).toBeInTheDocument();
     const box = await within(detail()).findByTestId("new-work-composer");
     await user.type(within(box).getByLabelText("What should the agent do?"), "Add a cache");
     await user.click(within(box).getByRole("button", { name: "Start" }));
@@ -635,6 +642,105 @@ describe("FloorHomeView", () => {
 
       expect(await screen.findByText(/need permission to run agents/)).toBeInTheDocument();
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/verification/runs"))).toBe(false);
+    });
+  });
+
+  describe("the empty state and the tour (Plan 14 E6)", () => {
+    beforeEach(() => window.localStorage.removeItem("enigma.tour-seen"));
+
+    it.each([
+      [[], ["Start here", "To do", "Later"]],
+      [[{ enabled: false }], ["Start here", "To do", "Later"]],
+      [[{ enabled: true }], ["Done", "Start here", "Later"]],
+    ] as const)("shows the three steps with their state (commands %j)", async (commands, states) => {
+      window.localStorage.setItem("enigma.tour-seen", "1");
+      stubApi({ commands: [...commands] });
+      renderPage();
+
+      await waitFor(() => expect(screen.getByTestId("step-1")).not.toHaveTextContent("Checking"));
+      states.forEach((state, index) =>
+        expect(screen.getByTestId(`step-${index + 1}`)).toHaveTextContent(state),
+      );
+      const setUp = within(screen.getByTestId("step-1")).queryByRole("button", { name: /Set up environment/ });
+      expect(Boolean(setUp)).toBe(states[0] !== "Done");
+    });
+
+    it("Write it puts the cursor in the New work box", async () => {
+      window.localStorage.setItem("enigma.tour-seen", "1");
+      stubApi();
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: /Write it/ }));
+      await waitFor(() => expect(screen.getByLabelText("What should the agent do?")).toHaveFocus());
+    });
+
+    it("shows no steps once there is work", async () => {
+      stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+      renderPage();
+      await screen.findByRole("button", { name: /Add a cache/ });
+      expect(screen.queryByRole("heading", { name: "Get started" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("walks the tour by keyboard, Back and Next, and returns focus when done", async () => {
+      stubApi();
+      const user = userEvent.setup();
+      renderPage();
+
+      const dialog = await screen.findByRole("dialog", { name: "Your work" });
+      expect(dialog).toHaveTextContent("Step 1 of 5");
+      expect(within(dialog).getByRole("heading", { name: "Your work" })).toHaveFocus();
+      expect(within(dialog).queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole("button", { name: "Next" }));
+      expect(await screen.findByRole("dialog", { name: "New work, two modes" })).toHaveTextContent("Step 2 of 5");
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      expect(screen.getByRole("dialog", { name: "Your work" })).toBeInTheDocument();
+
+      for (const title of ["New work, two modes", "The Floor", "Activity, Evidence, Preview", "Needs your review"]) {
+        await user.keyboard("{Tab}");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+      }
+      await user.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(window.localStorage.getItem("enigma.tour-seen")).toBe("1");
+    });
+
+    it("Escape skips the tour, which is then not shown again", async () => {
+      stubApi();
+      const user = userEvent.setup();
+      const first = renderPage();
+
+      await screen.findByRole("dialog", { name: "Your work" });
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      first.unmount();
+
+      renderPage();
+      await screen.findByRole("heading", { name: "Get started" });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("the help button replays the tour, returns focus to it, and lists the glossary", async () => {
+      window.localStorage.setItem("enigma.tour-seen", "1");
+      stubApi({ sessions: [session(SESSION_ID, "Add a cache")] });
+      const user = userEvent.setup();
+      renderPage();
+
+      const help = await screen.findByRole("button", { name: "Help: tour and glossary" });
+      await user.click(help);
+      expect(help).toHaveAttribute("aria-expanded", "true");
+      const region = screen.getByRole("region", { name: "Help" });
+      expect(within(region).getByText("Setup proof")).toBeInTheDocument();
+
+      await user.click(within(region).getByRole("button", { name: "Take the tour" }));
+      expect(await screen.findByRole("dialog", { name: "Your work" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Skip tour" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(help).toHaveFocus();
     });
   });
 });

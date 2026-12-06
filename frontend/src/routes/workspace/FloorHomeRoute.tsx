@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { Network, PanelRightClose, Plus } from "lucide-react";
 
+import { AuthContext } from "../../auth/context";
 import { usePermissions } from "../../auth/permissions";
 import { RunView } from "../../components/AgentTab/RunView";
 import { SessionThread } from "../../components/AgentTab/SessionThread";
@@ -11,9 +12,14 @@ import { PhaseStepper } from "../../components/SpecPanel/PhaseStepper";
 import { isPhaseName } from "../../components/SpecPanel/phases";
 import { useWorkflow } from "../../components/SpecPanel/useWorkflow";
 import { WorkflowActivity } from "../../components/SpecPanel/WorkflowActivity";
+import { FLOOR_TOUR } from "../../components/Tour/floorTour";
+import { HelpMenu } from "../../components/Tour/HelpMenu";
+import { Tour } from "../../components/Tour/Tour";
+import { markTourSeen, tourSeen } from "../../components/Tour/tourStorage";
 import { InfoTip } from "../../components/ui/InfoTip";
 import { Tabs } from "../../components/ui/Tabs";
 import { VerificationPanel } from "../../components/VerificationPanel";
+import { GettingStarted } from "../../components/Work/GettingStarted";
 import { NewWorkComposer } from "../../components/Work/NewWorkComposer";
 import { ReviewStrip } from "../../components/Work/ReviewStrip";
 import { plannedFloor, runFloor } from "../../components/Work/staticFloor";
@@ -40,7 +46,6 @@ import { useMediaQuery } from "../../lib/useMediaQuery";
 import { applyGates, sameRef, type Gate, type WorkRef } from "../../lib/workGates";
 import type { WorkItem } from "../../lib/workItems";
 import { RUN_ID_PATTERN, type PreviewStatusSnapshot } from "./context";
-import { EnvironmentCard } from "./WorkspaceGeneral";
 
 // React Flow is only needed for the canvas: its own chunk, loaded behind a skeleton.
 const FloorPanel = lazy(() =>
@@ -155,6 +160,9 @@ export function FloorHomeView({
     }
   };
   const [focusComposer, setFocusComposer] = useState(false);
+  // Plan 14 E6: the tour, once per person per browser, on a workspace with no work yet.
+  const userId = useContext(AuthContext)?.user?.id ?? null;
+  const [tourOpen, setTourOpen] = useState(false);
   /** A conversation whose first turn was refused: the retry reuses it. */
   const pendingSession = useRef<AgentSessionResponse | null>(null);
 
@@ -394,6 +402,15 @@ export function FloorHomeView({
     [sessionsApi],
   );
 
+  const noWork = work.loaded && items.length === 0;
+  useEffect(() => {
+    if (noWork && !tourSeen(userId)) setTourOpen(true);
+  }, [noWork, userId]);
+  const closeTour = useCallback(() => {
+    markTourSeen(userId);
+    setTourOpen(false);
+  }, [userId]);
+
   const showComposer =
     compose ||
     (work.loaded && items.length === 0 && selection.kind === "none" && !runId && !evidenceRunId);
@@ -416,13 +433,17 @@ export function FloorHomeView({
       : null;
 
   const workColumn = (
-    <section aria-labelledby="floor-work-heading" className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-panel">
-      <h2
-        id="floor-work-heading"
-        className="flex shrink-0 items-center gap-1 border-b border-line px-4 py-3 text-base font-semibold text-ink"
-      >
-        Work <InfoTip term="Work" />
-      </h2>
+    <section
+      aria-labelledby="floor-work-heading"
+      data-tour="work"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-panel"
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-4 py-3">
+        <h2 id="floor-work-heading" className="flex items-center gap-1 text-base font-semibold text-ink">
+          Work <InfoTip term="Work" />
+        </h2>
+        <HelpMenu onTour={() => setTourOpen(true)} />
+      </div>
       <div className="min-h-0 flex-1">
         <WorkList
           items={items}
@@ -484,13 +505,20 @@ export function FloorHomeView({
   let scrolls = true;
   if (showComposer) {
     activity = (
-      <NewWorkComposer
-        workspaceId={workspace.id}
-        worktreeBranch={activeWorktree?.branch ?? null}
-        disabled={!can("agent.run")}
-        onQuick={startQuick}
-        onPlanned={startPlanned}
-      />
+      <>
+        {noWork && (
+          <GettingStarted workspaceId={workspace.id} onStartWork={() => setFocusComposer(true)} />
+        )}
+        <div data-tour="composer">
+          <NewWorkComposer
+            workspaceId={workspace.id}
+            worktreeBranch={activeWorktree?.branch ?? null}
+            disabled={!can("agent.run")}
+            onQuick={startQuick}
+            onPlanned={startPlanned}
+          />
+        </div>
+      </>
     );
   } else if (detailRunId) {
     if (canGoBack) header = <DetailHeader onBack={showSelection} backLabel={backLabel} />;
@@ -558,6 +586,7 @@ export function FloorHomeView({
     <div ref={detailRef} className="h-full min-h-0">
       <section
         aria-label="Detail"
+        data-tour="detail"
         className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border border-line bg-white"
       >
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2">
@@ -609,11 +638,16 @@ export function FloorHomeView({
 
   // The selected work's activity is the page's main column; its phases head the Activity panel.
   const main = detail;
-  const strip = <ReviewStrip gates={gates} onOpen={openGate} />;
+  const strip = (
+    <>
+      <ReviewStrip gates={gates} onOpen={openGate} />
+      {tourOpen && <Tour steps={FLOOR_TOUR} onClose={closeTour} />}
+    </>
+  );
 
   if (!wide) {
     return (
-      <div data-testid="floor-home" data-layout="tabs">
+      <div data-testid="floor-home" data-tour="page" data-layout="tabs">
         {strip}
         <Tabs
           label="Workspace"
@@ -626,7 +660,7 @@ export function FloorHomeView({
               keepMounted: true,
             },
             { id: "work", label: "Work", content: <div className="h-[60vh]">{workColumn}</div>, keepMounted: true },
-            { id: "floor", label: "Floor", content: floor, keepMounted: true },
+            { id: "floor", label: "Floor", content: <div data-tour="floor">{floor}</div>, keepMounted: true },
           ]}
         />
       </div>
@@ -634,7 +668,7 @@ export function FloorHomeView({
   }
 
   return (
-    <div data-testid="floor-home" data-layout="columns">
+    <div data-testid="floor-home" data-tour="page" data-layout="columns">
     {strip}
     <div
       className={`grid h-[calc(100vh-10.5rem)] min-h-[600px] gap-4 ${
@@ -644,7 +678,7 @@ export function FloorHomeView({
       {workColumn}
       {main}
       {floorOpen ? (
-        <div id="floor-column" className="flex min-h-0 flex-col gap-2">
+        <div id="floor-column" data-tour="floor" className="flex min-h-0 flex-col gap-2">
           <div className="flex shrink-0 justify-end">
             <button
               type="button"
@@ -666,6 +700,7 @@ export function FloorHomeView({
           aria-expanded="false"
           aria-label="Show floor"
           title="Show floor"
+          data-tour="floor"
           className="flex h-full flex-col items-center gap-2 rounded-md border border-line bg-panel py-3 text-xs font-medium text-body transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <Network className="h-4 w-4" aria-hidden="true" />
@@ -802,13 +837,10 @@ function FloorCanvasFor({
         hasWork ? (
           <p className="mt-2 text-sm text-body">Start new work in the detail panel; its roles show up here.</p>
         ) : (
-          <div className="mt-2 space-y-4">
-            <p className="text-sm text-body">
-              No work yet. Start something with <strong>New work</strong>; its roles and requests
-              show up here.
-            </p>
-            <EnvironmentCard workspace={workspace} />
-          </div>
+          <p className="mt-2 text-sm text-body">
+            No work yet. The steps to get started are in the detail panel; once work starts, its
+            roles and requests show up here.
+          </p>
         )
       }
     />

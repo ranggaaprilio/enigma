@@ -7,7 +7,7 @@ import { AgentRunLink } from "./AgentRunLink";
 import { InfoTip } from "./ui/InfoTip";
 
 /** Starts a setup run: the agent installs what the repository needs and proposes the
- * workspace's commands. Enigma then proves them, and the owner approves the result in Verify. */
+ * workspace's commands. Enigma then proves them, and the owner approves the result on the Floor (the setup item's Evidence tab). */
 export function SetupEnvironmentAction({ workspaceId }: { workspaceId: string }) {
   const { can } = usePermissions();
   const [busy, setBusy] = useState(false);
