@@ -17,6 +17,7 @@ from app.models import (
     AgentRequest,
     AgentRun,
     AgentSession,
+    SpecPhase,
     VerificationEvidence,
     VerificationRun,
 )
@@ -43,6 +44,9 @@ class FloorVerification:
     source_agent_run_id: UUID | None
     reviewer_run_id: UUID | None
     evidence: list[FloorEvidence]
+    # Not returned: the fix run in flight, which finds the run when it has no session (a fix of
+    # a Spec Kit verification has no source run to take one from).
+    fix_run_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -63,14 +67,24 @@ def _run_id(value: object) -> UUID | None:
 
 
 async def _latest_verification(
-    session: AsyncSession, workspace_id: UUID, session_id: UUID
+    session: AsyncSession, conversation: AgentSession
 ) -> FloorVerification | None:
+    # A Spec Kit verification has no source run: it is linked to the workflow, whose implement
+    # phase names this conversation (the current attempt's only, so runs of an earlier attempt
+    # are left out by time too).
+    implement_of = select(SpecPhase.workflow_id).where(
+        SpecPhase.session_id == conversation.id, SpecPhase.phase == "implement"
+    )
     run = await session.scalar(
         select(VerificationRun)
-        .join(AgentRun, AgentRun.id == VerificationRun.source_agent_run_id)
+        .outerjoin(AgentRun, AgentRun.id == VerificationRun.source_agent_run_id)
         .where(
-            VerificationRun.workspace_id == workspace_id,
-            AgentRun.session_id == session_id,
+            VerificationRun.workspace_id == conversation.workspace_id,
+            or_(
+                AgentRun.session_id == conversation.id,
+                (VerificationRun.spec_workflow_id.in_(implement_of))
+                & (VerificationRun.created_at >= conversation.created_at),
+            ),
         )
         .order_by(VerificationRun.created_at.desc(), VerificationRun.id.desc())
         .limit(1)
@@ -96,6 +110,7 @@ async def _latest_verification(
         source_agent_run_id=run.source_agent_run_id,
         reviewer_run_id=run.reviewer_run_id,
         evidence=evidence,
+        fix_run_id=run.agent_run_id,
     )
 
 
@@ -127,15 +142,16 @@ async def read_floor(
         )
     )
     verification = (
-        await _latest_verification(session, workspace_id, session_id)
-        if include_verification
-        else None
+        await _latest_verification(session, conversation) if include_verification else None
     )
     linked = {request.handler_run_id for request in requests}
     if verification is not None:
         linked.add(verification.reviewer_run_id)
+        linked.add(verification.fix_run_id)
         linked.update(
-            evidence.agent_run_id for evidence in verification.evidence if evidence.kind == "review"
+            evidence.agent_run_id
+            for evidence in verification.evidence
+            if evidence.kind in ("review", "fix")
         )
     linked.discard(None)
     newest = await session.scalars(
