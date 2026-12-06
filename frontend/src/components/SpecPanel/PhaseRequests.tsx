@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from "react-router";
 import { listAgentRequests, type AgentRequestResponse } from "../../lib/api";
 import { AgentRunLink } from "../AgentRunLink";
 import { cut, plain } from "../FloorPanel/floorModel";
+import { InfoTip } from "../ui/InfoTip";
 
 const TEXT_MAX = 300;
 const POLL_MS = 5000;
@@ -62,7 +63,9 @@ export function PhaseRequests({
   return (
     <div className="mt-4 rounded-md border border-line p-4" data-testid="spec-phase-requests">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold text-ink">Requests to other roles</h4>
+        <h4 className="flex items-center gap-1 text-sm font-semibold text-ink">
+          Requests to other roles <InfoTip term="Request" />
+        </h4>
         {inRouter && (
           <Link
             to={`../floor?session=${encodeURIComponent(sessionId)}`}

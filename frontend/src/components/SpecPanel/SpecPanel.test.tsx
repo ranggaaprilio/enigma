@@ -198,7 +198,9 @@ describe("SpecPanel", () => {
     await waitFor(() => expect(screen.getAllByText("Add SSO login").length).toBeGreaterThan(0));
     const runButton = screen.getByRole("button", { name: "Run" });
     expect(runButton).toBeDisabled();
-    expect(runButton).toHaveAttribute("title", "Approve the plan and tasks phases first");
+    // A disabled button shows no tooltip, so the reason is text the button points at.
+    expect(screen.getByText("Approve the plan and tasks phases first")).toBeVisible();
+    expect(runButton).toHaveAccessibleDescription("Approve the plan and tasks phases first");
   });
 
   it("enables the implement Run button once plan and tasks are approved", async () => {
@@ -228,8 +230,8 @@ describe("SpecPanel", () => {
     const notice = "Too many requests. Please slow down. Retry in 20s.";
     expect(await screen.findByText(notice)).toBeInTheDocument();
     const runButton = screen.getByRole("button", { name: "Run" });
+    // The notice is text on the page: a disabled button shows no tooltip.
     expect(runButton).toBeDisabled();
-    expect(runButton).toHaveAttribute("title", notice);
   });
 
   it("shows approve and request-changes controls for a phase awaiting review", async () => {
@@ -487,7 +489,7 @@ describe("SpecPanel", () => {
       expect(card).not.toHaveTextContent("***");
       const run = screen.getByRole("button", { name: "Run" });
       expect(run).toBeDisabled();
-      expect(run).toHaveAttribute("title", "Approve the QA probes first");
+      expect(run).toHaveAccessibleDescription("Approve the QA probes first");
 
       await userEvent.click(screen.getByRole("button", { name: "Approve probes" }));
 

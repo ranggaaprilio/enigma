@@ -114,7 +114,7 @@ export function AppSidebar({
         </span>
       </NavLink>
 
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
+      <nav aria-label="Main" className="flex flex-1 flex-col gap-1 overflow-y-auto">
         <SectionLabel>Menu</SectionLabel>
         {TOP_NAV.map((item) => (
           <SidebarLink
@@ -190,21 +190,33 @@ function SidebarLink({ item }: { item: NavItem }) {
     <NavLink
       to={to}
       end={end}
+      // Plan 14 E1: white on primary is ~3.5:1, below WCAG's 4.5:1 for 14 px text. Ink carries the
+      // text; the brand colour stays as the bar on the left.
       className={({ isActive }) =>
-        `flex items-center gap-3 rounded-md px-3 py-2 text-sm transition ${
+        `relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
           isActive
-            ? "bg-primary text-white"
+            ? "bg-ink text-white"
             : "text-body hover:bg-white hover:text-ink"
         }`
       }
     >
-      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="truncate">{label}</span>
-      {badge === "warn" && (
-        <span
-          className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
-          aria-label="No language model configured"
-        />
+      {({ isActive }) => (
+        <>
+          {isActive && (
+            <span
+              className="absolute inset-y-1.5 left-0 w-1 rounded-r bg-primary"
+              aria-hidden="true"
+            />
+          )}
+          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">{label}</span>
+          {badge === "warn" && (
+            <>
+              <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-warn" aria-hidden="true" />
+              <span className="sr-only">(no language model configured)</span>
+            </>
+          )}
+        </>
       )}
     </NavLink>
   );

@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -285,7 +285,6 @@ function CreateWorkflowForm({
       <button
         type="submit"
         disabled={submitting || retryWaiting || !featureName.trim() || !description.trim()}
-        title={retryNotice ?? undefined}
         className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white transition hover:bg-primary-active disabled:cursor-not-allowed disabled:opacity-50"
       >
         {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -490,7 +489,6 @@ function WorkflowDetail({
           phase={activePhaseRow}
           busy={busyPhase === activePhase}
           canRun={canRun(activePhase)}
-          retryNotice={retryNotice}
           implementUnlocked={phasesApproved && qaSatisfied}
           implementLockReason={
             phasesApproved ? "Approve the QA probes first" : "Approve the plan and tasks phases first"
@@ -577,7 +575,6 @@ function PhaseDetail({
   phase,
   busy,
   canRun,
-  retryNotice,
   implementUnlocked,
   implementLockReason,
   onRun,
@@ -592,8 +589,6 @@ function PhaseDetail({
   phase: SpecPhaseResponse;
   busy: boolean;
   canRun: boolean;
-  /** Set while a rate limit / capacity refusal counts down; explains the disabled Run. */
-  retryNotice: string | null;
   implementUnlocked: boolean;
   implementLockReason: string;
   onRun: () => void;
@@ -613,6 +608,7 @@ function PhaseDetail({
   const [notesOpen, setNotesOpen] = useState(false);
   const [notes, setNotes] = useState("");
   const [confirmImplement, setConfirmImplement] = useState(false);
+  const lockReasonId = useId();
 
   const hasArtifact = phase.status === "awaiting_review" || phase.status === "approved" || phase.status === "completed" || phase.status === "changes_requested";
   const isMultiArtifact = MULTI_ARTIFACT_PHASES.has(phase.phase);
@@ -742,11 +738,7 @@ function PhaseDetail({
               type="button"
               onClick={() => (isImplement ? setConfirmImplement(true) : onRun())}
               disabled={runDisabled}
-              title={
-                isImplement && !implementUnlocked
-                  ? implementLockReason
-                  : (retryNotice ?? undefined)
-              }
+              aria-describedby={isImplement && !implementUnlocked ? lockReasonId : undefined}
               className="inline-flex items-center gap-1.5 rounded-md bg-ink px-3 py-1.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isImplement && !implementUnlocked ? (
@@ -761,6 +753,17 @@ function PhaseDetail({
           )}
         </div>
       </div>
+
+      {/* A disabled button gets no focus or hover, so why implement is locked is text. */}
+      {isImplement &&
+        !implementUnlocked &&
+        phase.status !== "awaiting_review" &&
+        phase.status !== "running" && (
+          <p id={lockReasonId} className="mt-2 flex items-center gap-1.5 text-xs text-muted">
+            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            {implementLockReason}
+          </p>
+        )}
 
       {phase.review_notes && phase.status === "changes_requested" && (
         <p className="mt-3 rounded-md border border-warn/30 bg-[#fffbf0] p-3 text-sm text-warn">

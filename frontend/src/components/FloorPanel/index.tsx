@@ -11,6 +11,7 @@ import {
 import { onAgentRequestHint } from "../../lib/agentRequestHint";
 import { useAgentRunStream } from "../../lib/useAgentRunStream";
 import { AgentRunLink } from "../AgentRunLink";
+import { InfoTip } from "../ui/InfoTip";
 import { FloorCanvas } from "./FloorCanvas";
 import { buildFloor, lastToolCall, plain } from "./floorModel";
 
@@ -189,7 +190,9 @@ export function FloorPanel({
     <section aria-label="Floor" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-ink">Floor</h2>
+          <h2 className="flex items-center gap-1 text-base font-semibold text-ink">
+            Floor <InfoTip term="Floor" />
+          </h2>
           <p className="text-sm text-muted">
             Who is working, who asked whom for what, and where the work is in the loop.
           </p>
@@ -236,7 +239,9 @@ export function FloorPanel({
             onOpenRequest={setOpenRequestId}
           />
           <div>
-            <h3 className="text-sm font-semibold text-ink">Requests</h3>
+            <h3 className="flex items-center gap-1 text-sm font-semibold text-ink">
+              Requests <InfoTip term="Request" />
+            </h3>
             {floor.requests.length === 0 ? (
               <p className="mt-1 text-sm text-muted">No role has asked another for anything yet.</p>
             ) : (

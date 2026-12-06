@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Monitor, Smartphone, Tablet } from "lucide-react";
 
+import { Tooltip } from "./ui/Tooltip";
+
 import {
   ApiError,
   ensureWorkspaceServices,
@@ -324,21 +326,21 @@ export function PreviewPanel({ workspace, onStatusChange }: PreviewPanelProps) {
           </span>
           <div className="inline-flex rounded-md border border-line bg-white p-1">
             {deviceOptions.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                aria-pressed={deviceMode === id}
-                className={`flex h-8 min-w-9 items-center justify-center rounded-md px-2.5 text-sm font-semibold transition ${
-                  deviceMode === id
-                    ? "bg-primary text-white"
-                    : "text-ink/65 hover:bg-panel hover:text-ink"
-                }`}
-                title={label}
-                type="button"
-                onClick={() => setDeviceMode(id)}
-              >
-                <Icon className="h-4 w-4" aria-hidden="true" />
-                <span className="sr-only">{label}</span>
-              </button>
+              <Tooltip key={id} content={label} describe={false}>
+                <button
+                  aria-pressed={deviceMode === id}
+                  className={`flex h-8 min-w-9 items-center justify-center rounded-md px-2.5 text-sm font-semibold transition ${
+                    deviceMode === id
+                      ? "bg-primary text-white"
+                      : "text-ink/65 hover:bg-panel hover:text-ink"
+                  }`}
+                  type="button"
+                  onClick={() => setDeviceMode(id)}
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only">{label}</span>
+                </button>
+              </Tooltip>
             ))}
           </div>
         </div>

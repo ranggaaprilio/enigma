@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, Pencil, RotateCcw } from "lucide-react";
 
+import { InfoTip } from "../ui/InfoTip";
+
 import {
   ApiError,
   approveSpecQa,
@@ -140,7 +142,9 @@ export function QaGateCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h3 className="text-base font-semibold text-ink">QA probes</h3>
+          <h3 className="flex items-center gap-1 text-base font-semibold text-ink">
+            QA probes <InfoTip term="QA gate" />
+          </h3>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold text-body">
             {status === "running" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
             {STATUS_LABEL[status]}

@@ -1302,7 +1302,7 @@ function RepositoryPanel({
                       </button>
                       <button
                         type="button"
-                        title="Discard changes"
+                        aria-label={`Discard changes to ${file.path}`}
                         disabled={busyAction !== null}
                         onClick={() => setPendingDiscard({ path: file.path })}
                         className="shrink-0 rounded border border-line px-2 py-1 text-xs font-medium text-ink/70 transition hover:border-danger/40 hover:bg-danger/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"

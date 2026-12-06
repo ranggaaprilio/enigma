@@ -26,7 +26,9 @@ import {
 } from "../lib/activeWorktree";
 import { detectProvider, prNoun, providerHost, providerLabel } from "../lib/gitProviders";
 import { ConfirmModal } from "./ui/ConfirmModal";
+import { InfoTip } from "./ui/InfoTip";
 import { Spinner } from "./ui/Spinner";
+import { Tooltip } from "./ui/Tooltip";
 
 type LoadState =
   | { status: "loading" }
@@ -301,7 +303,9 @@ export function WorktreesPanel({
             <p className="text-sm font-medium uppercase tracking-[0.16em] text-ink/55">
               Worktrees
             </p>
-            <h3 className="mt-1 text-base font-semibold">Branches</h3>
+            <h3 className="mt-1 flex items-center gap-1 text-base font-semibold">
+              Branches <InfoTip term="Worktree" />
+            </h3>
           </div>
           <button
             className="rounded-md border border-line bg-white px-3 py-2 text-sm font-medium transition hover:bg-panel"
@@ -563,10 +567,9 @@ function SmallButton({
   title?: string;
   busy?: boolean;
 }) {
-  return (
+  const button = (
     <button
       type="button"
-      title={title}
       className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium transition hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50"
       disabled={disabled}
       aria-busy={busy}
@@ -576,4 +579,5 @@ function SmallButton({
       {label}
     </button>
   );
+  return title ? <Tooltip content={title}>{button}</Tooltip> : button;
 }

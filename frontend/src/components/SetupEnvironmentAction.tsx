@@ -4,6 +4,7 @@ import { Loader2, Wrench } from "lucide-react";
 import { startSetupRun } from "../lib/api";
 import { usePermissions } from "../auth/permissions";
 import { AgentRunLink } from "./AgentRunLink";
+import { InfoTip } from "./ui/InfoTip";
 
 /** Starts a setup run: the agent installs what the repository needs and proposes the
  * workspace's commands. Enigma then proves them, and the owner approves the result in Verify. */
@@ -37,19 +38,22 @@ export function SetupEnvironmentAction({
 
   return (
     <div className="space-y-2">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void handleStart()}
-        className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-ink transition hover:bg-panel disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {busy ? (
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-        ) : (
-          <Wrench className="h-4 w-4" aria-hidden="true" />
-        )}
-        Set up environment
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleStart()}
+          className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-ink transition hover:bg-panel disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {busy ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Wrench className="h-4 w-4" aria-hidden="true" />
+          )}
+          Set up environment
+        </button>
+        <InfoTip term="Setup run" />
+      </div>
       {runId && (
         <p className="text-sm text-ink/70">
           Setup run started. <AgentRunLink runId={runId} agentsPath={agentsPath}>View progress</AgentRunLink>

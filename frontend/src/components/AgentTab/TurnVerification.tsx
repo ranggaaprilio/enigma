@@ -2,6 +2,8 @@ import { type FormEvent, useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { Loader2, Play, ShieldCheck, X } from "lucide-react";
 
+import { Tooltip } from "../ui/Tooltip";
+
 import {
   verifyAgentRun,
   type VerificationRunResponse,
@@ -44,15 +46,16 @@ function VerificationChip({ verification }: { verification: VerificationRunRespo
     );
   }
   return (
-    <Link
-      to={`../verify?run=${encodeURIComponent(verification.id)}`}
-      relative="path"
-      className={`${classes} transition hover:bg-panel`}
-      aria-label={`Verification: ${label}`}
-      title="Open the verification evidence"
-    >
-      {content}
-    </Link>
+    <Tooltip content="Open the verification evidence">
+      <Link
+        to={`../verify?run=${encodeURIComponent(verification.id)}`}
+        relative="path"
+        className={`${classes} transition hover:bg-panel`}
+        aria-label={`Verification: ${label}`}
+      >
+        {content}
+      </Link>
+    </Tooltip>
   );
 }
 
