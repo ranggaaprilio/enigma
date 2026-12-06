@@ -25,6 +25,7 @@ from app.services.agents import (
     AgentService,
     AgentSessionArchivedError,
     AgentSessionNotFoundError,
+    AgentSessionReadOnlyError,
 )
 from app.services.budgets import BudgetExceededError
 from app.services.sandbox import get_sandbox_runtime
@@ -202,6 +203,14 @@ async def get_agent_session(
     return agent_session_detail_response(agent_session, turns)
 
 
+def _phase_session_read_only() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="This conversation belongs to a Spec Kit phase: stop the phase or use Request "
+        "changes on it instead.",
+    )
+
+
 @router.patch("/{session_id}", response_model=AgentSessionResponse)
 async def update_agent_session(
     workspace_id: UUID,
@@ -228,6 +237,8 @@ async def update_agent_session(
         raise _access_denied() from None
     except AgentSessionNotFoundError:
         raise _session_not_found() from None
+    except AgentSessionReadOnlyError:
+        raise _phase_session_read_only() from None
 
 
 @router.delete("/{session_id}", response_model=DeleteResponse)
@@ -245,6 +256,8 @@ async def delete_agent_session(
         raise _access_denied() from None
     except AgentSessionNotFoundError:
         raise _session_not_found() from None
+    except AgentSessionReadOnlyError:
+        raise _phase_session_read_only() from None
     return DeleteResponse(ok=True)
 
 
@@ -293,6 +306,8 @@ async def create_agent_session_turn(
             status_code=status.HTTP_409_CONFLICT,
             detail="Session is archived",
         ) from None
+    except AgentSessionReadOnlyError:
+        raise _phase_session_read_only() from None
     except AgentRunAlreadyActiveError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

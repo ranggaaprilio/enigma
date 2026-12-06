@@ -256,7 +256,11 @@ def build_devops_prompt(request: AgentRequest) -> str:
         f"{fenced(request.need)}\n\n"
         "Provide only what the request names: install it in user space, start it bound to "
         '127.0.0.1, and record it with register_command (a support service is role "custom", '
-        'command_kind "service", with its port). Do not change, replace or re-register the '
+        'command_kind "service", with its port). A support service is started from the '
+        "workspace's main checkout, not necessarily the directory you work in, so install its "
+        "tools user-wide (for mise: `mise use -g`), never only in this checkout's mise.toml, "
+        "and register a command that works from any directory. Do not change, replace or "
+        "re-register the "
         "commands this workspace already has, and do not edit the application's code. If the "
         "request asks for anything other than a development dependency or service, do nothing "
         "and say so. Finish with a short summary."

@@ -98,6 +98,11 @@ class SpecPhaseResponse(BaseModel):
     status: SpecPhaseStatus
     artifact_path: str | None
     agent_run_id: UUID | None
+    # Plan 12 C8: the implement run's conversation (its requests are listed by it), and the
+    # current attempt's totals over every run that worked for it (filled on workflow reads).
+    session_id: UUID | None = None
+    tokens_used: int | None = None
+    estimated_cost: float | None = None
     reviewed_by: UUID | None
     reviewed_at: datetime | None
     review_notes: str | None

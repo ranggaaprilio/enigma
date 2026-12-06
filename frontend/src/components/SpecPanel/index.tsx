@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Square,
   XCircle,
 } from "lucide-react";
 
@@ -29,6 +30,7 @@ import {
   openSpecPullRequest,
   requestSpecChanges,
   runSpecPhase,
+  stopSpecPhase,
   submitAnalyzeAnswers,
   verifySpecImplement,
   type OpenQuestion,
@@ -45,6 +47,7 @@ import { useRetryCountdown } from "../../lib/useRetryCountdown";
 import { ToolCard, pairToolEvents } from "../AgentTab/ToolCard";
 import { VerificationRunView } from "../VerificationPanel";
 import { ConfirmModal } from "../ui/ConfirmModal";
+import { PhaseRequests, formatPhaseTotals } from "./PhaseRequests";
 import { QaGateCard, qaGateSatisfied, qaGateVisible } from "./QaGateCard";
 
 const PHASE_ORDER: SpecPhaseName[] = [
@@ -365,6 +368,19 @@ function WorkflowDetail({
     }
   }
 
+  async function handleStop(name: SpecPhaseName) {
+    setBusyPhase(name);
+    setActionError(null);
+    try {
+      await stopSpecPhase(workspaceId, workflow.id, name);
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof ApiError ? error.message : "Failed to stop the phase");
+    } finally {
+      setBusyPhase(null);
+    }
+  }
+
   async function handleRequestChanges(name: SpecPhaseName, notes: string) {
     setBusyPhase(name);
     setActionError(null);
@@ -481,6 +497,7 @@ function WorkflowDetail({
           }
           onRun={() => handleRun(activePhase)}
           onApprove={() => handleApprove(activePhase)}
+          onStop={() => handleStop(activePhase)}
           onRequestChanges={(notes) => handleRequestChanges(activePhase, notes)}
           onSubmitAnswers={handleSubmitAnswers}
           onWorkflowChanged={() => void refresh()}
@@ -565,6 +582,7 @@ function PhaseDetail({
   implementLockReason,
   onRun,
   onApprove,
+  onStop,
   onRequestChanges,
   onSubmitAnswers,
   onWorkflowChanged,
@@ -580,6 +598,7 @@ function PhaseDetail({
   implementLockReason: string;
   onRun: () => void;
   onApprove: () => void;
+  onStop: () => void;
   onRequestChanges: (notes: string) => void;
   onSubmitAnswers: (answers: { id: string; answer: string }[]) => void;
   onWorkflowChanged?: () => void;
@@ -672,6 +691,7 @@ function PhaseDetail({
   const evidenceGated = isImplement && (Boolean(workflow.verification) || linkedRunFound);
   const runDisabled = busy || !canRun || (isImplement && !implementUnlocked);
   const answeredCount = questions.filter((q) => (answers[q.id] ?? "").trim().length > 0).length;
+  const totals = formatPhaseTotals(phase.tokens_used, phase.estimated_cost);
 
   return (
     <div className="rounded-md border border-line bg-white p-5 shadow-soft">
@@ -682,8 +702,19 @@ function PhaseDetail({
           {phase.attempt > 1 && (
             <span className="text-xs text-muted">attempt {phase.attempt}</span>
           )}
+          {totals && <span className="text-xs text-muted">{totals}</span>}
         </div>
         <div className="flex items-center gap-2">
+          {phase.status === "running" && (
+            <button
+              type="button"
+              onClick={onStop}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm font-semibold text-body transition hover:bg-panel disabled:opacity-50"
+            >
+              <Square className="h-4 w-4" /> Stop
+            </button>
+          )}
           {phase.status === "awaiting_review" && (
             <>
               {!evidenceGated && (
@@ -897,6 +928,16 @@ function PhaseDetail({
           </>
         )}
       </div>
+
+      {phase.session_id && (
+        <PhaseRequests
+          key={phase.session_id}
+          workspaceId={workspaceId}
+          sessionId={phase.session_id}
+          refreshKey={`${phase.agent_run_id ?? ""}:${phase.status}`}
+          live={phase.status === "running"}
+        />
+      )}
 
       {confirmImplement && (
         <ConfirmModal

@@ -1626,6 +1626,19 @@ export type AgentFloorResponse = {
   probes_count: number;
 };
 
+/** Plan 12 C2: the requests one conversation left, newest first. */
+export function listAgentRequests(
+  workspaceId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<AgentRequestResponse[]> {
+  const params = new URLSearchParams({ session_id: sessionId });
+  return requestJson<AgentRequestResponse[]>(
+    `/workspaces/${workspaceId}/agent/requests?${params.toString()}`,
+    { signal },
+  );
+}
+
 export function getAgentFloor(
   workspaceId: string,
   sessionId: string,
@@ -2418,6 +2431,11 @@ export type SpecPhaseResponse = {
   status: SpecPhaseStatus;
   artifact_path: string | null;
   agent_run_id: string | null;
+  /** Plan 12 C8: the implement run's conversation; its requests are listed by it. */
+  session_id?: string | null;
+  /** The current attempt's totals over every run that worked for it (workflow reads). */
+  tokens_used?: number | null;
+  estimated_cost?: number | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_notes: string | null;
@@ -2594,6 +2612,18 @@ export function runSpecPhase(
 ): Promise<SpecPhaseResponse> {
   return requestJson<SpecPhaseResponse>(
     `/workspaces/${workspaceId}/spec/workflows/${workflowId}/phases/${phase}/run`,
+    { method: "POST" },
+  );
+}
+
+/** Plan 12 C8: stop a running phase; its open request ends unanswered (owner only). */
+export function stopSpecPhase(
+  workspaceId: string,
+  workflowId: string,
+  phase: SpecPhaseName,
+): Promise<SpecPhaseResponse> {
+  return requestJson<SpecPhaseResponse>(
+    `/workspaces/${workspaceId}/spec/workflows/${workflowId}/phases/${phase}/stop`,
     { method: "POST" },
   );
 }

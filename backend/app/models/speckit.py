@@ -167,6 +167,14 @@ class SpecPhase(Base):
         ForeignKey("agent_runs.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Plan 12 C8: the conversation an ``implement`` run belongs to (it can ask another role and
+    # is continued in it). ``agent_run_id`` is the session's current run. NULL for other phases.
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_sessions.id", name="fk_spec_phases_session_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

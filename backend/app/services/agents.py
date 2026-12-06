@@ -20,7 +20,7 @@ from app.core.metrics import (
 from app.core.middleware import current_request_id
 from app.core.pricing import estimate_cost
 from app.core.tracing import current_traceparent
-from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, Workspace
+from app.models import AgentEvent, AgentFileChange, AgentRun, AgentSession, SpecPhase, Workspace
 from app.services import agent_requests, decision_log
 from app.services.access import require_workspace_access
 from app.services.agent_providers import AgentProvider, MockAgentProvider, OpenAIResponsesProvider
@@ -83,6 +83,11 @@ class AgentSessionNotFoundError(Exception):
 
 class AgentSessionArchivedError(Exception):
     pass
+
+
+class AgentSessionReadOnlyError(Exception):
+    """Plan 12 C8: the conversation belongs to a Spec Kit phase (HTTP 409). A person continues
+    that work with *Request changes*, never with a turn of their own."""
 
 
 class AgentRuntime:
@@ -488,6 +493,8 @@ class AgentService:
         agent_session = await self._get_session(
             workspace_id, session_id, user_id, require_drive=True
         )
+        # Archiving would end the phase's conversation: only the phase's own stop does that.
+        await self._refuse_phase_session(agent_session.id)
         if title is not ...:
             agent_session.title = title  # type: ignore[assignment]
         if status is not ...:
@@ -508,6 +515,9 @@ class AgentService:
         agent_session = await self._get_session(
             workspace_id, session_id, user_id, require_drive=True
         )
+        # Deleting would end the phase's request and detach its runs and totals; the phase
+        # is stopped by its owner (``POST /spec/.../phases/{phase}/stop``).
+        await self._refuse_phase_session(agent_session.id)
         # Plan 12 C3: an open request of this conversation could never be answered, and it
         # would hold the workspace's one open slot.
         handler_ids = await agent_requests.end_session_requests(self.session, agent_session.id)
@@ -517,6 +527,13 @@ class AgentService:
         for handler_id in handler_ids:
             # Nothing waits for a handler whose request just ended.
             await self.stop_active_run(handler_id)
+
+    async def _refuse_phase_session(self, session_id: UUID) -> None:
+        """Plan 12 C8: a Spec Kit phase's conversation is driven by the phase only."""
+        if await self.session.scalar(
+            select(SpecPhase.id).where(SpecPhase.session_id == session_id).limit(1)
+        ):
+            raise AgentSessionReadOnlyError
 
     async def append_turn(
         self,
@@ -534,6 +551,7 @@ class AgentService:
         )
         if agent_session.status == "archived":
             raise AgentSessionArchivedError
+        await self._refuse_phase_session(agent_session.id)
         return await self.create_run(
             workspace_id,
             user_id,

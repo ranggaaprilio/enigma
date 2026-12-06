@@ -237,7 +237,7 @@ RATIFIED_CONSTITUTION = """# Demo Constitution
 
 
 def _fake_create_run():
-    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None):
+    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None, **kwargs):
         run = AgentRun(
             workspace_id=workspace_id,
             user_id=user_id,
@@ -491,7 +491,7 @@ async def test_request_changes_bumps_attempt_and_reruns(db_session, monkeypatch)
     )
     await session.commit()
 
-    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None):
+    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None, **kwargs):
         run = AgentRun(
             workspace_id=workspace_id,
             user_id=user_id,
@@ -539,7 +539,7 @@ async def test_run_phase_writes_untracked_feature_pointer_in_worktree(db_session
     workflow = await make_workflow(session, workspace, user, phase_status={"specify": "approved"})
     await session.commit()
 
-    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None):
+    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None, **kwargs):
         run = AgentRun(
             workspace_id=workspace_id,
             user_id=user_id,
@@ -888,7 +888,7 @@ async def test_submit_analyze_answers_reruns_analyze(db_session, monkeypatch):
 
     captured: dict[str, str] = {}
 
-    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None):
+    async def fake_create_run(self, workspace_id, user_id, prompt, working_dir=None, **kwargs):
         captured["prompt"] = prompt
         run = AgentRun(
             workspace_id=workspace_id,

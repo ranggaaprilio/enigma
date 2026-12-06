@@ -12,11 +12,13 @@ import {
   getSpecArtifact,
   getSpecWorkflow,
   getVerificationRun,
+  listAgentRequests,
   listSpecWorkflows,
   listVerificationRuns,
   openSpecPullRequest,
   retrySpecQa,
   runSpecPhase,
+  stopSpecPhase,
   stopVerificationRun,
   verifySpecImplement,
   type VerificationRunDetailResponse,
@@ -48,6 +50,8 @@ vi.mock("../../lib/api", async (importOriginal) => {
     approveVerificationRun: vi.fn(),
     rejectVerificationRun: vi.fn(),
     stopVerificationRun: vi.fn(),
+    stopSpecPhase: vi.fn(),
+    listAgentRequests: vi.fn().mockResolvedValue([]),
     verifySpecImplement: vi.fn(),
     openSpecPullRequest: vi.fn(),
   };
@@ -110,6 +114,50 @@ function makeWorkflow(
 describe("SpecPanel", () => {
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("shows a running implement phase's requests, totals and a Stop button (Plan 12 C8)", async () => {
+    const workflow = makeWorkflow("implement", {
+      plan: "approved",
+      tasks: "approved",
+      implement: "running",
+    });
+    workflow.status = "running";
+    const implement = workflow.phases.find((phase) => phase.phase === "implement")!;
+    implement.session_id = "22222222-2222-4222-8222-222222222222";
+    implement.tokens_used = 1500;
+    implement.estimated_cost = 0.012;
+    vi.mocked(listSpecWorkflows).mockResolvedValue([workflow]);
+    vi.mocked(getSpecWorkflow).mockResolvedValue(workflow);
+    vi.mocked(listAgentRequests).mockResolvedValue([
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        workspace_id: workspace.id,
+        session_id: implement.session_id,
+        from_run_id: "run-1",
+        from_role: "developer",
+        to_role: "devops",
+        need: "Redis on 6379",
+        status: "running",
+        result: null,
+        handler_run_id: null,
+        answer_run_id: null,
+        created_at: "2026-12-06T00:00:00Z",
+        resolved_at: null,
+        answered_at: null,
+      },
+    ]);
+    vi.mocked(stopSpecPhase).mockResolvedValue({ ...implement, status: "error" });
+    const user = userEvent.setup();
+
+    render(<SpecPanel workspace={workspace} />);
+
+    expect(await screen.findByText("Redis on 6379")).toBeInTheDocument();
+    expect(screen.getByText("1,500 tokens · $0.0120")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /stop/i }));
+    await waitFor(() =>
+      expect(stopSpecPhase).toHaveBeenCalledWith(workspace.id, "wf-1", "implement"),
+    );
   });
 
   it("opens the workflow a review-queue link names", async () => {
