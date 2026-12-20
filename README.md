@@ -435,11 +435,12 @@ deployment uses Daytona, or an OpenSandbox server on a dedicated VM outside the 
 
 ## Sandbox image
 
-Both runtimes use the same image definition, `sandbox/Dockerfile`. It provides a Linux shell,
-Git, Python 3, standard networking/process utilities, and, for the **preview** and
-**spec-driven development** features, `mise`, `uv`, `tmux`, and the `specify` CLI.
-The stock `daytonaio/sandbox` image lacks these and **cannot** install them at runtime because
-sandbox egress blocks `curl | sh`. The build host needs network access; the tools are baked in.
+Both runtimes use the same image definition, `sandbox/Dockerfile`, based on `debian:trixie`.
+It provides a Linux shell, Git, Python 3, Chromium (for verification screenshots), standard
+networking/process utilities, and, for the **preview** and **spec-driven development** features,
+`mise`, `uv`, `tmux`, and the `specify` CLI. The base image lacks these and **cannot** install
+them at runtime because sandbox egress blocks `curl | sh`. The build host needs network access;
+the tools are baked in.
 
 ```bash
 ./sandbox/build-local-image.sh     # OpenSandbox: tags enigma-sandbox:latest on the local daemon

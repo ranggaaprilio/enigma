@@ -128,6 +128,6 @@ It checks:
 ## Known limits (opensandbox-server 1.2.1)
 
 - **Server proxy.** Its `/sandboxes/{id}/proxy/{port}` route skips the API key in single-tenant mode. Enigma does not use it; keep the server unreachable by users.
-- **Container profile.** It is server-wide only. There is no read-only root filesystem and no forced user; the image's `USER` applies (`daytona`, non-root).
+- **Container profile.** It is server-wide only. There is no read-only root filesystem and no forced user; the image's `USER` applies (`sandbox`, non-root).
 - **Expiry.** It runs on in-process timers. With no restart policy, a daemon restart leaves containers stopped; Enigma resumes them on use.
 - **Rotation.** Rotating `OPENSANDBOX_EXECD_TOKEN_KEY` locks Enigma out of existing sandboxes until they are recreated.

@@ -115,7 +115,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("sandbox_workspace_path", "daytona_workspace_path"),
     )
     sandbox_home: str = Field(
-        default="/home/daytona",
+        default="/home/sandbox",
         validation_alias=AliasChoices("sandbox_home", "daytona_sandbox_home"),
     )
     # Idle sandboxes stop after this long (0 = never). Daytona enforces it itself; OpenSandbox

@@ -422,7 +422,7 @@ async def test_a_log_that_cannot_be_written_stores_nothing(db_session):
 
     class BrokenFs(FakeFs):
         async def upload_file(self, content, remote):
-            raise OSError("/home/daytona/secret path")
+            raise OSError("/home/sandbox/secret path")
 
     with pytest.raises(DecisionError) as caught:
         await _record(session, handler, _Runtime(fs=BrokenFs()))
