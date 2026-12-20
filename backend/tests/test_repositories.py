@@ -1156,13 +1156,13 @@ async def test_ssh_push_stages_key_passes_git_ssh_command_and_removes_key():
 
     command, env = execs[-1]
     assert command.endswith("git push --set-upstream origin HEAD")
-    assert command.startswith("mkdir -p /home/daytona/.ssh && ")
+    assert command.startswith("mkdir -p /home/sandbox/.ssh && ")
     assert env is not None
     ssh_command = env["GIT_SSH_COMMAND"]
     assert "-o IdentitiesOnly=yes" in ssh_command
     assert "-o BatchMode=yes" in ssh_command
     assert "-o StrictHostKeyChecking=accept-new" in ssh_command
-    assert "/home/daytona/.ssh/known_hosts" in ssh_command
+    assert "/home/sandbox/.ssh/known_hosts" in ssh_command
     assert env["GIT_TERMINAL_PROMPT"] == "0"
 
     ops = [entry[0] for entry in fs_log]

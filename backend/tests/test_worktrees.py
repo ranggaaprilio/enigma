@@ -188,8 +188,8 @@ async def test_list_worktrees_includes_base_and_feature(db_session):
     await service.create_worktree(workspace.id, user.id, "feat/login")
 
     runtime.worktree_list = (
-        "worktree /home/daytona/workspace\nHEAD abc\nbranch refs/heads/main\n\n"
-        "worktree /home/daytona/worktrees/feat-login\nHEAD def\nbranch refs/heads/feat/login\n"
+        "worktree /home/sandbox/workspace\nHEAD abc\nbranch refs/heads/main\n\n"
+        "worktree /home/sandbox/worktrees/feat-login\nHEAD def\nbranch refs/heads/feat/login\n"
     )
     runtime.status_output = ""  # clean
 
@@ -208,8 +208,8 @@ async def test_remove_worktree_blocks_base_and_dirty(db_session):
 
     # `git worktree list` reports both trees so reconciliation keeps the feature row.
     runtime.worktree_list = (
-        "worktree /home/daytona/workspace\nHEAD abc\nbranch refs/heads/main\n\n"
-        "worktree /home/daytona/worktrees/feat-login\nHEAD def\nbranch refs/heads/feat/login\n"
+        "worktree /home/sandbox/workspace\nHEAD abc\nbranch refs/heads/main\n\n"
+        "worktree /home/sandbox/worktrees/feat-login\nHEAD def\nbranch refs/heads/feat/login\n"
     )
     # The base row is created lazily by list_worktrees.
     await service.list_worktrees(workspace.id, user.id)
